@@ -19,6 +19,20 @@ const A = { day: null, week: null, mon: null, ot: [], lv: [], bal: null, clock: 
   cal: { view: 'month', anchor: null, sel: null, events: [], who: '' }, calForm: null, todos: [], people: [], members: [], division: '', mention: null, todoQ: '', todoDue: '', todoTab: 'open', otMonth: null, q: null,
   exp: { items: [], months: {} } };
 
+/** v4.82: my AI 가 '서버 조회 허용'을 안 켠 사람에게 답할 때 쓰는, 이 화면에 지금 불러와 있는 내 자료(남의 캘린더를 보는 중이면 일정 제외). */
+export function loaded() {
+  if (!A.day) return null;
+  const mine = !A.cal.who;
+  return {
+    schedule: mine ? A.cal.events : null,
+    todo: A.todos,
+    week: (A.week?.rows || []).map(r => ({ date: r.day, in: r.t_in || '', out: r.t_out || '', work_min: r.net || 0, ot_min: r.ot || 0, late_min: r.late || 0 })),
+    leave: (A.lv || []).map(l => ({ date: l.date, type: l.type === 'comp' ? '보상휴가' : '연차', hours: l.hours, status: l.status || '승인' })),
+    leave_bal: A.bal ? { annual_left: A.bal.annual_left, comp_balance: A.bal.comp_balance } : null,
+    ot: (A.ot || []).map(r => ({ date: r.date, time: `${r.from}~${r.to}`, status: r.status })),
+  };
+}
+
 // ---------- 날짜 보조 ----------
 const monthOf = d => d.slice(0, 7);
 const firstOfMonth = d => d.slice(0, 7) + '-01';

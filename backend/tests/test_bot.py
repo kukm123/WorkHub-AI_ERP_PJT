@@ -779,20 +779,29 @@ def test_my_info_lookup_schedule_from_this_device_v476(client, auth, ctx):
 
 def test_my_info_lookup_server_data_and_missing_local_v476(client, auth, ctx):
     from app.services import my_info
-    me = ctx.repo.find("users", {"id": "u_me"})[0] if ctx.repo.find("users", {"id": "u_me"}) else ctx.repo.get("users", "u_me")
+    me = ctx.repo.get("users", "u_me")
     today = ctx.clock.today()
+    # v4.82: 'my AI 서버 조회 허용'을 안 켰으면 화면에 불러온 자료(local)만
+    off = my_info.lookup(ctx, me, {"topic": "leave", "from": "2026-01-01", "to": "2026-12-31"}, {}, today)
+    assert off["items"] == [] and "허용" in off["note"]
+    off = my_info.lookup(ctx, me, {"topic": "leave", "from": "2026-01-01", "to": "2026-12-31"},
+                         {"leave": [{"date": "2026-11-03", "type": "연차", "hours": 8, "status": "승인"}], "leave_bal": {"annual_left_days": 16}}, today)
+    assert off["items"][0]["date"] == "2026-11-03" and off["balance"]["annual_left_days"] == 16
+    me = ctx.repo.update("users", "u_me", {"ai_share": "2026-11-27T09:00:00+09:00"})
     leave = my_info.lookup(ctx, me, {"topic": "leave", "from": "2026-01-01", "to": "2026-12-31"}, {}, today)
     assert leave["annual_left_days"] == 16 and "leaves" in leave
     week = my_info.lookup(ctx, me, {"topic": "week", "from": today, "to": today}, {}, today)
     assert week["weeks"] and "worked" in week["weeks"][0]
     pun = my_info.lookup(ctx, me, {"topic": "punches", "from": "2026-11-01", "to": today}, {}, today)
     assert all("lat" not in str(x) and "lng" not in str(x) for x in pun["records"])                     # 좌표는 돌려주지 않음
-    miss = my_info.lookup(ctx, me, {"topic": "todo"}, {}, today)
-    assert miss["items"] == [] and "이 기기" in miss["note"]
+    td = my_info.lookup(ctx, me, {"topic": "todo"}, {}, today)
+    assert "items" in td and "open" in td                                                                 # 서버 투두
+    exp = my_info.lookup(ctx, me, {"topic": "expense", "from": today, "to": today}, {}, today)
+    assert exp["items"] == [] and "이 기기" in exp["note"]                                              # 경비는 아직 이 기기에만
     assert "error" in my_info.lookup(ctx, me, {"topic": "salary"}, {}, today)
     assert "error" in my_info.lookup(ctx, me, {"topic": "week", "from": "어느날"}, {}, today)
-    far = my_info.lookup(ctx, me, {"topic": "punches", "from": "2026-01-01", "to": "2026-12-31"}, {}, today)
-    assert far["to"].startswith("2026-03-04")                                                            # 최대 62일로 자름
+    far = my_info.lookup(ctx, me, {"topic": "punches", "from": "2026-01-01", "to": "2027-12-31"}, {}, today)
+    assert far["to"].startswith("2027-01-02")                                                            # 최대 1년(366일)으로 자름
 
 
 def test_lookup_rounds_are_capped_v476(client, auth, ctx):

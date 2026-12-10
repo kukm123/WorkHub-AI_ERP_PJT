@@ -38,6 +38,13 @@ export function parseDate(tok, base = today()) {
 export const examples = id => playExamples(id);
 
 export const greet = () => M.bot("안녕하세요, my AI입니다. 문장을 입력하면 AI가 먼저 무슨 뜻인지 이해해서 내부 시스템(출퇴근·휴가·연장근무) 처리, 외부 검색(시세·뉴스·오류 분석 등), 기타 대화로 나누어 도와드립니다. 예: 퇴근할게요 · 다음주 월요일 연차 쓰고 싶어 · 삼성전자 주가는? · 서버 connect() failed 111 원인이 뭐야. 근태 명령은 [실행]이나 위치 확인(예/아니오)을 거쳐 처리되고, /명령어도 그대로 쓸 수 있어요. 전체 목록은 /도움말")
+/** v4.83 그날 첫 화면: 오늘 안내 카드(휴가·일정·투두·진행 중 PJT). 서버에서 못 받으면 예전 인사말. */
+export async function greetToday() {
+  try {
+    const b = await get('/me/briefing');
+    if (!M.todayList().length) M.card({ type: 'brief', data: b });
+  } catch { if (!M.todayList().length) greet(); }
+}
 
 const PUNCH_CMDS = ['/출근', '/퇴근', '/직출근', '/직퇴근', '/외근', '/퇴근정정'];
 const SIMPLE_WORD = /^(출근|퇴근|직출근|직퇴근|외근)\s*(해줘|할게요?|합니다|등록(해줘)?|기록(해줘)?)?[.!]?$/;

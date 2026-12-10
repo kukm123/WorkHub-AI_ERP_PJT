@@ -20,10 +20,11 @@ from app.config import Settings, load_settings
 from app.deps import AppContext
 from app.errors import AppError
 from app.idempotency import IdempotencyMiddleware
+from app.repos import doc_id
 from app.repos.jsonfile import JsonFileRepository
 from app.repos.memory import MemoryRepository
 from app import monitor
-from app.routers import admin_settings, admin_users, agent, attendance, attendance_admin, audit, auth, calendar, leave_admin, leave_ot, todo, weeks
+from app.routers import admin_settings, admin_users, agent, attendance, attendance_admin, audit, auth, calendar, leave_admin, leave_ot, my_items, todo, weeks
 from app.routers import monitor as monitor_router
 from app.routers import rag
 from app.routers import geo
@@ -43,6 +44,7 @@ def build_context(settings: Settings, repo=None, clock=None) -> AppContext:
         else:
             repo = JsonFileRepository(settings.data_file) if settings.data_backend == "json" else MemoryRepository()
     clock = clock or Clock(settings.dev_clock or None)
+    repo.clock = clock          # 문서 번호의 날짜(YYMMDD)도 앱 시계를 따른다(v4.84)
     ai = None      # AI 연결은 agent/hub.py 가 작업마다 고른다(환경변수 키 + 설정 화면에서 등록한 연결). ctx.ai 는 테스트용 대체 클라이언트
     verify = None
     if settings.auth_backend == "firebase":
@@ -95,6 +97,7 @@ def create_app(settings: Settings | None = None, repo=None, clock=None, seed: bo
             monitor.record_access(ctx, request)
         except Exception:
             pass
+        doc_id.actor_uid.set(monitor.uid_of(ctx, request))   # 문서 번호의 이메일(기록 주인이 없는 문서는 요청한 사람)
         res = await call_next(request)
         # 캐시 정책: API 응답(근태·위치·인사정보 등)은 브라우저·중간 캐시 어디에도 남기지 않는다(no-store).
         # 화면 파일(StaticFiles: ETag 가 붙음)은 매번 서버에 확인(no-cache → 바뀌지 않았으면 304). 이미 정한 값(스트리밍 등)은 그대로.
@@ -141,7 +144,7 @@ def create_app(settings: Settings | None = None, repo=None, clock=None, seed: bo
                 time.sleep(0.5)
         return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    for r in (auth, admin_users, admin_settings, ai_admin, my_chat, events, auto_punch, attendance, attendance_admin, leave_ot, leave_admin, weeks, audit, agent, monitor_router, rag, geo, todo, calendar, projects, tasks_orders, approvals, dashboard):
+    for r in (auth, admin_users, admin_settings, ai_admin, my_chat, events, auto_punch, attendance, attendance_admin, leave_ot, leave_admin, weeks, audit, agent, monitor_router, rag, geo, todo, calendar, my_items, projects, tasks_orders, approvals, dashboard):
         app.include_router(r.router)
 
     fe = Path(settings.frontend_dir)

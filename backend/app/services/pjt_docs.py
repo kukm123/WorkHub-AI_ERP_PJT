@@ -53,8 +53,10 @@ SUM_SYSTEM = (f"너는 프로젝트 증빙 문서 요약기다. 마크다운 문
 
 
 def _coll(fid: str) -> str:
-    """id 접두어로 컬렉션 구분: pf_ = PJT 증빙(pjt_files), mf_ = my AI 개인 문서(my_files)."""
-    return "my_files" if str(fid).startswith("mf_") else "pjt_files"
+    """문서 번호로 컬렉션 구분: '<이메일>_myfile_…'(v4.84) 또는 예전 mf_ = my AI 개인 문서(my_files), 나머지 = PJT 증빙(pjt_files)."""
+    s = str(fid)
+    parts = s.rsplit("_", 3)                     # [이메일, 문서유형, YYMMDD, ####] — 이메일에 '_' 가 있어도 뒤에서 자른다
+    return "my_files" if s.startswith("mf_") or (len(parts) == 4 and parts[1] == "myfile") else "pjt_files"
 
 
 def _fpath(ctx, f, ext) -> Path:

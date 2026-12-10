@@ -94,6 +94,13 @@ def seed(ctx):
     user("u_new2", "장하린", "harin.jang@gmail.com", "pending", "member")
     user("u_rej", "문태오", "taeo.moon@gmail.com", "rejected", "member", reason="사내 직원 명단에 없음")
 
+    # v4.82: 지시받은 투두 예시(예전엔 브라우저가 만들던 시연 데이터) — 서버 컬렉션 my_todos, 문서 번호 이메일_todo_YYMMDD_####(v4.84)
+    for uid in ("u_me", "u_jh"):
+        for title, frm, fuid, due in (("주간 업무보고 작성", "오지원 과장", "u_fm", "이번 주 금요일"),
+                                      ("고객사 견적서 검토", "한대표 대표", "u_owner", "다음 주 월요일")):
+            repo.add("my_todos", {"uid": uid, "kind": "assigned", "title": title, "done": False, "due": due,
+                                                          "from": frm, "from_uid": fuid, "t": ctx.clock.now().isoformat()})
+
     cfg = load_cfg(repo)
 
     def sample3(pos):

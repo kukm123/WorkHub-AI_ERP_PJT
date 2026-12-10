@@ -37,7 +37,7 @@ export async function load() {
     dm.load(S.user).catch(() => { }),                  // 1:1 대화방 목록(서버)
     running ? null : M.pull().catch(() => { }),        // 다른 기기(웹·휴대폰·앱)에서 나눈 대화를 먼저 받아 온다(오프라인이면 이 기기 사본)
   ]);
-  if (!M.todayList().length) cmd.greet();              // 새 날짜의 첫 방문이면 인사말로 시작(지난 대화는 [과거 대화]로)
+  if (!M.todayList().length) await cmd.greetToday();  // 새 날짜의 첫 방문이면 오늘 안내로 시작(v4.83, 지난 대화는 [과거 대화]로)
   watchSync();
   mydocs.resume();                                     // 처리 중이던 내 문서 카드는 상태를 이어서 확인
   const k = globalThis.__autoKind;                     // 자동 출퇴근 알림을 눌러 열림 → 위치 확인 후 자동 기록
@@ -251,7 +251,7 @@ export async function act(a, el) {
   else if (a === 'chat-drawer') { drawer = el.dataset.side; return false; }
   else if (a === 'chat-close') { drawer = null; return false; }
   else if (a === 'chat-past') { showPast = !showPast; return false; }
-  else if (a === 'chat-clear') { M.clear(); showPast = false; cmd.greet(); return false; }
+  else if (a === 'chat-clear') { M.clear(); showPast = false; await cmd.greetToday(); return false; }
   else return false;
 }
 

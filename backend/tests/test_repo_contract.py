@@ -22,9 +22,33 @@ def test_put_get_returns_copies(repo):
     assert repo.get("c", "a") == {"v": [1], "id": "a"}
 
 
-def test_add_generates_prefixed_id(repo):
-    d = repo.add("c", {"x": 1}, prefix="p_")
-    assert d["id"].startswith("p_") and repo.get("c", d["id"])["x"] == 1
+def test_add_generates_doc_number(repo):
+    """v4.84 문서 번호 '<이메일>_<문서유형>_<YYMMDD>_<####>': 주인(uid) 이메일 → 없으면 system, 같은 접두어 안에서 순번."""
+    from app.clock import Clock
+    repo.clock = Clock("2026-12-10T09:00:00+09:00")
+    repo.put("users", "u1", {"email": "Kim@Corp.kr"})
+    a = repo.add("punches", {"uid": "u1"}, prefix="p_")
+    b = repo.add("punches", {"uid": "u1"})
+    c = repo.add("audit", {"by_uid": None, "x": 1})
+    assert (a["id"], b["id"]) == ("kim@corp.kr_punch_261210_0001", "kim@corp.kr_punch_261210_0002")
+    assert c["id"] == "system_audit_261210_0001" and repo.get("audit", c["id"])["x"] == 1
+    assert repo.new_id("my_todos", email="kim@corp.kr") == "kim@corp.kr_todo_261210_0001"
+    repo.put("my_todos", "kim@corp.kr_todo_261210_0007", {})          # 이미 있는 큰 번호 다음부터
+    assert repo.new_id("my_todos", email="kim@corp.kr") == "kim@corp.kr_todo_261210_0002"
+    assert repo.new_id("x_y", email="a@b.c") == "a@b.c_xy_261210_0001"
+
+
+def test_doc_number_continues_after_reload(tmp_path):
+    """다시 기동(파일·Firestore 에서 읽음)해도 그날 순번이 이어진다."""
+    from app.clock import Clock
+    f = str(tmp_path / "db.json")
+    r1 = JsonFileRepository(f)
+    r1.clock = Clock("2026-12-10T09:00:00+09:00")
+    r1.put("users", "u1", {"email": "a@b.c"})
+    r1.add("tasks", {"uid": "u1"})
+    r2 = JsonFileRepository(f)
+    r2.clock = r1.clock
+    assert r2.add("tasks", {"uid": "u1"})["id"] == "a@b.c_task_261210_0002"
 
 
 def test_find_where_between_order_limit(repo):
@@ -170,3 +194,14 @@ def test_firestore_prefix_isolates_environments():
     FirestoreRepository(db, prefix="test_").put("users", "a", {"n": 1})
     FirestoreRepository(db, prefix="prod_").put("users", "b", {"n": 2})
     assert [u["id"] for u in FirestoreRepository(db, prefix="test_").find("users")] == ["a"]
+
+
+def test_doc_number_uses_request_user_when_no_owner(client, auth, ctx):
+    """기록 주인(uid) 없는 문서(조직 등)는 요청한 로그인 사용자의 이메일로 번호를 매긴다(v4.84)."""
+    r = client.post("/admin/orgs", json={"name": "테스트본부", "kind": "본부"}, headers=auth("u_owner"))
+    assert r.status_code == 200, r.text
+    owner = ctx.repo.get("users", "u_owner")["email"]
+    oid = r.json()["id"]
+    assert oid.startswith(f"{owner}_org_{ctx.clock.today()[2:].replace('-', '')}_"), oid
+    a = ctx.repo.find("audit", where={"what": "조직 추가"})
+    assert not a or a[-1]["id"].startswith(f"{owner}_audit_")

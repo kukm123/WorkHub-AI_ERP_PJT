@@ -28,16 +28,18 @@ TOOLS = [{
 # v4.76 근태 질의응답: 모델이 문맥을 보고 '내 정보'를 조회한다(읽기 전용, 본인 것만). 결과로 답을 만든다.
 LOOKUP_TOOL = {
     "name": "lookup_my_info",
-    "description": "사용자 본인의 근태 탭 정보를 조회한다(읽기 전용). 질문에 답하는 데 [현재 정보]에 없는 데이터가 필요할 때만 호출한다. "
+    "description": "근태 탭 정보를 조회한다(읽기 전용). 기본은 사용자 본인, person 에 이름을 주면 그 직원(권한은 서버가 판정). 질문에 답하는 데 [현재 정보]에 없는 데이터가 필요할 때만 호출한다. "
                    "topic: punches(출퇴근·외근 기록과 장소), week(주간 근무시간·초과·지각·조퇴, 일별 출퇴근), leave(연차·보상휴가 잔여와 휴가 신청 내역), "
                    "ot(연장근무 신청 내역), schedule(일정·캘린더), todo(투두·할 일, 기간 무관), expense(경비 내역). "
-                   "from·to 는 YYYY-MM-DD(하루면 같은 날짜, 최대 62일). 결과에 없는 내용은 지어내지 말 것.",
+                   "from·to 는 YYYY-MM-DD(하루면 같은 날짜, 최대 1년 — 지난달·다음 달도 가능). 결과에 없는 내용은 지어내지 말 것. "
+                   "error 가 오면 그 문장을 그대로 짧게 안내할 것.",
     "input_schema": {
         "type": "object",
         "properties": {
             "topic": {"type": "string", "enum": ["punches", "week", "leave", "ot", "schedule", "todo", "expense"]},
             "from": {"type": "string", "description": "시작일 YYYY-MM-DD"},
             "to": {"type": "string", "description": "끝일 YYYY-MM-DD"},
+            "person": {"type": "string", "description": "다른 직원을 물을 때만 그 이름(예: 홍길동). 본인이면 비움"},
         },
         "required": ["topic"],
     },

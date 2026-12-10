@@ -1,8 +1,6 @@
 """최초 로그인 처리: 신규 이메일은 pending 으로 생성, OWNER_EMAILS 에 있으면 owner(active)로 부트스트랩.
 구현 시점: Phase 1
 """
-import uuid
-
 from app.audit import record
 
 
@@ -12,7 +10,7 @@ def ensure_user(ctx, email: str, name: str, via: str = "Google 로그인(개발�
     if found:
         return found[0]
     is_owner = email in ctx.settings.owner_emails
-    u = ctx.repo.put("users", "u_" + uuid.uuid4().hex[:10], {
+    u = ctx.repo.put("users", ctx.repo.new_id("users", email=email), {
         "name": name.strip() or email.split("@")[0], "email": email,
         "status": "active" if is_owner else "pending", "role": "owner" if is_owner else "member",
         "hr": {}, "requested_at": ctx.clock.now().isoformat(), "tv": 0,
@@ -22,7 +20,7 @@ def ensure_user(ctx, email: str, name: str, via: str = "Google 로그인(개발�
 
 
 def public_user(u: dict, include_hr: bool = True) -> dict:
-    out = {k: u.get(k) for k in ("id", "name", "email", "status", "role", "reason", "requested_at", "approved_by", "scope", "geo_consent")}
+    out = {k: u.get(k) for k in ("id", "name", "email", "status", "role", "reason", "requested_at", "approved_by", "scope", "geo_consent", "ai_share")}
     if include_hr:
         out["hr"] = u.get("hr", {})
     return out

@@ -147,6 +147,7 @@ export function html(m) {
     case 'help':
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">명령어</div><div class="col small">${CMDS.map(c2 => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><b style="min-width:4rem">${c2[0]}</b><span class="muted">${esc(c2[1])}${c2[2] ? '' : ' ' + chip('예정', 'warn')}</span></div>`).join('')}</div>
         <div class="muted small mt">입력창에 / 를 치면 명령어가 나오고 Tab 으로 자동완성됩니다. 명령어 없이 말로 요청하면 AI가 이해해 명령을 제안하고, [실행]을 눌러야 처리됩니다. 근태·휴가와 무관한 질문은 웹을 검색해 원인 분석과 대응 방안을 알려 드립니다(한 사람당 하루 입력 200만·출력 100만 토큰, 둘 중 하나라도 모두 쓰면 일반 챗봇으로 전환).</div></div>`;
+    case 'brief': return briefCard(c.data || {});    // v4.83 오늘 안내(그날 첫 화면)
     case 'myfile': return fileCard(m);          // 내 문서(OCR → md → 300자 요약)
     case 'selsum': return selCard(c);           // 범위 지정 요약
     case 'examples':
@@ -184,4 +185,32 @@ function autoCard(m) {
     ${pushBtn ? `<div class="row mt">${pushBtn}</div>` : ''}
     <div class="small muted mt" style="line-height:1.6">확인 시간에 알림이 오면 눌러 주세요. 위치를 확인해 사업장이면 출근·퇴근, 등록 거래처면 직출근·직퇴근으로 자동 기록하고, 그 밖이면 직접 기록하라고 알려 드립니다. 앱이 화면에 열려 있으면 확인 간격마다 알아서 확인합니다. 자동 기록은 직접 [취소]할 때까지 유지됩니다.</div>
     <div class="small bold mt">말로 바꾸기 (누르면 입력창에 채워집니다)</div><div class="row mt" style="flex-wrap:wrap;gap:.35rem">${ex}</div></div>`;
+}
+
+/** v4.83 my AI 오늘 안내: 휴가 → 일정 → 투두 → 진행 중 PJT. 데이터는 그날 아침 기준으로 대화에 저장된다. */
+function briefCard(b) {
+  const who = `${esc(b.name || '')}${b.rank ? ' ' + esc(b.rank) : ''}님`;
+  const day = b.date ? `${+b.date.slice(5, 7)}월 ${+b.date.slice(8, 10)}일(${esc(b.dow || '')})` : '오늘';
+  const sec = (title, body, act = '') => `<div class="br-sec"><div class="br-h"><b>${title}</b>${act}</div>${body}</div>`;
+  const leave = (b.leaves || []).map(l => `<div class="br-leave ${l.pending ? 'pending' : ''}"><b>${esc(l.label)}</b>${l.time ? ` <span class="small">${esc(l.time)}</span>` : ''}${l.pending ? ' ' + chip('승인 대기', 'warn') : ''}</div>`).join('');
+  const lead = b.off ? `${day}, 오늘은 휴가입니다. 편히 쉬세요, ${who}.`
+    : (b.leaves || []).length ? `${day}, ${who}. 오늘은 휴가가 있는 날입니다.` : `${day}, 좋은 하루 시작하세요, ${who}.`;
+  const sched = (b.schedule || []).length
+    ? (b.schedule || []).map(e => `<div class="br-row"><span class="br-t num">${esc(e.time)}</span><span class="grow">${esc(e.title)}${e.place ? ` <span class="muted">· ${esc(e.place)}</span>` : ''}</span></div>`).join('')
+      + (b.schedule_count > b.schedule.length ? `<div class="small muted">외 ${b.schedule_count - b.schedule.length}건</div>` : '')
+    : '<div class="small muted">오늘 일정이 없습니다.</div>';
+  const todo = (b.todos || []).length
+    ? (b.todos || []).map(t => `<div class="br-row"><span class="br-dot ${t.late ? 'late' : t.today ? 'today' : ''}" aria-hidden="true"></span><span class="grow">${esc(t.title)}${t.from ? ` <span class="muted">· ${esc(t.from)} 지시</span>` : ''}</span><span class="small ${t.late ? 'br-late' : 'muted'}">${t.late ? '지남 ' : ''}${esc(/^\d{4}-\d\d-\d\d$/.test(t.due || '') ? md(t.due) : t.due || '')}</span></div>`).join('')
+      + (b.todo_count > b.todos.length ? `<div class="small muted">외 ${b.todo_count - b.todos.length}개</div>` : '')
+    : '<div class="small muted">남은 투두가 없습니다.</div>';
+  const pjt = (b.pjts || []).map(p => `<button class="br-pjt" data-act="page" data-id="pjt" data-pid="${esc(p.id)}">
+      <span class="grow" style="min-width:0"><span class="bold trunc block">${esc(p.title)}</span>
+      <span class="small muted">${esc(p.role || '')} · ${esc(p.phase || '')} · 예산 <span class="${p.warn ? 'br-late' : ''}">${p.pct}%</span></span></span>
+      <span class="br-chips">${p.approvals ? chip(`승인 대기 ${p.approvals}`, 'warn') : ''}${p.late_tasks ? chip(`지난 할일 ${p.late_tasks}`, 'bad') : ''}${p.my_tasks ? chip(`내 할일 ${p.my_tasks}`) : ''}</span></button>`).join('');
+  return `<div class="card brief" style="width:min(34rem,100%)"><div class="card-k">오늘 안내</div><div class="bold">${lead}</div>
+    ${leave ? `<div class="br-leaves mt">${leave}</div>` : ''}
+    ${sec('📅 오늘 일정', sched, ' <button class="btn tiny" data-act="page" data-id="att">캘린더</button>')}
+    ${sec(`✅ 투두 <span class="muted small">${b.todo_count || 0}개 남음</span>`, todo)}
+    ${(b.pjts || []).length ? sec('📁 진행 중 PJT', `<div class="col" style="gap:.35rem">${pjt}</div>`) : ''}
+    <div class="small muted mt">출퇴근·휴가·연장은 말로 요청하세요(예: 퇴근할게요 · 내일 오후 반차). 전체 명령은 /도움말</div></div>`;
 }

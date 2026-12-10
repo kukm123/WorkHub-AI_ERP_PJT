@@ -135,7 +135,6 @@ def approve(ctx, actor, uid, hr, name=None):
 def create_user(ctx, actor, name, email, hr):
     """관리자가 직원을 직접 등록한다(바로 활성). 같은 이메일로 처음 로그인하면 이 계정으로 연결된다."""
     import re
-    import uuid
     name, email = str(name or "").strip(), str(email or "").strip().lower()
     if not name or len(name) > 40:
         raise bad_request("이름을 입력하세요(40자 이하).")
@@ -143,7 +142,7 @@ def create_user(ctx, actor, name, email, hr):
         raise bad_request("이메일 형식이 올바르지 않습니다.")
     if ctx.repo.find("users", {"email": email}):
         raise conflict("이미 등록된 이메일입니다.")
-    uid = "u_" + uuid.uuid4().hex[:10]
+    uid = ctx.repo.new_id("users", email=email)
     hr = clean_hr(ctx, hr, uid)
     with ctx.repo.atomic():
         u = ctx.repo.put("users", uid, {"name": name, "email": email, "status": "active", "role": "member", "hr": hr,

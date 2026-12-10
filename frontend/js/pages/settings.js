@@ -10,6 +10,7 @@ import * as rag from './rag.js';
 import * as aiConn from './admin/ai.js';
 import * as pwa from '../core/pwa.js';
 import { toast } from '../core/toast.js';
+import { post } from '../core/api.js';
 
 let sub = null;
 let conn = null;      // AI·MCP 연결 안의 화면: 'ai'(소유자) | 'mcp'
@@ -36,7 +37,17 @@ function account() {
     <tr><th>권한</th><td>${chip(ROLE_NAME[u.role], u.role === 'member' ? '' : 'ok')} ${chip(ST_NAME[u.status], 'ok')}</td></tr>
     <tr><th>소속 조직</th><td>${esc(u.org_path || '-')}</td></tr><tr><th>사번·직급</th><td>${esc(h.empNo || '-')} · ${esc(h.dept || '-')} ${esc(h.rank || '')}</td></tr></tbody></table>
     <div class="row mt"><div class="small muted grow">${S.cfg?.auth === 'firebase' ? 'Google 계정으로 로그인했습니다.' : '로그인은 개발용입니다(운영은 Google 로그인).'}</div><button class="btn" data-act="logout">로그아웃</button></div></section>
-    ${pwaPane()}`;
+    ${sharePane()}${pwaPane()}`;
+}
+/** v4.82 my AI 서버 조회 허용(개인 설정) */
+function sharePane() {
+  const on = !!S.user.ai_share;
+  return `<section class="pane mt" style="max-width:34rem" aria-labelledby="share-h"><div class="row mb"><div class="bold grow" id="share-h">my AI 서버 조회 허용</div>${on ? chip('허용함', 'ok') : chip('허용 안 함')}</div>
+    <label class="row" style="gap:.5rem;align-items:flex-start;cursor:pointer"><input type="checkbox" id="ai-share" ${on ? 'checked' : ''} style="margin-top:.2rem">
+      <span class="small">my AI 가 내 <b>서버 기록</b>(출퇴근·근무시간·휴가·연장·일정·투두)을 조회해 외부 AI 로 답하는 것을 허용합니다.
+      <br>켜면 지난달·다음 달 일정도 물어볼 수 있고, <b>같은 팀원과 대표·수퍼관리자</b>도 자기 my AI 로 나를 조회할 수 있습니다(그 사람도 허용한 경우만, 조회 기록은 감사 로그).
+      <br>끄면 근태 탭에 지금 불러와 있는 자료만 보고 답하고, 다른 사람의 조회도 막힙니다. 위치 좌표·경비는 다른 사람에게 보이지 않습니다.</span></label>
+    ${on ? `<div class="small muted mt">허용한 시각 ${esc(String(S.user.ai_share).slice(0, 16).replace('T', ' '))}</div>` : ''}</section>`;
 }
 /** PWA 모바일 설치 및 업데이트: 미설치 → 설치, 설치한 앱 → 새 버전 강제 업데이트 */
 function pwaPane() {
@@ -85,5 +96,11 @@ export async function act(a, el) {
   return cur() === 'admin' ? admin.act(a, el) : isAi() ? aiConn.act(a, el) : cur() === 'mcp' ? rag.act(a, el) : false;
 }
 export const input = el => (cur() === 'admin' ? admin.input(el) : isAi() ? aiConn.input(el) : cur() === 'mcp' ? rag.input(el) : undefined);
-export const change = el => (cur() === 'admin' ? admin.change(el) : isAi() ? aiConn.change(el) : cur() === 'mcp' ? rag.change(el) : undefined);
+async function share(el) {
+  const r = await post('/me/ai-share', { on: el.checked });
+  S.user = { ...S.user, ai_share: r.ai_share };
+  toast(r.ai_share ? 'my AI 서버 조회를 허용했습니다.' : 'my AI 서버 조회 허용을 해제했습니다.');
+  return 'rerender';
+}
+export const change = el => el.id === 'ai-share' ? share(el) : (cur() === 'admin' ? admin.change(el) : isAi() ? aiConn.change(el) : cur() === 'mcp' ? rag.change(el) : undefined);
 export const badgeCount = () => (isAdmin(S.user) ? admin.badgeCount() : 0);

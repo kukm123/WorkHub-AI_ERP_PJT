@@ -258,7 +258,7 @@ def test_my_ai_file_same_pipeline_and_private(client, auth, ctx):
     me, jh, owner = auth("u_me"), auth("u_jh"), auth("u_owner")
     ctx.ai = ai = DocAI()
     r = myup(client, me, PDF, "견적.pdf", title="내 견적 메모")
-    assert r.status_code == 200 and r.json()["id"].startswith("mf_")
+    assert r.status_code == 200 and r.json()["id"].startswith("seoyeon.kim@company.kr_myfile_")
     fid = r.json()["id"]
     f = client.get(f"/bot/files/{fid}", headers=me).json()
     assert f["status"] == "완료" and len(f["summary"]) <= 300 and [c["kinds"] for c in ai.calls] == [["text"]]

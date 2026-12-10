@@ -9,8 +9,12 @@
  * 투두 = { id, kind: 'assigned'(지시받은 투두) | 'mine'(내가 기록), title, done, due?(YYYY-MM-DD 또는 표시용 문구), from?(지시자), to?/toName?(내가 지시한 대상), wbs? }
  *   지시받은 투두는 완료 체크만 할 수 있고(추가·삭제 불가), 내가 기록하는 투두는 추가·완료·삭제가 가능하다.
  *   wbs 는 wbsFrom:'ai' 로 처음 한 번만 넣고, 이후 임의 수정은 거절한다.
- * 구현 시점: Phase 4(외부 연동은 별도)
+ * v4.82: 기본은 '서버 드라이버'(Firestore 컬렉션 cal_events·my_todos, 문서 번호 이메일_YYMMDD_###). 로컬 드라이버는 예전 기록을
+ *   서버로 한 번 옮길 때(moveLocal)와 시험용으로만 남긴다.
+ * 구현 시점: Phase 4(외부 연동은 별도) · v4.82 서버 저장
  */
+import { del, get, patch, post } from './api.js';
+import { S } from './state.js';
 const ls = typeof localStorage !== 'undefined' ? localStorage : null;
 const key = (k, uid) => `wh_ext_${k}_${uid}`;
 const read = (k, uid) => { try { return JSON.parse(ls?.getItem(key(k, uid)) || '[]'); } catch { return []; } };
@@ -92,7 +96,44 @@ const LOCAL = {
   },
 };
 
-const driver = () => globalThis.EXT_DRIVER || LOCAL;
+/** v4.82 서버 저장. 남의 캘린더(uid ≠ 나)는 서버가 공개 범위로 걸러 준다. */
+const q = encodeURIComponent;
+const SERVER = {
+  name: '서버 저장',
+  calendar: {
+    list: async (uid, from, to) => { await moveLocal(); return get(`/calendar/events?start=${q(from)}&end=${q(to)}${uid && uid !== S.user?.id ? `&uid=${q(uid)}` : ''}`); },
+    add: async (uid, ev) => (await post('/calendar/events', { events: [ev] }))[0],
+    addSeries: async (uid, ev) => {
+      const series = ev.series || id();
+      return post('/calendar/events', { events: (ev.days || []).map(d => ({ ...ev, ...d, series, days: undefined })) });
+    },
+    remove: (uid, eid) => del('/calendar/events/' + q(eid)),
+  },
+  todos: {
+    list: async () => { await moveLocal(); return get('/todos'); },
+    add: (uid, t) => post('/todos', t),
+    patch: (uid, tid, t) => patch('/todos/' + q(tid), t),
+    toggle: (uid, tid) => post(`/todos/${q(tid)}/toggle`),
+    remove: (uid, tid) => del('/todos/' + q(tid)),
+  },
+};
+
+/** 예전에 이 브라우저에만 저장했던 일정·투두를 서버로 한 번 옮긴다(시연용 '지시받은 투두'는 제외). */
+let moving = null;
+function moveLocal() {
+  const uid = S.user?.id;
+  if (!uid || !ls || ls.getItem(key('moved', uid))) return Promise.resolve();
+  if (moving) return moving;
+  const cal = read('cal', uid), todo = read('todo', uid).filter(t => t.kind !== 'assigned');
+  if (!cal.length && !todo.length) { ls.setItem(key('moved', uid), '1'); return Promise.resolve(); }
+  moving = post('/calendar/import-local', { cal, todo })
+    .then(() => { ls.setItem(key('moved', uid), '1'); ls.removeItem(key('cal', uid)); ls.removeItem(key('todo', uid)); })
+    .catch(() => { /* 다음에 다시 시도 */ })
+    .finally(() => { moving = null; });
+  return moving;
+}
+
+const driver = () => globalThis.EXT_DRIVER || SERVER;
 export const extName = () => driver().name || '외부 시스템';
 export const isLocal = () => driver() === LOCAL;
 export const calendar = {

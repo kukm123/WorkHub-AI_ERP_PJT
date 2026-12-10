@@ -731,3 +731,17 @@ button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 .po-doc table{width:100%;border-collapse:collapse;font-size:.8125rem}
 .po-doc th{text-align:left;font-weight:600;color:var(--muted);width:5.5rem;padding:.15rem 0}
 .po-doc td{padding:.15rem 0}
+/* my AI 오늘 안내(v4.83) */
+.brief .br-sec{margin-top:.65rem;padding-top:.55rem;border-top:1px solid var(--line)}
+.brief .br-h{display:flex;align-items:center;gap:.4rem;justify-content:space-between;margin-bottom:.3rem;font-size:.85rem}
+.brief .br-row{display:flex;align-items:center;gap:.5rem;font-size:.85rem;padding:.12rem 0}
+.brief .br-t{flex:none;min-width:5.2rem;color:var(--muted);font-size:.8rem}
+.brief .br-dot{flex:none;width:.45rem;height:.45rem;border-radius:50%;background:var(--line)}
+.brief .br-dot.today{background:var(--accent)}.brief .br-dot.late{background:#d64545}
+.brief .br-late{color:#c0392b;font-weight:600}
+.brief .br-leaves{display:grid;gap:.3rem}
+.brief .br-leave{padding:.45rem .6rem;border-radius:.5rem;background:#eaf5f1;border:1px solid #bfe0d4;font-size:.85rem}
+.brief .br-leave.pending{background:#fff7e6;border-color:#f0d9a8}
+.brief .br-pjt{display:flex;align-items:center;gap:.5rem;width:100%;text-align:left;padding:.45rem .6rem;border:1px solid var(--line);border-radius:.55rem;background:var(--sunken);color:var(--ink);cursor:pointer}
+.brief .br-pjt:hover{border-color:var(--accent)}
+.brief .br-chips{flex:none;display:flex;flex-wrap:wrap;gap:.25rem;justify-content:flex-end;max-width:50%}

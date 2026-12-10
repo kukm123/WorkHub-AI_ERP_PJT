@@ -1,15 +1,14 @@
 """1:1 대화(서버 메시징). 대화 당사자 두 사람만 읽고 쓴다 — 관리자·소유자용 API 는 없고 감사 로그에도 내용을 남기지 않는다.
 - dm_rooms/{uid}__{peer}: 사람마다 대화방 목록 한 줄 {uid, peer, pair, label, last_t, unread}. 한쪽이 방을 만들면 양쪽에 생긴다.
-- dm_msgs/{pair}__{mid}: 메시지 {pair, uid(보낸 사람), name, text, sheet?, t(서버 시각), day, sum(요약 보관됨)}.
-  mid 는 화면이 만든 id → 같은 메시지를 다시 보내도 한 번만 저장(네트워크 재시도 안전).
-- dm_sums/{id}: 요약 카드 {pair, at, count, speakers, brief, model, by}. [요약 보관]은 아직 요약하지 않은 원문을 AI('1:1 대화 요약' 작업)로 요약.
+- dm_msgs/{이메일_dm_YYMMDD_####}: 메시지 {pair, mid, uid(보낸 사람), name, text, sheet?, t(서버 시각), day, sum(요약 보관됨)}.
+  mid 는 화면이 만든 id → 같은 방에 같은 mid 가 있으면 다시 저장하지 않는다(네트워크 재시도 안전). (v4.84 전: {pair}__{mid})
+- dm_sums/{이메일_dmsum_YYMMDD_####}: 요약 카드 {pair, at, count, speakers, brief, model, by}. [요약 보관]은 아직 요약하지 않은 원문을 AI('1:1 대화 요약' 작업)로 요약.
 - 보관: 원문 최근 7일(오늘 포함), 요약 카드 6개월. 읽을 때 지난 것을 지운다.
 - 바뀌면 두 사람 모두에게 실시간 알림(realtime.bump) → 상대·내 다른 기기 화면이 곧바로 새로 받는다.
 구현 시점: v4.40 (1:1 서버 메시징·실시간 동기화). 이전(v4.3x)에는 브라우저에만 저장되는 시험판이었다.
 """
 import json
 import re
-import uuid
 
 from app import realtime
 from app.domain.dates import add_days
@@ -92,7 +91,7 @@ def _prune(ctx, pair):
             ctx.repo.delete(SUMS, s["id"])
         else:
             sums.append(s)
-    return sorted(msgs, key=lambda m: (m.get("t", ""), m["id"])), sorted(sums, key=lambda s: s.get("at", ""))
+    return sorted(msgs, key=lambda m: m.get("t", "")),sorted(sums, key=lambda s: s.get("at", ""))
 
 
 def _pub_msg(m):
@@ -124,12 +123,12 @@ def send(ctx, me, peer: str, b: dict) -> dict:
         raise bad_request(f"메시지는 1~{TEXT_MAX}자로 보내세요.", "dm_text")
     if sheet is not None and len(json.dumps(sheet, ensure_ascii=False)) > SHEET_MAX:
         raise bad_request("첨부한 내역이 너무 큽니다.", "dm_sheet")
-    key = f"{r['pair']}__{mid}"
     now = ctx.clock.now()
     with ctx.repo.atomic():
-        cur = ctx.repo.get(MSGS, key)
-        if cur:                                          # 재전송: 한 번만 저장
-            return _pub_msg(cur)
+        cur = ctx.repo.find(MSGS, where={"pair": r["pair"], "mid": mid}, limit=1)
+        if cur:                                          # 재전송: 한 번만 저장(같은 방·같은 화면 메시지 id)
+            return _pub_msg(cur[0])
+        key = ctx.repo.new_id(MSGS, email=me.get("email") or me["id"])     # 문서 번호(v4.84)
         doc = {"id": key, "pair": r["pair"], "mid": mid, "uid": me["id"], "name": me.get("name") or "", "text": text,
                "t": now.isoformat(timespec="seconds"), "day": ctx.clock.today(), "sum": False}
         if sheet is not None:
@@ -153,7 +152,7 @@ def summarize(ctx, me, peer: str) -> dict:
     if not fresh:
         raise bad_request("요약할 새 대화가 없습니다.", "dm_nothing")
     res = dm_summary.summarize(ctx, me, [{"name": m.get("name") or "", "text": m.get("text") or ""} for m in fresh])
-    row = {"id": "s_" + uuid.uuid4().hex[:12], "pair": r["pair"], "at": ctx.clock.now().isoformat(timespec="seconds"),
+    row = {"id": ctx.repo.new_id(SUMS, email=me.get("email") or me["id"]), "pair": r["pair"], "at": ctx.clock.now().isoformat(timespec="seconds"),
            "count": res.get("count") or len(fresh), "speakers": res.get("speakers") or [], "brief": res.get("brief") or "",
            "model": res.get("model") or "", "by": res.get("by") or ""}
     with ctx.repo.atomic():

@@ -3,7 +3,6 @@
 구현 시점: v4.32 (AI 연결 설정)
 """
 import time
-import uuid
 from urllib.parse import urlparse
 
 from app.agent import hub
@@ -90,7 +89,7 @@ def _fields(ctx, b: dict, cur: dict | None) -> dict:
 
 def create(ctx, actor, b: dict) -> dict:
     d = _fields(ctx, b, None)
-    d.update(id="ai_" + uuid.uuid4().hex[:10], preset=b.get("preset"), ver=1, created=ctx.clock.now().isoformat(timespec="seconds"), by=actor["id"])
+    d.update(id=ctx.repo.new_id(hub.CONN, email=actor.get("email") or actor["id"]), preset=b.get("preset"), ver=1, created=ctx.clock.now().isoformat(timespec="seconds"), by=actor["id"])
     ctx.repo.put(hub.CONN, d["id"], d)
     record(ctx, actor, "AI 연결 추가", None, f"{hub.label(d)} · {'외부' if d['external'] else '사내'}" + (" · 사내 데이터 허용" if d["company_data"] else ""))
     return _pub(ctx, d)

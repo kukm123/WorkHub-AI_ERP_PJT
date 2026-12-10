@@ -3,10 +3,10 @@
 """
 import copy
 import threading
-import uuid
 from contextlib import contextmanager
 
 from app.errors import AppError
+from app.repos import doc_id
 from app.repos.base import APPEND_ONLY, NO_DELETE, Repository
 
 
@@ -51,8 +51,42 @@ class MemoryRepository(Repository):
             self._mutated(coll)
             return copy.deepcopy(d)
 
+    # ---------- 문서 번호(v4.84): '<이메일>_<문서유형>_<YYMMDD>_<####>' — repos/doc_id.py ----------
+    clock = None            # main.build_context 가 앱 시계를 넣는다(개발 시계 날짜로 번호를 매기도록)
+
+    def _email_of(self, uid):
+        u = self._data.get("users", {}).get(uid) if isinstance(uid, str) else None
+        return u.get("email") if u else None
+
+    def owner_email(self, doc) -> str:
+        """기록 주인의 이메일: 문서의 uid(·by_uid·by·asg) → 요청한 로그인 사용자 → 'system'."""
+        for f in doc_id.OWNER_FIELDS:
+            e = self._email_of((doc or {}).get(f))
+            if e:
+                return doc_id.clean_email(e)
+        return doc_id.clean_email(self._email_of(doc_id.actor_uid.get()))
+
+    def new_id(self, coll, email=None, doc=None) -> str:
+        """다음 문서 번호. email 을 주지 않으면 doc 의 주인(owner_email)으로 정한다."""
+        pre = f"{doc_id.clean_email(email) if email else self.owner_email(doc)}_{doc_id.doc_type(coll)}_{doc_id.day_part(self.clock)}_"
+        with self._lock:
+            seq = self.__dict__.setdefault("_seq", {})
+            n = seq.get((coll, pre))
+            if n is None:                       # 처음 쓰는 접두어: 이미 있는 번호 중 가장 큰 값부터
+                n = 0
+                for k in self._data.get(coll, {}):
+                    if k.startswith(pre) and k[len(pre):].isdigit():
+                        n = max(n, int(k[len(pre):]))
+            n += 1
+            while f"{pre}{n:04d}" in self._data.get(coll, {}):
+                n += 1
+            seq[(coll, pre)] = n
+            return f"{pre}{n:04d}"
+
     def add(self, coll, doc, prefix=""):
-        return self.put(coll, prefix + uuid.uuid4().hex[:12], doc)
+        """새 문서를 번호를 매겨 저장. prefix 는 예전 호출 호환용(쓰지 않음)."""
+        with self._lock:
+            return self.put(coll, self.new_id(coll, doc=doc), doc)
 
     def update(self, coll, id, fields):
         with self._lock:
