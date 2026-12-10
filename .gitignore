@@ -35,3 +35,16 @@ htmlcov/
 Thumbs.db
 .vscode/
 .idea/
+
+# --- 소스코드만 올림: 문서·기획서·스크린샷·운영 메모 제외(루트 README 만 유지) ---
+docs/
+*.md
+!/README.md
+*.jpg
+*.jpeg
+*.gif
+*.mp4
+*.pdf
+*.docx
+*.pptx
+*.xlsx
