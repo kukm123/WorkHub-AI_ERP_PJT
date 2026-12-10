@@ -1,0 +1,193 @@
+/**
+ * 슬래시 명령 해석 후 서버 호출. 근태(출근·퇴근·직출·직퇴·외근)·휴가·연장근무는 실제 API 를 쓰고,
+ * 업무·일정·경비·일보는 서버 연동 전이라 '예정' 안내 카드만 보여 준다.
+ * 자연어 해석은 Phase 6(Claude Haiku 5.5)에서 추가한다. 지금은 '출근'·'퇴근' 단어만 명령으로 인식한다.
+ * 구현 시점: Phase 2~3
+ */
+import { get, post, streamPost } from '../core/api.js';
+import { nowIso } from '../core/clock.js';
+import { addDays, dayOf, hm } from '../core/dates.js';
+import * as punch from './punch.js';
+import * as auto from './auto.js';
+import { CMDS, PLANNED_NOTE } from './cmddefs.js';
+import * as M from './messages.js';
+import { play as playExamples } from './demo.js';
+
+const KIND_OF = { '/출근': 'in', '/퇴근': 'out', '/직출근': 'dirIn', '/직퇴근': 'dirOut', '/외근': 'field' };
+const today = () => dayOf(nowIso());
+
+/** 'YYYY-MM-DD' · 'M/D' · 오늘/내일/모레 → 날짜. 못 읽으면 null */
+export function parseDate(tok, base = today()) {
+  if (!tok) return null;
+  if (tok === '오늘') return base;
+  if (tok === '내일') return addDays(base, 1);
+  if (tok === '모레') return addDays(base, 2);
+  let m = tok.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = tok.match(/^(\d{1,2})[/.](\d{1,2})$/) || tok.match(/^(\d{1,2})월\s*(\d{1,2})일?$/);
+  if (m) {
+    let d = `${base.slice(0, 4)}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+    if (d < base) d = `${+base.slice(0, 4) + 1}${d.slice(4)}`;
+    return d;
+  }
+  return null;
+}
+
+/** 퀵버튼 [사용 방법 예시]에서 고른 한 가지. 명령 목록은 /도움말. */
+export const examples = id => playExamples(id);
+
+export const greet = () => M.bot("안녕하세요, my AI입니다. 문장을 입력하면 AI가 먼저 무슨 뜻인지 이해해서 내부 시스템(출퇴근·휴가·연장근무) 처리, 외부 검색(시세·뉴스·오류 분석 등), 기타 대화로 나누어 도와드립니다. 예: 퇴근할게요 · 다음주 월요일 연차 쓰고 싶어 · 삼성전자 주가는? · 서버 connect() failed 111 원인이 뭐야. 근태 명령은 [실행]이나 위치 확인(예/아니오)을 거쳐 처리되고, /명령어도 그대로 쓸 수 있어요. 전체 목록은 /도움말")
+
+const PUNCH_CMDS = ['/출근', '/퇴근', '/직출근', '/직퇴근', '/외근', '/퇴근정정'];
+const SIMPLE_WORD = /^(출근|퇴근|직출근|직퇴근|외근)\s*(해줘|할게요?|합니다|등록(해줘)?|기록(해줘)?)?[.!]?$/;
+
+/** 입력 처리: 입력한 문장(슬래시 명령 포함)은 바로 시스템을 돌리지 않고 서버의 AI(설정 > AI·MCP 연결 > AI 연결)가 먼저 의도를 판단한다
+ *  (내부 시스템 처리 / 외부 검색 / 기타). AI 를 쓸 수 없을 때(연결 없음·한도 초과·장애)만 아래 규칙으로 직접 처리한다.
+ *  퀵버튼의 출근·퇴근은 입력 문장이 아니므로 run() 으로 바로 실행한다. */
+export async function runText(raw, history = []) {
+  raw = raw.trim();
+  if (raw === '/' || raw === '/도움말') return run('/도움말');
+  return askBot(raw, history, false);
+}
+
+/** 일반 질문 답변의 [구글 검색을 해드릴까요?] — 같은 질문을 일반 질문으로 유지한 채 웹 검색을 강제한다. */
+export function askSearch(text, history = []) {
+  return askBot(text, history, true);
+}
+
+/** AI 를 쓸 수 없을 때의 직접 처리: 슬래시 명령·출근/퇴근 단어만 해석한다(그 밖에는 서버의 일반 챗봇 답변을 그대로 둠). */
+const localOf = raw => (raw.startsWith('/') ? raw : SIMPLE_WORD.test(raw) ? '/' + raw.match(SIMPLE_WORD)[1] : null);
+
+/** 자연어 질문: 서버가 시스템 질문/일반 질문을 판단하고, 답을 스트리밍(SSE)으로 보낸다. 글자가 도착하는 대로 말풍선에 쓴다. */
+async function askBot(text, history, forceSearch) {
+  const charting = /차트|그래프|트렌드|트랜드|파이|도넛|산점|상관|히트맵|히스토그램/.test(text);
+  const typing = M.push({ who: 'bot', kind: 'typing', charting });
+  const redraw = () => globalThis.dispatchEvent(new Event('wh:render'));
+  redraw();                                                  // 첫 이벤트가 오기 전까지 '생각 중' 표시
+  let m = null, proposal = null, fb = false;
+  const start = mode => {
+    M.remove(typing.id);
+    m = M.push({ who: 'bot', kind: 'text', text: '', streaming: true, charting, src: mode === 'claude' ? 'claude' : 'basic', route: 'system', searches: [], sources: [] });
+    redraw();
+  };
+  try {
+    await streamPost('/bot/stream', { text, history, force_search: !!forceSearch }, ev => {
+      if (ev.type === 'meta') {
+        if (ev.notice) M.sys(ev.notice);
+        if (ev.mode === 'fallback') fb = true;
+        start(ev.mode);
+      } else if (!m) return;
+      else if (ev.type === 'route') { m.route = ev.route; m.web = ev.route === 'general'; M.refresh(m); }
+      else if (ev.type === 'fallback') { fb = true; m.src = 'basic'; M.refresh(m); }
+      else if (ev.type === 'reset') { m.text = ''; M.refresh(m); }
+      else if (ev.type === 'text') { m.text += ev.text; M.refresh(m); }
+      else if (ev.type === 'search') { m.searches.push(ev.query); m.searchOffer = false; M.refresh(m); }
+      else if (ev.type === 'search_offer') { m.searchOffer = true; m.searchFor = ev.query || text; M.refresh(m); }
+      else if (ev.type === 'sources') { for (const s of ev.items) if (!m.sources.some(x => x.url === s.url)) m.sources.push(s); M.refresh(m); }
+      else if (ev.type === 'proposal') proposal = ev.proposal;
+      else if (ev.type === 'note') M.sys(ev.text);
+      else if (ev.type === 'error') { m.text += (m.text ? '\n\n' : '') + '⚠ ' + ev.message; M.refresh(m); }
+      else if (ev.type === 'done') {
+        if (ev.truncated) M.sys('입력이 너무 길어 앞부분만 사용했습니다.');
+        if (m && ev.by) { m.by = ev.by; M.refresh(m); }                              // 실제로 답한 AI 연결 이름
+        if (m && !m.text && !(m.searches || []).length) { M.remove(m.id); m = null; }   // 알림만 있는 경우 빈 말풍선은 두지 않는다
+      }
+    });
+  } catch (e) {
+    if (e.status === 401) { M.remove(typing.id); throw e; }
+    if (m) m.text += (m.text ? '\n\n' : '') + '⚠ ' + (e.status ? e.message : '응답이 중간에 끊겼습니다. 다시 시도해 주세요.');
+    else { M.remove(typing.id); M.bot('⚠ ' + e.message); }
+  } finally {
+    M.remove(typing.id);
+    if (m) { m.streaming = false; M.save(); }
+    const direct = fb ? localOf(text) : null;
+    if (direct && m) { M.remove(m.id); M.save(); proposal = null; }         // AI 없이 직접 처리할 입력이면 일반 챗봇 답을 지우고 명령으로 실행
+    if (proposal && PUNCH_CMDS.includes(proposal.command)) { const cmd = proposal.command; proposal = null; redraw(); await run(cmd); }   // 출퇴근은 곧바로 위치 확인(예/아니오)으로
+    else if (proposal && proposal.command === '/자동출퇴근' && !proposal.args) { proposal = null; redraw(); await run('/자동출퇴근'); }   // 설정 보기는 바꾸는 것이 없어 바로
+    else if (proposal) M.card({ type: 'proposal', ...proposal, state: '' });
+    redraw();
+    if (direct) await run(direct);
+  }
+}
+
+/** 제안 카드의 [실행]/[취소] */
+export async function proposalAction(mid, what) {
+  const m = M.find(mid);
+  if (!m || m.demo || m.card.state) return;
+  m.card.state = what === 'run' ? 'run' : 'cancel'; M.save();
+  if (what !== 'run') return;
+  const line = m.card.command + (m.card.args ? ' ' + m.card.args : '');
+  M.me(line);
+  await run(line);
+}
+
+export async function run(raw) {
+  const sp = raw.indexOf(' '), cmd = sp < 0 ? raw : raw.slice(0, sp), arg = sp < 0 ? '' : raw.slice(sp + 1).trim();
+  const def = CMDS.find(c => c[0] === cmd);
+  if (!def) return M.bot(`'${cmd}' 은(는) 없는 명령어입니다. /도움말 로 목록을 확인하세요.`);
+  if (cmd === '/도움말') return M.card({ type: 'help' });
+  if (cmd === '/경비') return playExamples('exp');
+  if (cmd === '/PJT') return M.bot('PJT는 상단 [PJT수행] 탭의 프로젝트 방에서 처리합니다: 대화·스레드, /할일, /발주(PM 승인 시 예산 차감), 단계 전환 또는 정량 실적 입력, @에이전트(조회·제안). 방 안의 [사용 방법]에서 기능별 예시와 내 역할로 가능한 일을 볼 수 있어요. 새 프로젝트는 [PJT등록]에서 예산 결의서를 상신하고, 끝난 프로젝트는 [PJT완료]에서 정산·완료 보고를 올립니다.');
+  if (!def[2]) return M.card({ type: 'planned', name: PLANNED_NOTE[cmd] });
+  if (KIND_OF[cmd]) return punch.start(KIND_OF[cmd]);
+  if (cmd === '/퇴근정정') return punch.fixStart();
+  if (cmd === '/자동출퇴근') {
+    try { return arg ? await auto.apply(arg) : await auto.show(); } catch (e) { if (e.status === 401) throw e; return M.bot('⚠ ' + e.message); }
+  }
+  if (cmd === '/연차' || cmd === '/반차' || cmd === '/오전반차' || cmd === '/오후반차') return leave(cmd, arg);
+  if (cmd === '/연장') return overtime(arg);
+}
+
+async function leave(cmd, arg) {
+  const toks = arg.split(/\s+/).filter(Boolean);
+  const type = toks.some(t => t.startsWith('보상')) ? '보상휴가' : '연차';
+  let half = null;
+  if (cmd === '/오전반차') half = 'am';
+  else if (cmd === '/오후반차') half = 'pm';
+  else if (cmd === '/반차') half = toks.some(t => t.startsWith('오전')) ? 'am' : toks.some(t => t.startsWith('오후')) ? 'pm' : null;
+  if (cmd !== '/연차' && !half) return M.bot('반차는 오전·오후를 알려 주세요. 예: /오전반차 12/28 , /오후반차 내일');
+  const date = parseDate(toks.find(t => parseDate(t)), today()) || addDays(today(), 1);
+  try {
+    await post('/leaves', { date, type, hours: half ? 4 : 8, half });
+    const b = await get('/leaves/balance');
+    M.card({ type: 'leave', kind: type, date, hours: half ? 4 : 8, half, annual_left: b.annual_left, annual_debt: b.annual_debt, comp_balance: b.comp_balance });
+  } catch (e) { if (e.status === 401) throw e; M.bot('⚠ ' + e.message); }
+}
+
+/** /연장 [날짜] 시간  |  /연장 [날짜] HH:MM~HH:MM   (날짜: 오늘·내일·모레·M/D·11월29일·YYYY-MM-DD, 없으면 오늘)
+ *  시간만 주면 그 날 근로제도의 퇴근 시각부터 그 시간만큼. 알 수 없는 말이 섞이면 추측하지 않고 사용법을 알려 준다. */
+export function parseOvertime(arg, base = today()) {
+  let date = null, hours = null, range = null;
+  for (const t of arg.split(/\s+/).filter(Boolean)) {
+    let m;
+    if ((m = t.match(/^(\d{1,2}):(\d{2})~(\d{1,2}):(\d{2})$/))) { range = [+m[1] * 60 + +m[2], +m[3] * 60 + +m[4]]; continue; }
+    if (!date && parseDate(t, base)) { date = parseDate(t, base); continue; }
+    if (hours == null && (m = t.match(/^(\d+(?:\.\d+)?)(?:시간|h)?$/i))) { hours = parseFloat(m[1]); continue; }
+    return { error: `'${t}' 은(는) 이해하지 못했습니다.` };
+  }
+  if (range) {
+    if (!(range[1] > range[0]) || range[1] > 24 * 60 || range[1] - range[0] > 12 * 60) return { error: '시간 범위는 시작이 끝보다 빨라야 하고 12시간 이하여야 합니다.' };
+    return { date: date || base, range };
+  }
+  if (!(hours > 0 && hours <= 12)) return { error: '연장 시간은 0 초과 12 이하로 알려 주세요.' };
+  return { date: date || base, hours };
+}
+
+async function overtime(arg) {
+  const USAGE = '사용법: /연장 2 · /연장 12/2 4시간 · /연장 11월29일 18:00~21:00 (날짜 생략 시 오늘, 시간만 주면 퇴근 시각부터)';
+  const p = parseOvertime(arg);
+  if (p.error) return M.bot(`${p.error} ${USAGE}`);
+  try {
+    const d = await get('/attendance/day');
+    const f = x => `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+    let start, end;
+    if (p.range) [start, end] = p.range;
+    else {
+      const [eh, em] = d.regime.end.split(':').map(Number);
+      start = eh * 60 + em; end = start + Math.round(p.hours * 60);
+      if (end > 24 * 60) return M.bot(`퇴근 시각(${f(start)})부터 ${p.hours}시간이면 자정을 넘습니다. 시간 범위로 알려 주세요. 예: /연장 ${p.date} ${f(start)}~23:45`);
+    }
+    await post('/ot-requests', { date: p.date, start: f(start), end: f(Math.min(end, 24 * 60 - 1)), reason: 'my AI에서 신청' });
+    M.card({ type: 'ot', date: p.date, from: f(start), to: f(Math.min(end, 24 * 60 - 1)) });
+  } catch (e) { if (e.status === 401) throw e; M.bot('⚠ ' + e.message); }
+}

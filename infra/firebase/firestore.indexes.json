@@ -1,0 +1,1 @@
+{"_comment": "Firestore 인덱스 정의. 저장소 메서드의 조회 패턴(uid·기간·상태)에서 도출", "indexes": [], "fieldOverrides": []}

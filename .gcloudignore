@@ -1,0 +1,19 @@
+# gcloud run deploy --source 로 Cloud Build 에 올리지 않는 것 (.dockerignore 와 같게 유지)
+# 비밀값(.env)·개발 데이터가 빌드 버킷으로 나가지 않게 한다.
+.gcloudignore
+.env
+.env.*
+!.env.example
+data/
+**/__pycache__/
+**/*.pyc
+backend/tests/
+frontend/tests/
+.pytest_cache/
+.git/
+docs/
+infra/
+scripts/
+.firebase/
+firebase.json
+.firebaserc

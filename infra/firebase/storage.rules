@@ -1,0 +1,9 @@
+rules_version = '2';
+// 워크 허브: 브라우저의 Storage 직접 접근을 모두 막는다(업로드·다운로드는 서버 API 경유). 2026-12-03 결정.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

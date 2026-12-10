@@ -1,0 +1,14 @@
+# 로컬 실행 구성: docker compose up  → http://localhost:8000
+# (모의 자체 시스템 mock_upstream 서비스는 Phase 4 에서 추가)
+# 구현 시점: Phase 0
+services:
+  app:
+    build: .
+    ports: ["8000:8080"]
+    user: "0"              # 로컬 볼륨(./data) 쓰기 권한용. 운영 이미지는 일반 사용자(app)로 실행
+    env_file: [.env.example]
+    environment:
+      DEV_MODE: "1"
+      DATA_BACKEND: json
+    volumes:
+      - ./data:/srv/data

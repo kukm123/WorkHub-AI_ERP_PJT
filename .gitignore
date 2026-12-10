@@ -1,0 +1,37 @@
+# --- 비밀·환경 (절대 올리지 않음) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*service-account*.json
+*credentials*.json
+*-adminsdk-*.json
+secrets/
+
+# --- 로컬 데이터·업로드(개인정보 포함 가능) ---
+data/*
+!data/.gitkeep
+!data/uploads/
+data/uploads/*
+!data/uploads/.gitkeep
+*.bak*
+*.tmp
+
+# --- 빌드·캐시 ---
+.firebase/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+dist/
+.coverage
+htmlcov/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

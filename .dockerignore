@@ -1,0 +1,14 @@
+# 이미지에 넣지 않는 것: 비밀값·개발 데이터·테스트·캐시
+.env
+.env.*
+!.env.example
+data/
+**/__pycache__/
+**/*.pyc
+backend/tests/
+frontend/tests/
+.pytest_cache/
+.git/
+docs/
+infra/
+scripts/

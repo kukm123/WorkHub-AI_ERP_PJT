@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>워크 허브</title>
+<!-- PWA: 휴대폰에서 '홈 화면에 추가'한 앱에서만 GPS 출퇴근을 기록한다 -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f6f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="워크 허브">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<!-- 셸 화면. 내용은 js/main.js 가 #nav, #page 에 그린다. (Phase 0~3: 로그인·근태·관리) -->
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="skip" href="#page">본문으로 건너뛰기</a>
+<nav id="nav" aria-label="주 메뉴"></nav>
+<!-- 첫 접속: 스크립트가 설정·로그인 확인·첫 화면 데이터를 받는 동안 보여 주는 전체 화면 스피너(v4.47). 첫 그리기에서 바뀐다. -->
+<main id="page" tabindex="-1"><div class="spin-wrap" role="status" aria-live="polite"><div class="spin" aria-hidden="true"></div><div class="small muted">워크 허브를 여는 중…</div></div></main>
+<div id="toast" style="display:none" role="status" aria-live="polite"></div>
+<script type="module" src="js/main.js"></script>
+<script>
+  // 서비스 워커 등록(앱 설치 조건). 설치 안내용으로 안드로이드의 설치 요청을 잡아 둔다.
+  if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__installPrompt = e; dispatchEvent(new Event('wh:render')); });
+  addEventListener('appinstalled', () => { window.__installPrompt = null; dispatchEvent(new Event('wh:render')); });
+</script>
+</body>
+</html>

@@ -1,0 +1,528 @@
+"""my AI 봇: 자연어 → AI(설정 > AI·MCP 연결 > AI 연결에서 작업별로 배정한 연결, 기본 Claude 하이쿠 5.5)가 질문을 판단해 처리한다.
+작업 배정: 분류·시스템 답·기타 = chat, 일반 질문(웹 검색) = web, 내부 데이터 분석 = analysis (agent/hub.py).
+1단계 판단(한 번의 호출): 시스템 질문(근태·휴가)이면 답하거나 명령을 '제안'(실행은 사용자가 [실행]을 눌러 기존 API 로),
+                        시스템과 무관한 일반 질문이면 route_general 도구로 넘긴다.
+2단계(일반 질문): 웹 검색 → 원인 분석 → 대응 방안을 스트리밍으로 답한다(회사 데이터 접근 도구 없음, 출처 표시).
+- 사람당 하루(KST) 입력 200만·출력 100만 토큰(모든 연결 합산). 둘 중 하나라도 이미 채워져 있으면 그 사용자는 호출 없이 일반 챗봇으로 전환한다.
+- 키가 없거나 호출이 실패해도 일반 챗봇으로 응답한다. 슬래시 명령(/출근 등)은 AI 를 거치지 않으며 토큰에 포함되지 않는다.
+구현 시점: Phase 6
+"""
+import json
+import re
+
+from app.agent import fallback, guard, hub, prompts, usage
+from app.agent.client import AIError
+from app.agent.tools import ANALYZE_TOOL, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
+from app.services import auto_punch_service
+from app.domain.dates import add_days, dow_of, monday_of
+from app.domain.regime import site_of
+from app.services.settings_service import load_cfg
+from app.errors import bad_request
+from app.services import analysis_service
+from app.services import attendance_service as att
+from app.services import leave_ot_service as lv
+
+GENERAL_MAX_TOKENS = 2500
+
+
+def usage_view(ctx, user) -> dict:
+    tasks = hub.summary(ctx)
+    return {**usage.get(ctx, user["id"]), "enabled": tasks["chat"] is not None, "model": tasks["chat"] or "", "tasks": tasks}
+
+
+def _rec_text(p: dict) -> str:
+    """근태 기록 한 건을 모델이 읽을 문장으로: '09:02 출근(본사)'. 장소 이름만 쓰고 좌표는 넣지 않는다.
+    '최근 내 위치 등록' 같은 조회에 장소·시각으로 답할 수 있게 한다(v4.61)."""
+    place = p.get("client") or p.get("site") or ""
+    if p.get("time_only"):
+        place = "위치 없이 시간만"
+    tail = (f"({place})" if place else "") + ("[자동]" if p.get("auto") else "")
+    if p.get("status") and p["status"] != "정상":
+        tail += f"[{p['status']}]"
+    return f"{p['t'][11:16]} {p['kind_name']}{tail}"
+
+
+def _last_record(ctx, user):
+    """가장 최근 근태 기록(취소·반려 제외, 날짜 무관). 없으면 None."""
+    try:
+        rows = [att._pub(p) for p in att.user_punches(ctx, user["id"])]
+    except Exception:
+        return None
+    live = [p for p in rows if p["status"] not in ("취소", "반려")]
+    return live[-1] if live else None
+
+
+def _system(ctx, user, today: str) -> str:
+    d = att.day_view(ctx, user, today)
+    b = lv.balance(ctx, user, today)
+    rg = d["regime"]
+    regime = rg["name"] + ("" if rg["type"] == "free" else f"({rg['start']}~{rg['end']})")
+    live = [p for p in d["punches"] if p["status"] not in ("취소", "반려")]
+    recs = ", ".join(_rec_text(p) for p in live)
+    if d["open"]:
+        state = f"근무 중({d['open']['t'][11:16]} {d['open']['kind_name']})"
+    elif live:
+        state = "퇴근함"
+    else:
+        state = "오늘 기록 없음"
+    if recs:
+        state += f" · 오늘 기록: {recs}"
+    last = _last_record(ctx, user)
+    if last:
+        state += f" · 최근 기록: {last['t'][:10]} {_rec_text(last)}"
+    try:
+        w = att.week_view(ctx, user, monday_of(today))
+        row = next((r for r in w["rows"] if r["day"] == today), None)
+        if row and row.get("net"):
+            state += f" · 오늘 인정 근무 {row['net'] // 60}시간 {row['net'] % 60}분(휴게 차감 후)"
+        state += f" · 이번 주 실근무 {w['worked'] // 60}시간 {w['worked'] % 60}분 / 소정 {w['sched'] // 60}시간"
+    except Exception:
+        pass
+    try:
+        auto = " / ".join(auto_punch_service.view(ctx, user)["lines"])
+    except Exception:
+        auto = "확인 불가"
+    return prompts.build(today, dow_of(today), d["server_now"][11:16], regime, state, b["annual_left"], b["comp_balance"], _calendar(ctx, today), auto)
+
+
+def _region(ctx, user) -> str:
+    """웹 검색 기준 지역: 근무 사업장 주소의 시·도(좌표·상세 주소는 보내지 않음). 없으면 서울."""
+    try:
+        site = site_of(load_cfg(ctx.repo), user["hr"]) or {}
+    except Exception:
+        site = {}
+    head = (site.get("addr") or "").split()
+    city = re.sub(r"(특별자치시|특별자치도|특별시|광역시)$", "", head[0]) if head else ""
+    return f"대한민국 {city or '서울'}"
+
+
+def _enrich(ctx, user, proposal):
+    """/자동출퇴근 제안: 서버가 인자를 미리 검사하고 바뀌기 전 → 후를 붙인다. 잘못된 인자면 (None, 안내문)."""
+    if not proposal or proposal["command"] != "/자동출퇴근" or not proposal["args"]:
+        return proposal, None
+    try:
+        pv = auto_punch_service.preview(ctx, user, proposal["args"])
+    except ValueError as e:
+        return None, f"자동 출퇴근 설정을 만들지 못했습니다: {e}"
+    return {**proposal, "detail": {"scope": pv["scope"], "before": pv["before"], "after": pv["after"], "changed": pv["changed"]}}, None
+
+
+_PREFACE = re.compile(r"(검색(해|하겠|하지 않|없이|을 통해|부터)|search|general knowledge|일반 지식으로|답(변)?(을)? ?드리겠|알려 ?드리겠|정리해 ?드리겠|살펴보겠|확인해 ?보겠|찾아보겠|I'll|I will|Let me)", re.I)
+
+
+def _is_preface(p: str) -> bool:
+    """답 첫 문단이 내용이 아닌 예고·서두 문장인가(짧고, 영어이거나 '검색하겠습니다' 같은 표현)."""
+    p = p.strip()
+    if not p or len(p) > 160 or "\n" in p:
+        return False
+    letters = [c for c in p if c.isalpha()]
+    latin = sum(1 for c in letters if c.isascii())
+    return (letters and latin / len(letters) > 0.6) or bool(_PREFACE.search(p))
+
+
+def _release(buf: str, final: bool = False):
+    """모아 둔 첫 문단을 내보낼지 판단: None(더 기다림) | '' (서두라 버림) | 보낼 텍스트."""
+    head, sep, rest = buf.lstrip().partition("\n\n")
+    if not sep and not final:
+        if len(buf) >= 60 and not _is_preface(buf):      # 서두(예고 문장)가 아니면 첫 문단이 끝나기 전에도 바로 내보낸다(체감 속도, v4.52)
+            return buf.lstrip()
+        if len(buf) < 300:
+            return None
+    if sep and _is_preface(head):
+        return rest.lstrip()
+    if not sep and final:
+        return buf
+    return buf.lstrip() if sep else buf
+
+
+def _calendar(ctx, today: str, n: int = 42) -> str:
+    """오늘부터 n일의 날짜·요일·휴일 표(모델이 날짜를 암산하다 틀리지 않게 서버가 계산해 준다)."""
+    hol = {h["d"]: h.get("n", "휴일") for h in ctx.repo.find("holidays")}
+    out = []
+    for i in range(n):
+        d = add_days(today, i)
+        tag = "오늘" if i == 0 else ""
+        if d in hol:
+            tag = (tag + " " if tag else "") + f"공휴일({hol[d]})"
+        elif dow_of(d) in (0, 6):
+            tag = (tag + " " if tag else "") + "휴일"
+        out.append(f"{d[5:7]}/{d[8:10]}({prompts.DOW[dow_of(d)]}){'['+tag+']' if tag else ''}={d}")
+    return " ".join(out)
+
+
+SYSTEM_WORDS = re.compile(r"출근|퇴근|연차|반차|휴가|연장|지각|조퇴|외근|근태|근무|워크\s*허브|my\s*AI", re.I)
+# 인사·감사·잡담: 물음표가 있어도 일반 질문(웹 검색)으로 보내지 않는다('안녕?' 에 [구글 검색] 버튼이 붙던 문제)
+SMALL_TALK = re.compile(r"^\s*(안녕|안뇽|하이|헬로|hi|hello|hey|ㅎㅇ|반가워|반갑|고마워|고맙|감사|땡큐|thanks?|수고|잘\s*자|좋은\s*(아침|하루)|굿모닝|뭐\s*해|넌\s*누구|누구세요)[\s\w가-힣]{0,6}[?？!.~ㅎㅋ]*\s*$", re.I)
+NOTICE_LEN = 15   # 이 길이 이하의 물음은 막지 않고 답하되, 답이 제한될 수 있다고 안내한다
+SHORT_NOTE = "질문이 짧아 답변이 제한적일 수 있습니다."
+
+
+# v4.61: 경로는 단어 목록이 아니라 LLM 분류기가 문장 뜻으로 정한다(사람마다 말투·줄임말이 달라 단어 목록은 빠뜨린다).
+# 규칙으로 정하는 것은 형식이 분명한 두 가지뿐: 슬래시 명령(/출근) → 시스템, 인사·감사만 있는 말 → 기타.
+# SYSTEM_WORDS 는 경로를 바꾸지 않고, 일반 질문 답에 '질문이 짧아' 안내를 붙일지만 정한다.
+
+
+# 사용자가 깊은 검색을 직접 요청한 말
+# 최신 정보가 필요한 말(v4.55): 이 신호가 있을 때만 웹 검색 도구를 준다. 없으면 알고 있는 지식으로 답하고 [구글 검색] 버튼을 붙인다.
+FRESH_WORDS = re.compile(r"오늘|어제|내일|모레|최신|최근|요즘|요새|현재|지금|실시간|방금|뉴스|기사|속보|소식|발표|공시|주가|시세|환율|금리|코스피|코스닥|나스닥|비트코인|"
+                         r"날씨|기온|미세먼지|강수|태풍|가격|얼마|요금|할인|출시|신제품|업데이트|릴리스|최신\s*버전|일정|개봉|경기|스코어|순위|결과|"
+                         r"선거|대표|사장|회장|CEO|인수|합병|상장|채용|20\d\d년?|올해|작년|이번\s*(주|달|해|분기)|지난\s*(주|달|해)|다음\s*(주|달)|"
+                         r"조사|알아\s*봐|찾아\s*봐|검색|리서치|현황|동향|트렌드|전망|실적|매출|평판|후기|리뷰|어디서|위치|주소|영업\s*시간", re.I)   # 조사 요청·회사 정보도 검색
+FOLLOW_MAX = 30          # 최신 주제의 짧은 후속 질문(예: '삼성전자는?')은 새 대상일 수 있어 1회 검색
+
+
+def _web_plan(text: str, history, force: bool = False) -> str | None:
+    """웹 검색 계획: 'deep'(깊게, 최대 4회) | 'one'(1회) | None(검색 없이 지식으로 답 + [구글 검색] 버튼). v4.55
+    이어지는 질문은 앞선 답(대화 기록)을 쓰고, 최신 주제에서 짧게 대상만 바꿔 묻는 경우에만 1회 검색한다."""
+    if force or DEEP_WORDS.search(text):
+        return "deep"
+    if FRESH_WORDS.search(text):
+        return "one"
+    if _prev_route(history) == "general" and len(text.strip()) <= FOLLOW_MAX:
+        prev_q = next((h.get("text") or "" for h in reversed(history or []) if h.get("role") == "user"), "")
+        if FRESH_WORDS.search(prev_q):
+            return "one"
+    return None
+
+
+DEEP_WORDS = re.compile(r"자세히|자세하게|깊게|꼼꼼히|상세히|더\s*(찾아|검색|알아)|출처.{0,4}(더|많이)|여러\s*(출처|자료)")
+
+
+def _rule_route(text: str) -> str | None:
+    t = text.strip()
+    if t.startswith("/"):
+        return "system"
+    if SMALL_TALK.match(t):
+        return "other"
+    return None
+
+
+def _prev_route(history):
+    """직전 도우미 답변이 어느 쪽(system|general)이었는지(화면이 history 항목에 route 를 실어 보냄)."""
+    for h in reversed(history or []):
+        if h.get("role") == "assistant":
+            return h.get("route") if h.get("route") in ("system", "general", "other", "internal") else None
+    return None
+
+
+def _classify(ctx, ai, text, history, ctx_uid=None) -> str:
+    """질문 판단: 'system'(내 업무·근태) | 'internal'(사내 집계 분석) | 'general'(외부 검색) | 'other'(기타).
+    v4.61: 슬래시 명령·인사만 규칙으로 정하고, 나머지는 작은 호출 1회(응답 한 단어)로 LLM 이 뜻을 보고 정한다.
+    단어 목록으로 분류 결과를 뒤집지 않는다. 실패하면 system 으로 두고 본 호출에서 오류 처리."""
+    prev = _prev_route(history)
+    rule = _rule_route(text)
+    if rule:
+        return rule
+    msgs = guard.build_messages(history, text[:1500], 6, 300)
+    if prev == "general":            # 일반 질문 흐름의 후속인지 판단하도록 힌트만 준다(직전이 SYSTEM 이라는 표시는 오분류를 부르므로 주지 않는다)
+        msgs[-1]["content"] = f"[직전 답변 분류: {prev.upper()}]\n" + msgs[-1]["content"]
+    route = "system"
+    try:
+        r = ai.complete(prompts.CLASSIFY, msgs, None, 8)
+        u = r.get("usage") or {}
+        usage.add_tokens(ctx, ctx_uid, "classify", int(u.get("input_tokens", 0) or 0), int(u.get("output_tokens", 0) or 0))
+        head = (r.get("text") or "").strip().upper()[:1]
+        route = "internal" if head == "I" else "general" if head == "G" else "other" if head == "O" else "system"
+    except AIError as e:
+        _ai_fail(ctx, ctx_uid, ai, "분류", e)
+        route = "system"
+    return route
+
+
+def _ai_fail(ctx, uid, ai, step: str, e) -> None:
+    """AI 호출 실패를 오류 기록(설정 > 모니터 > 오류)과 서버 로그에 남긴다(v4.65). 사용자가 쓴 문장은 남기지 않고
+    단계·연결 이름·상태 코드·공급사 오류 문구만 남긴다. 기록 실패가 답변을 막으면 안 된다."""
+    c = hub.used_conn(ai) if ai is not None else None
+    who = hub.label(c) if c else type(ai).__name__
+    status = int(getattr(e, "status", 0) or 0)
+    msg = f"{step} · {who} · {str(e)[:120]}"
+    print(f"[ai-fail] {msg} (status={status})", flush=True)
+    try:
+        ctx.repo.add("error_log", {"t": ctx.clock.now().isoformat(), "day": ctx.clock.today(), "uid": uid, "method": "POST",
+                                   "path": "/bot/stream", "status": status or 502, "code": "ai_unavailable", "message": msg[:160],
+                                   "device": "-"}, prefix="e_")
+    except Exception:
+        pass
+
+
+def _short_question(text: str) -> bool:
+    """근태 명령이 아닌 짧은 물음. 답은 그대로 하고 안내만 붙인다."""
+    return len(text) <= NOTICE_LEN and ("?" in text or "？" in text) and not SYSTEM_WORDS.search(text)
+
+
+def stream(ctx, user, text, history, force_search=False):
+    """검증 후 이벤트 제너레이터를 돌려준다(잘못된 입력은 여기서 400).
+    이벤트: meta · route · text · search · sources · note · proposal · search_offer · fallback · done
+    force_search: 이미 일반 질문으로 분류된 답을 사용자가 [구글 검색]으로 다시 시킨 경우. 분류기를 다시 타지 않는다."""
+    text = (text or "").strip()
+    if not text:
+        raise bad_request("메시지를 입력하세요.")
+    st = ctx.settings
+    truncated = len(text) > st.ai_paste_chars
+    return _events(ctx, user, text[:st.ai_paste_chars], history, truncated, bool(force_search))
+
+
+# 기본 응답(규칙 기반)으로 답할 때 이유를 한 줄로 알려 준다(v4.60). 이유를 모르면 화면에 'AI가 고장' 으로만 보인다.
+REASON_NOTE = {
+    "disabled": "AI 연결이 없어 기본 응답(규칙 기반)으로 답합니다.",
+    "limit": "오늘 AI 사용 한도에 도달해 기본 응답(규칙 기반)으로 답합니다.",
+    "unavailable": "AI 응답을 받지 못해 기본 응답(규칙 기반)으로 답합니다. 잠시 후 다시 시도해 보세요.",
+}
+
+
+def _day_state(ctx, user, today) -> dict:
+    """오늘 근태 상태(시스템 프롬프트와 같은 기준): 기본 응답도 같은 문맥을 본다."""
+    d = att.day_view(ctx, user, today)
+    live = [p for p in d["punches"] if p["status"] not in ("취소", "반려")]
+    last = _last_record(ctx, user)
+    return {"open": bool(d["open"]),
+            "recs": [{"kind": p["kind"], "hm": p["t"][11:16], "site": p.get("client") or p.get("site") or ""} for p in live],
+            "last": {"d": last["t"][:10], "kind": last["kind"], "hm": last["t"][11:16], "site": last.get("client") or last.get("site") or ""} if last else None}
+
+
+def _fallback_events(ctx, user, text, today, reason):
+    try:
+        state = _day_state(ctx, user, today)
+    except Exception:
+        state = None
+    r = fallback.reply(text, today, state)
+    if REASON_NOTE.get(reason):
+        yield {"type": "note", "text": REASON_NOTE[reason]}
+    yield {"type": "text", "text": r["reply"]}
+    if r["proposal"]:
+        yield {"type": "proposal", "proposal": r["proposal"]}
+
+
+def external_notice(ai) -> str:
+    """내부 데이터 분석 답에 붙이는 처리 안내(실제로 답한 연결 이름을 표시)."""
+    head = (f"[외부 처리 안내] 이 답변은 {hub.notice_target(ai)}로 처리되었습니다. " if hub.is_external(ai)
+            else f"[사내 처리 안내] 이 답변은 {hub.notice_target(ai)}에서 처리되었습니다. ")
+    return head + EXTERNAL_NOTICE_BODY
+
+
+EXTERNAL_NOTICE_BODY = ("보낸 내용: 질문 문장, 집계값(평균·표준편차·상관계수 등), 조직명과 기간. "
+                   "보내지 않은 내용: 개인 이름·사번·위치 좌표·원본 근태 기록·매출 원본. "
+                   "보안 처리: 역할 범위 밖 데이터는 서버에서 차단하고, 5명 미만 집계는 내지 않으며, "
+                   "회사 기록에는 질문 원문 없이 호출 횟수·토큰만 남기고, API 키는 서버에서만 사용합니다. "
+                   "외부 서비스의 보관·학습 정책은 API 약관을 따르며, 운영 전 법무 확인이 필요합니다.")
+
+
+def _internal_events(ctx, user, text, history, today, ai):
+    """내부 데이터 분석: 모델이 analyze_data 로 집계·통계를 요청하면 서버가 역할 범위 안의 집계값만 돌려준다.
+    propose_command 는 제안만 접수한다(실행하지 않음). 한 요청은 최대 4번 왕복한다."""
+    uid = user["id"]
+    msgs = guard.build_messages(history, text, ctx.settings.ai_history, ctx.settings.ai_max_chars)
+    system = prompts.INTERNAL.format(today=today, dow=prompts.DOW[dow_of(today)])
+    tools = [ANALYZE_TOOL, TOOLS[0]]
+    proposal, answer = None, ""
+    if ai is None:
+        yield {"type": "text", "text": "사내 데이터 분석에 쓸 AI 연결이 없습니다. 소유자가 [설정 > AI·MCP 연결 > AI 연결]에서 '사내 데이터 분석' 작업에 사내 데이터 전송을 허용한 연결을 배정해야 합니다."}
+        return
+    try:
+        for _ in range(4):
+            r = ai.complete(system, msgs, tools, 900)
+            u = r.get("usage") or {}
+            usage.add_tokens(ctx, uid, "internal", int(u.get("input_tokens", 0) or 0), int(u.get("output_tokens", 0) or 0))
+            uses = r.get("tool_uses") or []
+            if not uses:
+                answer = r.get("text") or ""
+                break
+            msgs.append({"role": "assistant", "content": r.get("blocks") or []})
+            results = []
+            for tu in uses:
+                if tu.get("name") == "analyze_data":
+                    out = analysis_service.analyze(ctx, user, tu.get("input") or {})
+                elif tu.get("name") == "propose_command":
+                    proposal = guard.clean_proposal({"name": "propose_command", "input": tu.get("input") or {}}) or proposal
+                    out = {"ok": True, "note": "제안으로 접수됨. 사용자가 [실행]을 눌러야 처리됩니다."}
+                else:
+                    out = {"error": "알 수 없는 도구입니다."}
+                results.append({"type": "tool_result", "tool_use_id": tu.get("id"), "content": json.dumps(out, ensure_ascii=False)})
+            msgs.append({"role": "user", "content": results})
+    except AIError as e:
+        _ai_fail(ctx, user["id"], ai, "분석", e)
+        yield {"type": "error", "message": "데이터 분석을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요."}
+        return
+    yield {"type": "text", "text": answer.strip() or "분석 결과를 만들지 못했습니다. 질문을 조금 더 구체적으로 해 주세요."}
+    yield {"type": "note", "text": external_notice(ai)}
+    proposal, bad = _enrich(ctx, user, proposal)
+    if bad:
+        yield {"type": "text", "text": "\n\n" + bad}
+    if proposal:
+        yield {"type": "proposal", "proposal": proposal}
+
+
+def _events(ctx, user, text, history, truncated, force_search=False):
+    st, today = ctx.settings, ctx.clock.today()
+    uid = user["id"]
+    used = []                                  # 이번 답에 쓴 클라이언트들 → 실제로 답한 연결 이름(done.by)
+    def done(route):
+        by = next((hub.label(c) for a in reversed(used) if (c := hub.used_conn(a))), None)
+        return {"type": "done", "usage": usage.get(ctx, uid), "truncated": truncated, "route": route, "by": by}
+
+    ai = hub.client(ctx, "chat")
+    if ai is None:
+        yield {"type": "meta", "mode": "fallback", "reason": "disabled", "usage": usage.get(ctx, uid), "notice": None}
+        yield from _fallback_events(ctx, user, text, today, "disabled")
+        yield done("system")
+        return
+    ok, first = usage.reserve(ctx, uid)
+    if not ok:
+        notice = usage.limit_notice(ctx, uid) if first else None
+        yield {"type": "meta", "mode": "fallback", "reason": "limit", "usage": usage.get(ctx, uid), "notice": notice}
+        yield from _fallback_events(ctx, user, text, today, "limit")
+        yield done("system")
+        return
+    used.append(ai)
+    yield {"type": "meta", "mode": "claude", "reason": None, "usage": usage.get(ctx, uid), "notice": None}
+
+    msgs = guard.build_messages(history, text, st.ai_history, st.ai_max_chars)
+    route = "general" if force_search else _classify(ctx, ai, text, history, uid)             # 수동 검색은 이미 일반 질문. 분류기를 다시 타지 않는다
+    general = route == "general"
+    yield {"type": "route", "route": route}
+    if not force_search and route == "general" and _prev_route(history) != "general" and _short_question(text):   # 이어지는 질문·인사에는 붙이지 않는다
+        yield {"type": "note", "text": SHORT_NOTE}
+    if route == "internal":                                                            # 1순위: 내부 데이터 분석(도구 호출, 집계값만)
+        an = hub.client(ctx, "analysis")
+        used.append(an)
+        yield from _internal_events(ctx, user, text, history, today, an)
+        yield done("internal")
+        return
+    emitted, proposal = False, None
+    try:
+        for ev in ([] if general else ai.stream(prompts.OTHER, msgs, None, 600) if route == "other"
+                   else ai.stream(_system(ctx, user, today), msgs, TOOLS, 600)):   # 2단계(시스템): 답하거나 명령 제안 / (기타): 가벼운 답
+            if ev["type"] == "usage":
+                usage.add_tokens(ctx, uid, route, ev["in"], ev["out"])
+            elif ev["type"] == "text":
+                emitted = True
+                yield ev
+            elif ev["type"] == "tool" and ev["name"] == "propose_command":
+                proposal = guard.clean_proposal(ev)
+    except AIError as e:
+        _ai_fail(ctx, uid, (used[-1] if used else ai), "답변", e)
+        if not emitted:
+            yield {"type": "fallback", "reason": "unavailable"}
+            yield from _fallback_events(ctx, user, text, today, "unavailable")
+        else:
+            yield {"type": "error", "message": "응답이 중간에 끊겼습니다. 다시 시도해 주세요."}
+        yield done("system")
+        return
+
+    if general:                                                                        # 2단계(일반): 웹 검색 → 분석 → 대응 방안
+        got, pre, searched, search_blocked, failed = False, False, False, False, False
+        buf, held = "", True            # 첫 문단은 잠시 모았다가, 예고·서두 문장("I'll answer…", "검색해 보겠습니다")이면 버린다
+        chart = bool(prompts.CHART_WORDS.search(text) or any(prompts.CHART_WORDS.search(h.get("text") or "") for h in (history or [])[-2:] if h.get("role") == "user"))
+        system = prompts.build_general(today, dow_of(today), _region(ctx, user), chart)   # 차트 규칙은 차트를 부탁할 때만
+        if force_search:
+            system += prompts.FORCE_SEARCH
+        # 수동 검색은 도구 사용을 강제한다. tool_choice 를 거절하면 도구만 남기고 한 번 더 호출한다.
+        plan = _web_plan(text, history, force_search)          # 최신 정보가 필요할 때만 검색(v4.55)
+        web_tool = WEB_TOOL_DEEP if plan == "deep" else WEB_TOOL   # 평소 1회, 직접 요청하면 깊게(최대 4회)
+        if plan:
+            plans = [([web_tool], {"type": "any"} if force_search else None), (None, None)]
+            if force_search:
+                plans.insert(1, ([web_tool], None))
+        else:
+            plans = [(None, None)]
+            system += prompts.NO_SEARCH
+        web_ai = hub.client(ctx, "web")
+        used.append(web_ai)
+        if web_ai is None:
+            plans = []
+            yield {"type": "text", "text": "외부 검색 질문에 쓸 AI 연결이 배정되어 있지 않습니다. 소유자에게 [설정 > AI·MCP 연결 > AI 연결] 확인을 요청하세요."}
+            got = search_blocked = True
+        for tools, choice in plans:
+            try:
+                for ev in web_ai.stream(system, msgs, tools, GENERAL_MAX_TOKENS, tool_choice=choice):
+                    if ev["type"] == "usage":
+                        usage.add_tokens(ctx, uid, "general", ev["in"], ev["out"])
+                    elif ev["type"] in ("search", "sources", "search_error"):
+                        if ev["type"] == "search" and not searched:
+                            searched = True
+                            buf = ""                      # 검색 전에 모아 둔 예고 문장은 버린다
+                            if pre:                       # 이미 화면에 나간 예고 문장도 지운다
+                                yield {"type": "reset"}
+                                got = pre = False
+                        yield ev
+                    elif ev["type"] == "text":
+                        if held:
+                            buf += ev["text"]
+                            out = _release(buf)
+                            if out is None:
+                                continue                  # 첫 문단이 끝날 때까지 기다림
+                            held, buf = False, ""
+                            if not out:
+                                continue
+                            ev = {"type": "text", "text": out}
+                        got = True
+                        pre = pre or not searched
+                        yield ev
+                if held and buf.strip():                  # 답이 한 문단뿐이면 서두 판정 없이 그대로 보낸다
+                    got = True
+                    yield {"type": "text", "text": _release(buf, final=True)}
+                break
+            except AIError as e:
+                if held and buf.strip():                  # 끊기기 전에 모아 둔 답은 버리지 않고 보낸다
+                    got, held = True, False
+                    yield {"type": "text", "text": _release(buf, final=True)}
+                    buf = ""
+                if tools and not got and e.status in (400, 403, 404):
+                    if choice:                            # 강제 옵션만 거절된 경우: 도구는 유지하고 다시 호출
+                        continue
+                    search_blocked = True                 # 웹 검색을 쓸 수 없는 계정/설정 → 검색 없이 재시도
+                    yield {"type": "note", "text": "웹 검색을 사용할 수 없어 일반 지식으로 답합니다."}
+                    continue
+                failed = True
+                yield ({"type": "error", "message": "응답이 중간에 끊겼습니다. 다시 시도해 주세요."} if got else
+                       {"type": "error", "message": "일반 질문 답변을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."})
+                break
+        if not got and not failed:
+            yield {"type": "text", "text": "답변을 만들지 못했습니다. 같은 질문을 다시 보내 주세요."}
+        if got and not searched and not search_blocked and not force_search:
+            yield {"type": "search_offer", "query": text}
+        yield done("general")
+        return
+
+    proposal, bad = _enrich(ctx, user, proposal)
+    if bad:
+        yield {"type": "text", "text": ("\n\n" if emitted else "") + bad}
+        emitted = True
+    if not emitted:
+        yield {"type": "text", "text": (f"{proposal['summary']} — 아래 [실행]을 눌러 주세요." if proposal else "응답을 만들지 못했어요. 다시 말씀해 주세요.")}
+    if proposal:
+        yield {"type": "proposal", "proposal": proposal}
+    yield done(route)
+
+
+def handle(ctx, user, text, history, force_search=False) -> dict:
+    """스트리밍 이벤트를 모아 한 번에 돌려주는 형태(테스트·비스트리밍 클라이언트용)."""
+    out = {"mode": "claude", "reason": None, "reply": "", "proposal": None, "usage": None, "notice": None, "truncated": False,
+           "route": "system", "sources": [], "searches": [], "notes": [], "search_offer": None, "by": None}
+    for ev in stream(ctx, user, text, history, force_search):
+        t = ev["type"]
+        if t == "meta":
+            out.update(mode=ev["mode"], reason=ev["reason"], notice=ev["notice"])
+        elif t == "fallback":
+            out.update(mode="fallback", reason=ev["reason"])
+        elif t == "text":
+            out["reply"] += ev["text"]
+        elif t == "reset":
+            out["reply"] = ""
+        elif t == "route":
+            out["route"] = ev["route"]
+        elif t == "proposal":
+            out["proposal"] = ev["proposal"]
+        elif t == "sources":
+            out["sources"] += [s for s in ev["items"] if s not in out["sources"]]
+        elif t == "search":
+            out["searches"].append(ev["query"])
+        elif t == "search_offer":
+            out["search_offer"] = ev.get("query")
+        elif t == "note":
+            out["notes"].append(ev["text"])
+        elif t == "error":
+            out["reply"] += ("\n" if out["reply"] else "") + ev["message"]
+        elif t == "done":
+            out.update(usage=ev["usage"], truncated=ev["truncated"], route=ev["route"], by=ev.get("by"))
+    return out
