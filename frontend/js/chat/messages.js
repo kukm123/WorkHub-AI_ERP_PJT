@@ -148,7 +148,15 @@ const rendered = m => {
 };
 const bubbleInner = m => {
   const thinking = (m.streaming && !m.text) ? '<span class="muted">my AI가 생각 중입니다 …</span>' : '';
-  return (m.text ? rendered(m).text : thinking) + (m.streaming && m.text ? '<span class="caret"></span>' : '');
+  return (m.text ? rendered(m).text : thinking) + (m.streaming && m.text ? '<span class="caret"></span>' : '') + spotMap(m);
+};
+/** v4.77: 출근·퇴근·외근 기록 말풍선 아래(같은 말풍선 안) 찍힌 위치 핀 지도. 그리기는 punch.mountMaps 가 한다. */
+const spotMap = m => {
+  const s = m.spot;
+  if (!s || !Number.isFinite(+s.lat) || !Number.isFinite(+s.lng)) return '';
+  const label = `기록된 위치${s.place ? ': ' + s.place : ''} 지도`;
+  return `<div class="sum-map punch-map" id="pm-${esc(m.id)}" data-lat="${+s.lat}" data-lng="${+s.lng}" role="img" aria-label="${esc(label)}"></div>`
+    + (s.place ? `<div class="small muted punch-map-cap">📍 ${esc(s.place)}</div>` : '');
 };
 const chartArea = m => {
   const { charts } = rendered(m);

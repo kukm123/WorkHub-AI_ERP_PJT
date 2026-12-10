@@ -123,12 +123,12 @@ def decide(ctx, prid, user, ok: bool) -> dict:
     if pr["status"] != "대기":
         raise conflict("이미 처리된 제안입니다.")
     if not ok:
-        P.sys(ctx, p["id"], f"제안 반려 · {pr['title']}", pr["th"])
+        P.sys(ctx, p["id"], f"제안 반려 · {pr['title']}", pr["th"], ref={"type": "prop", "id": prid})
         return ctx.repo.update("proposals", prid, {"status": "반려", "decided_by": user["id"]})
     with ctx.repo.atomic():
         if pr["kind"] == "task":
             t = task_service.create(ctx, p["id"], user, {**pr["payload"], "th": pr["th"]}, by_proposal=True)
-            P.sys(ctx, p["id"], f"제안 승인 · 할일 등록 · {t['title']}", pr["th"])
+            P.sys(ctx, p["id"], f"제안 승인 · 할일 등록 · {t['title']}", pr["th"], ref={"type": "prop", "id": prid})
             return ctx.repo.update("proposals", prid, {"status": "실행됨", "ref": "할일 등록됨", "decided_by": user["id"]})
         o = order_service.create(ctx, p["id"], user, {**pr["payload"], "th": pr["th"]}, by_proposal=True)
         order_service.approve(ctx, o["id"], user)       # 잔여 부족이면 예외 → 전체 되돌림(제안은 대기로 남음)

@@ -60,10 +60,10 @@ def approve(ctx, oid, user) -> dict:
                                        "ref": oid, "by": user["id"], "t": P.now(ctx)}, prefix="bl_")
         o = ctx.repo.update("orders", oid, {"status": "승인완료", "decided_by": user["id"], "decided_at": P.now(ctx)})
         after = row["spent"] + o["amount"]
-        P.sys(ctx, p["id"], f"발주 승인 · {o['item']} {P.won(o['amount'])} → {row['name']} 차감 (잔여 {P.won(row['alloc'] - after)})", o["th"])
+        P.sys(ctx, p["id"], f"발주 승인 · {o['item']} {P.won(o['amount'])} → {row['name']} 차감 (잔여 {P.won(row['alloc'] - after)})", o["th"], ref={"type": "order", "id": oid})
         if B.crossed_warn(row["alloc"], row["spent"], after) and not (p.get("warned") or {}).get(o["cat"]):
             ctx.repo.update("projects", p["id"], {"warned": {**(p.get("warned") or {}), o["cat"]: True}})
-            P.sys(ctx, p["id"], f"예산 경고 · {row['name']} 소진율 {round(after / row['alloc'] * 100)}% (임계치 80% 초과)", o["th"], True)
+            P.sys(ctx, p["id"], f"예산 경고 · {row['name']} 소진율 {round(after / row['alloc'] * 100)}% (임계치 80% 초과)", o["th"], True, ref={"type": "order", "id": oid})
         record(ctx, user, "발주 승인·예산 차감", P.target(p), f"{o['item']} {o['qty']}×{o['price']:,} = {o['amount']:,}원 · {row['name']}")
     return o
 
@@ -74,7 +74,7 @@ def reject(ctx, oid, user) -> dict:
     if o["status"] != "요청":
         raise conflict("이미 처리된 발주입니다.")
     o = ctx.repo.update("orders", oid, {"status": "반려", "decided_by": user["id"], "decided_at": P.now(ctx)})
-    P.sys(ctx, p["id"], f"발주 반려 · {o['item']}", o["th"])
+    P.sys(ctx, p["id"], f"발주 반려 · {o['item']}", o["th"], ref={"type": "order", "id": oid})
     return o
 
 
@@ -84,5 +84,5 @@ def receive(ctx, oid, user) -> dict:
     if o["status"] != "승인완료":
         raise conflict("승인된 발주만 입고 처리할 수 있습니다.")
     o = ctx.repo.update("orders", oid, {"status": "입고완료", "received_by": user["id"], "received_at": P.now(ctx)})
-    P.sys(ctx, p["id"], f"입고 완료 · {o['item']}", o["th"])
+    P.sys(ctx, p["id"], f"입고 완료 · {o['item']}", o["th"], ref={"type": "order", "id": oid})
     return o

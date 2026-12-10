@@ -226,7 +226,7 @@ def _fail(ctx, f, note, code, room):
     f = _update(ctx, f["id"], status="실패", note=note, fail=code)
     if room:
         hint = "암호를 해제한 파일로 다시 올려 주세요" if code == "locked" else "[다시 처리]로 재시도할 수 있습니다"
-        P.sys(ctx, f["pid"], f"문서 처리 실패 · {f['title']} · {hint}", f["th"], True)
+        P.sys(ctx, f["pid"], f"문서 처리 실패 · {f['title']} · {hint}", f["th"], True, ref={"type": "file", "id": f["id"]})
     return f
 
 
@@ -284,19 +284,19 @@ def _process_once(ctx, fid: str) -> dict:
             summary = summary[:SUMMARY_MAX - 1].rstrip() + "…"
         f = _update(ctx, fid, status="완료", summary=summary, note=note.strip(), ai_by=r.get("by"))
         if room:
-            P.sys(ctx, f["pid"], f"문서 처리 완료 · {f['title']} · md 변환 {len(md):,}자 · 300자 요약 등록", f["th"])
+            P.sys(ctx, f["pid"], f"문서 처리 완료 · {f['title']} · md 변환 {len(md):,}자 · 300자 요약 등록", f["th"], ref={"type": "file", "id": f["id"]})
     except _Locked:
         return _fail(ctx, f, LOCKED_NOTE, "locked", room)
     except _NoText as e:
         if f["ext"] in IMAGE_TYPES:
             f = _update(ctx, fid, status="텍스트 없음", summary="", note=IMAGE_NOTE)
             if room:
-                P.sys(ctx, f["pid"], f"사진 저장 · {f['title']} · 사진·이미지는 md 변환·요약을 하지 않습니다(원본만 보관)", f["th"], True)
+                P.sys(ctx, f["pid"], f"사진 저장 · {f['title']} · 사진·이미지는 md 변환·요약을 하지 않습니다(원본만 보관)", f["th"], True, ref={"type": "file", "id": f["id"]})
             return f
         f = _update(ctx, fid, status="텍스트 없음", summary="",
                     note=f"{e}. 스캔 문서·사진은 AI OCR 을 쓰지 않아(토큰 절감) 글자를 뽑지 않습니다. 원본은 저장되어 있습니다.")
         if room:
-            P.sys(ctx, f["pid"], f"텍스트 없음 · {f['title']} · 글자가 있는 PDF·DOCX·PPTX·XLSX 로 올리면 변환·요약됩니다", f["th"], True)
+            P.sys(ctx, f["pid"], f"텍스트 없음 · {f['title']} · 글자가 있는 PDF·DOCX·PPTX·XLSX 로 올리면 변환·요약됩니다", f["th"], True, ref={"type": "file", "id": f["id"]})
     except _Skip as e:
         f = _update(ctx, fid, status="저장됨", note=str(e))
     except (AIError, AppError, OSError, ValueError, zipfile.BadZipFile, ElementTree.ParseError) as e:

@@ -11,17 +11,19 @@ import { get, patch, post, put } from '../core/api.js';
 import { toast } from '../core/toast.js';
 import { kwon } from '../modal/approval-doc.js';
 import { nowIso } from '../core/clock.js';
-import { guideHtml, shouldAutoOpen } from './pjtGuide.js';
+import { shouldAutoOpen } from './pjtGuide.js';
+import * as pd from './pjtDemo.js';
 import { ACCEPT, makeDocs } from './pjtDocs.js';
+import * as po from './pjtOrder.js';
 
 export const fill = true;
 const ST = { todo: '할일', doing: '진행중', done: '완료' };
 const LVN = { none: '차단', read: '읽기', propose: '제안', approve: '승인' };
 const LV = { none: 0, read: 1, propose: 2, approve: 3 };
 const docs = makeDocs({ files: '/pjt-files', upload: pid => `/projects/${pid}/files`, get notice() { return d?.doc_notice || ''; }, label: '증빙 문서' });
-let list = [], d = null, th = 'main', draft = '', drawer = null, showPerm = false, sig = '', timer = null, goThread = null, guide = false, gFocus = '';
+let list = [], d = null, th = 'main', draft = '', drawer = null, showPerm = false, sig = '', timer = null, goThread = null;
 
-export function reset() { list = []; d = null; th = 'main'; draft = ''; drawer = null; showPerm = false; guide = false; gFocus = ''; S.pjtId = null; docs.reset(); }
+export function reset() { list = []; d = null; th = 'main'; draft = ''; drawer = null; showPerm = false; msOpen = false; pd.close(); S.pjtId = null; docs.reset(); }
 
 const signature = x => x ? `${(x.files || []).map(f => f.status).join()}:${x.project.metric?.value ?? ''}:${x.purchases?.rows.map(r => r.status).join()}:${x.msgs.length}:${x.msgs.at(-1)?.id}:${x.tasks.map(t => t.status + t.asg).join()}:${x.orders.map(o => o.status).join()}:${x.gates.map(g => g.status).join()}:${x.proposals.map(p => p.status).join()}` : '';
 
@@ -33,7 +35,7 @@ export async function load() {
   if (d && goThread) { const t = d.project.threads.find(x => x.name === goThread); if (t) th = t.id; goThread = null; }   // /스레드 로 만든 스레드로 이동
   if (d && !d.project.threads.some(t => t.id === th)) th = 'main';
   sig = signature(d);
-  if (d && shouldAutoOpen(S.user.id)) guide = true;          // 처음 들어온 사람에게 한 번 사용 방법을 펼쳐 준다
+  if (d && shouldAutoOpen(S.user.id)) pd.openPicker();      // 처음 들어온 사람에게 한 번 사용 방법(시연 모달)을 열어 준다
   if (!timer) timer = setInterval(poll, 8000);
 }
 
@@ -54,12 +56,49 @@ const byId = (arr, id) => arr.find(x => x.id === id);
 const initial = s => esc(String(s || '?').slice(0, 1));
 const hue = uid => { let h = 0; for (const c of String(uid)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 40% 42%)`; };
 
+// ---------- 스레드 새 글 표시(v4.80) ----------
+// 이 기기에서 스레드별로 마지막으로 본 시각을 기억한다. 처음 연 방은 모두 읽은 것으로 시작하고,
+// 그 뒤에 생긴 스레드·남이 쓴 글은 좌측 메뉴와 대화방 상단 버블에 숫자로 보인다.
+const SEEN_K = pid => `wh_pjt_seen2_${S.user?.id}_${pid}`;
+function seenMap() { try { return JSON.parse(localStorage.getItem(SEEN_K(d.project.id)) || 'null'); } catch { return null; } }
+function saveSeen(m) { try { localStorage.setItem(SEEN_K(d.project.id), JSON.stringify(m)); } catch { /* 저장 못 해도 표시만 빠짐 */ } }
+const inTh = id => d.msgs.filter(m => m.th === id);
+const lastOf = id => { const l = inTh(id).at(-1); return l ? { id: l.id, t: l.t } : { id: '', t: '' }; };
+function markSeen() {
+  if (!d) return;
+  let m = seenMap();
+  if (!m) { m = {}; for (const t of d.project.threads) m[t.id] = lastOf(t.id); }
+  m[th] = lastOf(th);
+  saveSeen(m);
+}
+/** 스레드별 { n: 마지막으로 본 글 뒤에 남이 쓴 글 수, fresh: 아직 안 들어가 본 새 스레드 } */
+function unread() {
+  const m = seenMap() || {}, out = {};
+  for (const t of d.project.threads) {
+    const s = m[t.id], list = inTh(t.id);
+    const i = s?.id ? list.findIndex(x => x.id === s.id) : -1;
+    const after = i >= 0 ? list.slice(i + 1) : list.filter(x => x.t > (s?.t || ''));   // 본 글이 목록에서 밀려났으면 시각으로
+    out[t.id] = { n: after.filter(x => x.who !== S.user.id).length, fresh: !s && t.id !== 'main' };
+  }
+  return out;
+}
+const badge = u => u.fresh ? `<span class="th-n new" aria-label="새 스레드${u.n ? ` · 새 글 ${u.n}개` : ''}">새${u.n ? ' ' + Math.min(u.n, 99) : ''}</span>`
+  : u.n ? `<span class="th-n" aria-label="새 글 ${u.n}개">${u.n > 99 ? '99+' : u.n}</span>` : '';
+function threadBar() {
+  const subs = d.project.threads.filter(t => t.id !== 'main');
+  if (!subs.length) return '';
+  const u = unread();
+  const b = t => `<button class="th-bub ${th === t.id ? 'on' : ''}" data-act="pjt-th" data-id="${esc(t.id)}" ${th === t.id ? 'aria-current="true"' : ''}># ${esc(t.name)}${th === t.id ? '' : badge(u[t.id])}</button>`;
+  return `<nav class="th-bar" aria-label="스레드 바로 가기">${d.project.threads.map(b).join('')}</nav>`;
+}
+
 // ---------- 좌측 ----------
 function left() {
   const open = list.filter(p => !p.closed), done = list.filter(p => p.closed);
   const item = p => `<button class="item ${d?.project.id === p.id ? 'on' : ''}" data-act="pjt-open" data-id="${esc(p.id)}" data-skel="#pjt-center" data-skel-kind="card" data-skel-n="4" ${d?.project.id === p.id ? 'aria-current="page"' : ''}>
     <span style="min-width:0"><span class="block">${pjtTitle(p)}</span><span class="sub">${esc(p.code)} · ${p.closed ? '완료(읽기 전용)' : `${esc(p.my_role || '열람')} · ${esc(p.phase)} · 예산 ${p.pct}%`}</span></span></button>`;
-  const threads = d ? d.project.threads.map(t => `<button class="item ${th === t.id ? 'on' : ''}" data-act="pjt-th" data-id="${esc(t.id)}" style="padding-left:1.6rem"># ${esc(t.name)}</button>`).join('') : '';
+  const u = d ? unread() : {};
+  const threads = d ? d.project.threads.map(t => `<button class="item ${th === t.id ? 'on' : ''}" data-act="pjt-th" data-id="${esc(t.id)}" style="padding-left:1.6rem;display:flex;align-items:center;gap:.4rem"><span class="trunc grow"># ${esc(t.name)}</span>${th === t.id ? '' : badge(u[t.id])}</button>`).join('') : '';
   return `<aside class="m-left ${drawer === 'left' ? 'open' : ''}" aria-label="프로젝트 목록">
     <div style="padding:1rem 1rem .5rem"><div class="bold" style="font-size:1rem">PJT수행</div><div class="small side-muted">${esc(S.user.name)} · 참여 ${open.length}건</div></div>
     <div class="grp">진행 중</div>${open.map(item).join('') || '<div class="side-note">참여 중인 프로젝트가 없습니다.</div>'}
@@ -95,9 +134,17 @@ function orderCard(o) {
   if (o.status === '요청') act = can('budget', 'approve') ? `<button class="btn btn-p" data-act="pjt-ord" data-do="approve" data-id="${o.id}">승인 · 예산 차감</button><button class="btn btn-d" data-act="pjt-ord" data-do="reject" data-id="${o.id}">반려</button>`
     : `<span class="small muted">PM 승인 대기 중${d.my_role ? ` (내 역할: ${esc(d.my_role)})` : ''}</span>`;
   else if (o.status === '승인완료' && can('budget', 'propose')) act = `<button class="btn btn-p" data-act="pjt-ord" data-do="receive" data-id="${o.id}">입고 처리</button>`;
-  return `<div class="card"><div class="card-k">발주 · 결재 카드</div><div class="row" style="justify-content:space-between"><span class="bold">${esc(o.item)}</span><span class="bold num">${kwon(o.amount)}</span></div>
-    <div class="small muted num">${o.qty.toLocaleString('ko-KR')}개 × ${o.price.toLocaleString('ko-KR')}원 · 요청 ${esc(nm(o.by))}</div>${o.plan ? `<div class="mt"><span class="chip ok">구매 계획 · ${esc(d.purchases.rows.find(x => x.id === o.plan)?.item || '')}</span></div>` : ''}${stepper(o.status)}
-    <div class="small muted mt">${esc(b.name || '')} 잔여 <span class="num">${kwon(b.left || 0)}</span></div>${act ? `<div class="row mt">${act}</div>` : ''}</div>`;
+  const n = s => Number(s || 0).toLocaleString('ko-KR');
+  const decided = o.decided_by ? `${esc(nm(o.decided_by))} · ${esc(String(o.decided_at || '').slice(5, 16).replace('T', ' '))}` : '';
+  return `<div class="card"><div class="card-k">발주서 · ${esc(o.id)}</div>
+    <div class="po-doc"><table><tbody>
+      <tr><th>품목</th><td class="bold">${esc(o.item)}${o.plan ? ' <span class="chip ok">구매 계획</span>' : ''}</td></tr>
+      <tr><th>수량 × 단가</th><td class="num">${n(o.qty)}개 × ${n(o.price)}원</td></tr>
+      <tr><th>발주 금액</th><td class="bold num">${n(o.amount)}원 <span class="small muted">(${kwon(o.amount)})</span></td></tr>
+      <tr><th>예산 항목</th><td>${esc(b.name || '')} · 잔여 <span class="num">${kwon(b.left || 0)}</span></td></tr>
+      <tr><th>요청</th><td>${esc(nm(o.by))} · ${esc(String(o.t || '').slice(5, 16).replace('T', ' '))}</td></tr>
+      ${decided ? `<tr><th>${o.status === '반려' ? '반려' : 'PM 승인'}</th><td>${decided}</td></tr>` : ''}
+    </tbody></table></div>${stepper(o.status)}${act ? `<div class="row mt">${act}</div>` : ''}</div>`;
 }
 function gateCard(g) {
   if (!g) return '';
@@ -134,17 +181,70 @@ function cardOf(c) {
   return '';
 }
 
+// ---------- 마일스톤(v4.81) ----------
+// 발주 승인·예산 경고·입고, 할일 상태, 단계 전환, 제안 승인, 문서 처리 같은 시스템 줄은 그 카드 안 '진행 기록'에 붙인다.
+// 카드가 대화 목록에 없으면(오래되어 밀려남) 예전처럼 가운데 줄로 보인다. 전체 기록은 [마일스톤] 모달에서 목록으로.
+const refKey = r => r ? `${r.type}:${r.id}` : '';
+const cardKey = c => c.type === 'agent' ? (c.prop ? `prop:${c.prop}` : '') : `${c.type}:${c.id}`;
+let MS = new Map(), CARDS = new Map();       // 카드키 → 마일스톤 목록, 카드키 → 스레드
+function indexMs() {
+  MS = new Map(); CARDS = new Map();
+  for (const m of d.msgs) if (m.kind === 'card') { const k = cardKey(m.card); if (k) CARDS.set(k, m.th); }
+  for (const m of d.msgs) if (m.kind === 'system' && m.ref && CARDS.has(refKey(m.ref))) { const k = refKey(m.ref); MS.set(k, [...(MS.get(k) || []), m]); }
+}
+const when = t => `${hm(t)}${t && t.slice(0, 10) !== nowIso().slice(0, 10) ? ' ' + mdd(t) : ''}`;
+function msList(list) {
+  if (!list?.length) return '';
+  return `<div class="ms-box"><div class="ms-k">진행 기록</div><ol class="ms-list">${list.map(m => `<li class="${m.level === 'warn' ? 'warn' : ''}"><span class="ms-ic" aria-hidden="true">${m.level === 'warn' ? '!' : '✓'}</span><span class="grow">${esc(m.text)}</span><span class="ms-t num">${when(m.t)}</span></li>`).join('')}</ol></div>`;
+}
+/** 카드 html 의 마지막 닫는 태그 앞에 진행 기록을 끼워 넣는다 */
+const withMs = (html, list) => list?.length ? html.replace(/<\/div>\s*$/, msList(list) + '</div>') : html;
+
+const MS_CAT = [['', '전체'], ['order', '발주·예산'], ['task', '할일'], ['gate', '단계·실적'], ['file', '문서'], ['prop', '제안'], ['etc', '기타']];
+function msCat(m) {
+  if (m.ref) return m.ref.type;
+  if (/^(예산|발주|입고)/.test(m.text)) return 'order';
+  if (/^(단계|실적)/.test(m.text)) return 'gate';
+  return 'etc';
+}
+let msOpen = false, msF = '';
+function msModal() {
+  if (!msOpen || !d) return '';
+  const all = d.msgs.filter(m => m.kind === 'system').slice().reverse();
+  const list = msF ? all.filter(m => msCat(m) === msF) : all;
+  const thn = id => d.project.threads.find(t => t.id === id)?.name || '전체';
+  const cnt = k => k ? all.filter(m => msCat(m) === k).length : all.length;
+  let day = '';
+  const rows = list.map(m => {
+    const dd = (m.t || '').slice(0, 10), head = dd !== day ? `<li class="ms-day">${mdd(m.t)}</li>` : '';
+    day = dd;
+    const k = refKey(m.ref), go = k && CARDS.has(k);
+    return `${head}<li class="ms-row ${m.level === 'warn' ? 'warn' : ''}"><span class="ms-ic" aria-hidden="true">${m.level === 'warn' ? '!' : '✓'}</span>
+      <div class="grow" style="min-width:0"><div class="small">${esc(m.text)}</div><div class="small muted">${hm(m.t)}${m.th !== 'main' ? ` · # ${esc(thn(m.th))}` : ''}</div></div>
+      ${go ? `<button class="btn tiny" data-act="pjt-ms-go" data-key="${esc(k)}">카드 보기</button>` : ''}</li>`;
+  }).join('');
+  return `<div class="sheet-back" data-act="pjt-ms" aria-hidden="true"></div>
+  <div class="demo-view" role="dialog" aria-modal="true" aria-label="마일스톤 기록">
+    <div class="sheet-head"><span class="avatar" style="background:#2f4156" aria-hidden="true">봇</span><div class="grow" style="min-width:0"><div class="bold trunc">마일스톤 기록</div><div class="small muted trunc">${esc(d.project.code)} · 승인·전환·처리 결과 ${all.length}건(최근 대화 범위)</div></div>
+      <button class="btn" data-act="pjt-ms" data-esc="1" aria-label="마일스톤 닫기">✕</button></div>
+    <div class="chips" style="padding:.5rem .7rem;border-bottom:1px solid var(--line);flex:none">${MS_CAT.filter(([k]) => !k || cnt(k)).map(([k, n]) => `<button class="chipbtn ${msF === k ? 'on' : ''}" data-act="pjt-ms-f" data-id="${k}">${n} ${cnt(k)}</button>`).join('')}</div>
+    <div class="demo-log" style="padding:.4rem .7rem"><ol class="ms-log">${rows || '<li class="small muted center" style="padding:2rem">기록이 없습니다.</li>'}</ol></div></div>`;
+}
+
 function rowHtml(m) {
-  if (m.kind === 'system') return `<div class="row" style="justify-content:center;padding:.4rem 1rem"><div class="sys ${m.level === 'warn' ? 'warn' : ''}">${esc(m.text)}</div></div>`;
+  if (m.kind === 'system') {
+    if (m.ref && CARDS.has(refKey(m.ref))) return '';     // 카드 안 진행 기록으로 보인다
+    return `<div class="row" style="justify-content:center;padding:.4rem 1rem"><div class="sys ${m.level === 'warn' ? 'warn' : ''}">${esc(m.text)}</div></div>`;
+  }
   const mine = m.who === S.user.id;
   const who = m.who === 'ai' ? '에이전트' : nm(m.who);
   const av = m.who === 'ai' ? '<div class="avatar" style="background:#5b4a8a" aria-hidden="true">AI</div>' : m.who === 'bot' ? '<div class="avatar" style="background:#2f4156" aria-hidden="true">봇</div>'
     : `<div class="avatar" style="background:${hue(m.who)}" aria-hidden="true">${initial(who)}</div>`;
   const used = d.tasks.some(t => t.from_msg === m.id);
-  const body = m.kind === 'card' ? cardOf(m.card)
+  const body = m.kind === 'card' ? withMs(cardOf(m.card), MS.get(cardKey(m.card)))
     : `<div class="bubble" style="white-space:pre-wrap;word-break:break-word">${esc(m.text)}</div>${m.kind === 'text' && m.who !== 'ai' && m.who !== 'bot' && !m.text.startsWith('/') && !m.text.startsWith('@') && can('pjt', 'propose') && !used
       ? `<button class="btn tiny totask" data-act="pjt-msg2task" data-id="${m.id}" title="이 말풍선을 할일로 등록">할일로 등록</button>` : ''}`;
-  return `<div class="mrow ${mine ? 'mine' : ''}">${mine ? '' : av}<div class="mcol"><div class="small muted" style="margin-bottom:.15rem">${mine ? '' : esc(who) + ' · '}${hm(m.t)}${m.t && m.t.slice(0, 10) !== nowIso().slice(0, 10) ? ' ' + mdd(m.t) : ''}</div>${body}</div></div>`;
+  return `<div class="mrow ${mine ? 'mine' : ''}"${m.kind === 'card' ? ` data-card="${esc(cardKey(m.card))}"` : ''}>${mine ? '' : av}<div class="mcol"><div class="small muted" style="margin-bottom:.15rem">${mine ? '' : esc(who) + ' · '}${hm(m.t)}${m.t && m.t.slice(0, 10) !== nowIso().slice(0, 10) ? ' ' + mdd(m.t) : ''}</div>${body}</div></div>`;
 }
 
 // ---------- 우측 ----------
@@ -208,6 +308,8 @@ export function html() {
     return `<div class="wrap" style="max-width:40rem"><div class="pane center"><div class="bold mb">참여 중인 프로젝트가 없습니다</div>
       <p class="muted">PJT등록 탭에서 예산 결의서를 상신하고 결재가 끝나면 프로젝트 방이 자동으로 열립니다.</p><button class="btn btn-p" data-act="page" data-id="reg">PJT등록으로 이동</button></div></div>`;
   }
+  markSeen();                     // 지금 보고 있는 스레드는 읽은 것으로
+  indexMs();
   const p = d.project, msgs = d.msgs.filter(m => m.th === th);
   const thName = p.threads.find(t => t.id === th)?.name || '전체';
   const pp = pop();
@@ -217,23 +319,31 @@ export function html() {
       ${d.closing ? '<div class="m-chips"><span class="chip warn">완료 보고 결재 중</span><span class="small muted">결재가 끝날 때까지 대화만 할 수 있습니다(발주·할일·단계·실적 잠금). 반려·회수되면 다시 열립니다.</span><button class="btn chip-end" data-act="pjt-guide">사용 방법</button></div>' : d.readonly ? '<div class="m-chips"><span class="small muted">투입 인력이 아니라 대화만 참여합니다(할일·발주·단계·에이전트는 투입 인력 권한 필요).</span><button class="btn chip-end" data-act="pjt-guide">사용 방법</button></div>' : `<div class="m-chips">${[['/할일 ', '할일'], ['/발주 ', '발주'], ['/스레드 ', '스레드'], ['@에이전트 ', '@에이전트']].map(([c, n]) => `<button class="btn" data-act="pjt-pick" data-cmd="${esc(c.trim())}">${n}</button>`).join('')}
         <button class="btn" data-act="fd-pick" title="증빙 문서 올리기(대화창에 끌어다 놓아도 됩니다)">📎 문서</button><input type="file" id="fd-file" accept="${ACCEPT}" hidden>
         ${can('pjt', 'propose') && d.stage_type !== 'quant' ? '<button class="btn" data-act="pjt-gate-propose">단계 전환 제안</button>' : ''}
-        <button class="btn chip-end" data-act="pjt-guide" aria-expanded="${guide}">사용 방법</button></div>`}
-      ${canUpload() ? docs.uploadPanel(d) : ''}
+        <button class="btn chip-end" data-act="pjt-guide" aria-haspopup="dialog">사용 방법</button></div>`}
+      ${canOrder() ? po.html(d) : ''}${canUpload() ? docs.uploadPanel(d) : ''}
       <div class="m-input"><textarea id="pjt-inp" rows="1" class="fld" data-enter="pjt-send" aria-label="메시지 입력" placeholder="# ${esc(thName)}에 메시지 · / 명령어 · @에이전트">${esc(draft)}</textarea>
         <button class="btn btn-p" data-act="pjt-send" style="padding:.5rem 1rem">전송</button></div></footer>`;
   return `<div class="msgr">${drawer ? '<div class="m-scrim" data-act="pjt-drawer" data-side=""></div>' : ''}${left()}
     <section class="m-center" id="pjt-center" aria-label="프로젝트 대화">
       <header class="m-head"><button class="btn m-narrow" data-act="pjt-drawer" data-side="left" aria-label="프로젝트 목록">≡</button>
         <div class="grow" style="min-width:0"><div class="bold trunc">${pjtTitle(p)} <span class="small muted"># ${esc(thName)}</span></div><div class="small muted trunc">${esc(p.code)} · ${esc(p.client)} · 내 역할 ${esc(d.my_role || '열람')}${p.closed ? ' · 완료(읽기 전용)' : ''}</div></div>
-        <button class="btn" data-act="pjt-guide" aria-expanded="${guide}" title="이 방에서 할 수 있는 일(나에게만 보임)">사용 방법</button>
+        <button class="btn" data-act="pjt-ms" aria-haspopup="dialog" aria-label="마일스톤 기록" title="승인·단계 전환·처리 결과를 목록으로"><span class="t-long">마일스톤</span><span class="t-short" aria-hidden="true">🏁</span></button>
+        <button class="btn" data-act="pjt-guide" aria-haspopup="dialog" title="이 방에서 할 수 있는 일을 시연으로 보기(나에게만 보임)">사용 방법</button>
         <button class="btn m-mid" data-act="pjt-drawer" data-side="right">정보</button></header>
-      ${guide ? guideHtml(d, gFocus) : ''}${docs.mdSheet()}${docs.dropHint()}
+      ${threadBar()}${docs.mdSheet()}${docs.dropHint()}
       <div id="pjt-chat" class="m-chat" role="log" aria-live="polite">${msgs.map(rowHtml).join('') || '<div class="center muted small" style="padding:2rem">아직 메시지가 없습니다.</div>'}</div>
       ${foot}
-    </section>${right()}</div>`;
+    </section>${right()}</div>${pd.modalHtml(d)}${msModal()}`;
 }
 
 const canUpload = () => !!d && !d.readonly && !d.closing;
+const canOrder = () => canUpload() && can('budget', 'propose');
+/** v4.78: /발주 는 직접 타이핑하지 않고 양식으로 */
+function openOrder(text = '') {
+  if (!canOrder()) { toast('이 PJT에서 발주를 요청할 권한이 없습니다(구매·PL·PM).'); return; }
+  po.open(d, text);
+  setTimeout(() => document.getElementById(text ? 'po-qty' : 'po-plan')?.focus(), 30);
+}
 let quick = null;
 function soon() {          // 업로드 직후엔 처리 결과를 빨리 보여 주도록 몇 번 더 확인
   clearTimeout(quick);
@@ -266,19 +376,43 @@ export async function act(a, el) {
   if (a === 'pjt-th') { th = el.dataset.id; drawer = null; return false; }
   if (a === 'pjt-drawer') { drawer = el.dataset.side || null; return false; }
   if (a === 'pjt-perm') { showPerm = !showPerm; return false; }
-  if (a === 'pjt-guide') { guide = !guide; gFocus = ''; return false; }
-  if (a === 'pjt-guide-topic') { gFocus = el.dataset.id; return false; }
+  if (a === 'pjt-ms') { msOpen = !msOpen; msF = ''; return false; }
+  if (a === 'pjt-ms-f') { msF = el.dataset.id; return false; }
+  if (a === 'pjt-ms-go') {                     // 그 카드가 있는 스레드로 가서 카드에 맞춘다
+    const k = el.dataset.key; msOpen = false; th = CARDS.get(k) || th; drawer = null;
+    setTimeout(() => { const c = document.querySelector(`[data-card="${CSS.escape(k)}"]`); c?.scrollIntoView({ block: 'center' }); c?.classList.add('ms-hit'); setTimeout(() => c?.classList.remove('ms-hit'), 1800); }, 60);
+    return false;
+  }
+  if (a === 'pjt-guide') { pd.openPicker(); return false; }          // v4.79: 사용 방법 = 시연 모달
+  if (a === 'pd-close') { pd.close(); return false; }
+  if (a === 'pd-back') { pd.back(); return false; }
+  if (a === 'pd-play') { pd.play(el.dataset.id, d); return 'keep'; }   // 재생은 모달 안에서 스스로 그린다
+  if (a === 'pd-replay') { pd.replay(d); return 'keep'; }
   if (a === 'pjt-try') {                       // 예시를 입력창에 채우기만(보내지 않음)
-    draft = el.dataset.cmd; guide = false;
+    pd.close();
+    if (el.dataset.cmd === '/발주') { draft = ''; openOrder(); return false; }
+    draft = el.dataset.cmd;
     setTimeout(() => { const i = document.getElementById('pjt-inp'); i?.focus(); i?.setSelectionRange(draft.length, draft.length); });
     return false;
+  }
+  if (a === 'pjt-pick' && el.dataset.cmd === '/발주') { draft = ''; openOrder(); return false; }
+  if (a === 'po-close') { po.close(); return false; }
+  if (a === 'po-submit') {
+    const body = po.payload(d, th);
+    if (body.error) { toast(body.error); return false; }
+    await post(`/projects/${pid}/orders`, body);
+    po.close();
+    toast('발주서를 올렸습니다. PM이 승인하면 예산에서 차감됩니다.');
+    S.pjtId = pid;
+    return true;
   }
   if (a === 'pjt-pick') { draft = el.dataset.cmd + ' '; setTimeout(() => { const i = document.getElementById('pjt-inp'); i?.focus(); i?.setSelectionRange(draft.length, draft.length); }); return false; }
   if (a === 'pjt-send') {
     const t = draft.trim();
     if (!t) return false;
     draft = '';
-    if (['/도움말', '/', '/?', '/help'].includes(t)) { guide = true; gFocus = ''; return false; }   // 설명서는 방에 올리지 않고 나에게만 연다
+    if (['/도움말', '/', '/?', '/help'].includes(t)) { pd.openPicker(); return false; }   // 설명서는 방에 올리지 않고 나에게만 연다(시연 모달)
+    if (t === '/발주' || t.startsWith('/발주 ')) { openOrder(t.slice(3).replace(/[\d,]+(만|억)?원?/g, '').replace(/[\/]+/g, ' ').trim()); return false; }   // 직접 친 /발주 도 양식으로(품목 글자만 채움)
     if (t.startsWith('/스레드 ')) goThread = t.slice(5).trim().slice(0, 30);
     await post(`/projects/${pid}/messages`, { th, text: t });
   } else if (a === 'pjt-task') await patch(`/tasks/${el.dataset.id}`, { status: el.dataset.to });
@@ -302,6 +436,7 @@ export async function act(a, el) {
 
 export function input(el) {
   if (docs.input(el)) return;
+  if (d && po.input(el, d)) return;
   if (el.id !== 'pjt-inp') return;
   draft = el.value;
   el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 120) + 'px';
@@ -310,6 +445,7 @@ export function input(el) {
 }
 
 export async function change(el) {
+  if (d && po.change(el, d)) return 'rerender';
   if (el.id === 'fd-file') {
     const ok = docs.pick(el.files?.[0]);
     el.value = '';

@@ -21,7 +21,7 @@ DOC_NOTICE = ("[외부 처리 안내] 텍스트(md) 변환은 사내 서버 안�
               "외부 AI 서비스(설정 > AI·MCP 연결 > AI 연결)로 전송되어 300자 요약에 쓰입니다. 결과는 사내 서버에만 저장됩니다. "
               "개인정보·계약 원문 등 민감한 문서는 [AI 처리 안 함]을 고르세요.")
 MSG_LIMIT = 400
-HELP = [("/할일 @담당자 내용 ~12/20", "할일 등록(담당·마감은 선택)"), ("/발주 품목 수량 단가", "발주 요청(재료/장비비, PM 승인 시 예산 차감)"),
+HELP = [("/할일 @담당자 내용 ~12/20", "할일 등록(담당·마감은 선택)"), ("/발주", "발주서 양식 열기: 품목 선택·금액 입력·잔여 예산 확인 → PM 승인 시 예산 차감"),
         ("/스레드 이름", "서브 스레드 개설"), ("/단계", "단계 전환 제안(게이트 점검)"), ("@에이전트 질문", "할일·예산·결재 현황 조회, \"할일 등록\"·\"발주 올려줘\"는 제안 카드")]
 
 
@@ -113,17 +113,19 @@ def names(ctx) -> dict:
     return {u["id"]: u["name"] for u in ctx.repo.find("users")}
 
 
-def post(ctx, pid, th, who, kind, text="", card=None, level_=""):
+def post(ctx, pid, th, who, kind, text="", card=None, level_="", ref=None):
     m = {"pid": pid, "th": th or "main", "who": who, "kind": kind, "text": text, "t": now(ctx)}
     if card:
         m["card"] = card
+    if ref:
+        m["ref"] = ref      # v4.81: 마일스톤(시스템 줄)이 속한 카드 — 화면은 그 카드 안 단계에 붙여 보여 준다
     if level_:
         m["level"] = level_
     return ctx.repo.add("pjt_msgs", m, prefix="pm_")
 
 
-def sys(ctx, pid, text, th="main", warn=False):
-    return post(ctx, pid, th, "sys", "system", text, level_="warn" if warn else "")
+def sys(ctx, pid, text, th="main", warn=False, ref=None):
+    return post(ctx, pid, th, "sys", "system", text, level_="warn" if warn else "", ref=ref)
 
 
 def won(n) -> str:
@@ -426,11 +428,11 @@ def decide_gate(ctx, gid, user, ok: bool) -> dict:
         unmet = [x["label"] for x in items if not x["ok"]]
         ctx.repo.update("projects", p["id"], {"phases": G.advance(p["phases"], g["idx"])})
         g = ctx.repo.update("gates", gid, {"status": "승인", "items": items, "decided_by": user["id"], "decided_at": now(ctx), "carry": unmet})
-        sys(ctx, p["id"], f"단계 전환 · {g['from']} 완료 → {g['to']} 시작" + (f" (조건부 승인 · 이월: {', '.join(unmet)})" if unmet else ""), g["th"])
+        sys(ctx, p["id"], f"단계 전환 · {g['from']} 완료 → {g['to']} 시작" + (f" (조건부 승인 · 이월: {', '.join(unmet)})" if unmet else ""), g["th"], ref={"type": "gate", "id": gid})
         record(ctx, user, "PJT 단계 전환", target(p), f"{g['from']} → {g['to']}" + (" · 조건부" if unmet else ""))
     else:
         g = ctx.repo.update("gates", gid, {"status": "보완", "items": items, "decided_by": user["id"], "decided_at": now(ctx)})
-        sys(ctx, p["id"], "단계 전환 보완 요청 · 미충족 항목을 정리해 다시 제안하세요", g["th"], True)
+        sys(ctx, p["id"], "단계 전환 보완 요청 · 미충족 항목을 정리해 다시 제안하세요", g["th"], True, ref={"type": "gate", "id": gid})
     return g
 
 

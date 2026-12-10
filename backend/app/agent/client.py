@@ -111,7 +111,7 @@ class ClaudeClient:
                         tok_out += int(u.get("output_tokens", 0) or 0)
                     elif t == "content_block_start":
                         cb = d.get("content_block", {})
-                        blocks[d["index"]] = {"type": cb.get("type"), "name": cb.get("name"), "json": []}
+                        blocks[d["index"]] = {"type": cb.get("type"), "name": cb.get("name"), "id": cb.get("id"), "json": []}
                         if cb.get("type") == "text" and emitted and prev in ("server_tool_use", "web_search_tool_result"):
                             yield {"type": "text", "text": "\n\n"}          # 검색 직후에 이어지는 텍스트는 문단 구분(인용 때문에 쪼개진 블록은 그대로 이어 붙임)
                         prev = cb.get("type")
@@ -136,7 +136,7 @@ class ClaudeClient:
                             except ValueError:
                                 inp = {}
                             if b["type"] == "tool_use":
-                                yield {"type": "tool", "name": b["name"], "input": inp}
+                                yield {"type": "tool", "id": b.get("id"), "name": b["name"], "input": inp}
                             elif b["name"] == "web_search":
                                 yield {"type": "search", "query": str(inp.get("query", ""))[:200]}
                     elif t == "message_delta":

@@ -25,6 +25,25 @@ TOOLS = [{
     },
 }]
 
+# v4.76 근태 질의응답: 모델이 문맥을 보고 '내 정보'를 조회한다(읽기 전용, 본인 것만). 결과로 답을 만든다.
+LOOKUP_TOOL = {
+    "name": "lookup_my_info",
+    "description": "사용자 본인의 근태 탭 정보를 조회한다(읽기 전용). 질문에 답하는 데 [현재 정보]에 없는 데이터가 필요할 때만 호출한다. "
+                   "topic: punches(출퇴근·외근 기록과 장소), week(주간 근무시간·초과·지각·조퇴, 일별 출퇴근), leave(연차·보상휴가 잔여와 휴가 신청 내역), "
+                   "ot(연장근무 신청 내역), schedule(일정·캘린더), todo(투두·할 일, 기간 무관), expense(경비 내역). "
+                   "from·to 는 YYYY-MM-DD(하루면 같은 날짜, 최대 62일). 결과에 없는 내용은 지어내지 말 것.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "topic": {"type": "string", "enum": ["punches", "week", "leave", "ot", "schedule", "todo", "expense"]},
+            "from": {"type": "string", "description": "시작일 YYYY-MM-DD"},
+            "to": {"type": "string", "description": "끝일 YYYY-MM-DD"},
+        },
+        "required": ["topic"],
+    },
+}
+SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL]
+
 # 일반 질문 전용: Anthropic 서버 측 웹 검색(질문당 최대 4회). 회사 데이터에는 접근하지 않는다.
 # user_location: 날씨·교통처럼 지역이 필요한 검색이 미국 기준으로 나오지 않게 한국(국가·시간대만, 좌표 없음)
 USER_LOCATION = {"type": "approximate", "country": "KR", "timezone": "Asia/Seoul"}

@@ -206,7 +206,7 @@ def test_system_prompt_has_context_but_no_personal_identifiers(client, auth, ai)
         assert secret not in system
     assert ai.calls[0]["tools"][0]["name"] == "propose_command"
     names = [t["name"] for t in ai.calls[0]["tools"]]
-    assert names == ["propose_command"]                       # 쓰기 도구는 노출하지 않음
+    assert names == ["propose_command", "lookup_my_info"]     # v4.76: 제안 + 읽기 전용 내 정보 조회. 쓰기 도구는 노출하지 않음
 
 
 def test_bot_requires_active_user_and_text(client, auth):
@@ -429,7 +429,7 @@ def test_client_stream_normalizes_text_search_sources_and_tool():
     assert [x["url"] for x in out[2]["items"]] == ["https://a.example/x", "https://b.example/y"]
     assert out[3]["text"] == "\n\n" and out[4]["text"] == "원인은 ..."                  # 검색 앞뒤 텍스트 블록은 문단으로 분리
     assert out[5]["text"] == "이어지는 문장"                                              # 인용으로 쪼개진 텍스트 블록은 문단 구분 없이 이어 붙임(문장 중간 줄바꿈 방지)
-    assert out[6] == {"type": "tool", "name": "propose_command", "input": {"command": "/출근", "summary": "출근"}}
+    assert {k: v for k, v in out[6].items() if k != "id"} == {"type": "tool", "name": "propose_command", "input": {"command": "/출근", "summary": "출근"}}   # v4.76: id 도 함께
     assert out[7]["reason"] == "end_turn"
 
 
@@ -737,3 +737,73 @@ def test_fallback_uses_today_state_v460():
     assert fallback.reply("내일 연차 위치 상관없어", t, done_in)["proposal"]["command"] == "/연차"
     # 모르는 말: 예시 제시
     assert "이렇게 말해 보세요" in fallback.reply("오늘 점심 뭐 먹지", t, none)["reply"]
+
+
+# ---------- v4.76 근태 질의응답: LLM 문맥 판단 → 내 정보 조회 → LLM 답 ----------
+class LookupAI(FakeAI):
+    """시스템 답 1회차에 lookup_my_info 를 부르고, 2회차에 도구 결과를 읽어 답한다."""
+
+    def __init__(self, inp):
+        super().__init__()
+        self.inp, self.results = inp, []
+
+    def stream(self, system, messages, tools=None, max_tokens=600, tool_choice=None):
+        self.calls.append({"system": system, "messages": messages, "tools": tools})
+        last = messages[-1]["content"]
+        if isinstance(last, list) and last and last[0].get("type") == "tool_result":
+            out = json.loads(last[0]["content"])
+            self.results.append(out)
+            items = out.get("items") or out.get("records") or out.get("leaves") or out.get("weeks") or []
+            yield {"type": "text", "text": f"조회 결과 {len(items)}건입니다."}
+        else:
+            yield {"type": "text", "text": "확인해 볼게요."}
+            yield {"type": "tool", "id": "tu1", "name": "lookup_my_info", "input": self.inp}
+        yield {"type": "usage", "in": 100, "out": 10}
+
+
+def test_my_info_lookup_schedule_from_this_device_v476(client, auth, ctx):
+    ctx.ai = LookupAI({"topic": "schedule", "from": "2026-11-28", "to": "2026-11-28"})
+    local = {"schedule": [{"date": "2026-11-28", "time": "10:00", "title": "고객사 미팅", "client": "대한유통"},
+                          {"date": "2026-12-05", "title": "다른 날"}],
+             "todo": [{"title": "견적서 검토", "done": False, "kind": "assigned", "from": "한대표"}]}
+    r = client.post("/bot/message", json={"text": "내일 일정 뭐있나 조회", "history": [], "local": local}, headers=auth("u_me"))
+    j = r.json()
+    assert r.status_code == 200 and j["mode"] == "claude" and "조회 결과 1건" in j["reply"]
+    res = ctx.ai.results[0]
+    assert res["topic"] == "schedule" and [x["title"] for x in res["items"]] == ["고객사 미팅"] and res["items"][0]["place"] == "대한유통"
+    second = ctx.ai.calls[1]["messages"]
+    assert second[-2]["role"] == "assistant" and second[-2]["content"][-1] == {"type": "tool_use", "id": "tu1", "name": "lookup_my_info",
+                                                                             "input": {"topic": "schedule", "from": "2026-11-28", "to": "2026-11-28"}}
+    assert second[-1]["content"][0]["tool_use_id"] == "tu1"
+
+
+def test_my_info_lookup_server_data_and_missing_local_v476(client, auth, ctx):
+    from app.services import my_info
+    me = ctx.repo.find("users", {"id": "u_me"})[0] if ctx.repo.find("users", {"id": "u_me"}) else ctx.repo.get("users", "u_me")
+    today = ctx.clock.today()
+    leave = my_info.lookup(ctx, me, {"topic": "leave", "from": "2026-01-01", "to": "2026-12-31"}, {}, today)
+    assert leave["annual_left_days"] == 16 and "leaves" in leave
+    week = my_info.lookup(ctx, me, {"topic": "week", "from": today, "to": today}, {}, today)
+    assert week["weeks"] and "worked" in week["weeks"][0]
+    pun = my_info.lookup(ctx, me, {"topic": "punches", "from": "2026-11-01", "to": today}, {}, today)
+    assert all("lat" not in str(x) and "lng" not in str(x) for x in pun["records"])                     # 좌표는 돌려주지 않음
+    miss = my_info.lookup(ctx, me, {"topic": "todo"}, {}, today)
+    assert miss["items"] == [] and "이 기기" in miss["note"]
+    assert "error" in my_info.lookup(ctx, me, {"topic": "salary"}, {}, today)
+    assert "error" in my_info.lookup(ctx, me, {"topic": "week", "from": "어느날"}, {}, today)
+    far = my_info.lookup(ctx, me, {"topic": "punches", "from": "2026-01-01", "to": "2026-12-31"}, {}, today)
+    assert far["to"].startswith("2026-03-04")                                                            # 최대 62일로 자름
+
+
+def test_lookup_rounds_are_capped_v476(client, auth, ctx):
+    class Loop(LookupAI):
+        def stream(self, system, messages, tools=None, max_tokens=600, tool_choice=None):
+            self.calls.append({"tools": [t["name"] for t in tools or []]})
+            if any(t["name"] == "lookup_my_info" for t in tools or []):
+                yield {"type": "tool", "id": f"t{len(self.calls)}", "name": "lookup_my_info", "input": {"topic": "todo"}}
+            else:
+                yield {"type": "text", "text": "끝"}
+            yield {"type": "usage", "in": 1, "out": 1}
+    ctx.ai = Loop({})
+    j = say(client, auth("u_me"), "투두 뭐 남았어")
+    assert j["reply"].strip() == "끝" and len(ctx.ai.calls) == 4 and ctx.ai.calls[-1]["tools"] == ["propose_command"]   # 3번 조회 뒤엔 조회 도구를 빼고 답하게 함

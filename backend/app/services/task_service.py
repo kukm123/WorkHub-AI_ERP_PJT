@@ -57,9 +57,9 @@ def update(ctx, tid, user, f: dict) -> dict:
             raise bad_request("상태가 올바르지 않습니다.")
         if f["status"] != t["status"]:
             upd["status"] = f["status"]
-            P.sys(ctx, t["pid"], f"상태 변경 · {t['title']} : {ST[t['status']]} → {ST[f['status']]}", t["th"])
+            P.sys(ctx, t["pid"], f"상태 변경 · {t['title']} : {ST[t['status']]} → {ST[f['status']]}", t["th"], ref={"type": "task", "id": tid})
     if not upd:
         return t
     if "asg" in upd and upd["asg"] != t.get("asg"):
-        P.sys(ctx, t["pid"], f"담당 지정 · {t['title']} → {P.names(ctx).get(upd['asg'], '미지정')}", t["th"])
+        P.sys(ctx, t["pid"], f"담당 지정 · {t['title']} → {P.names(ctx).get(upd['asg'], '미지정')}", t["th"], ref={"type": "task", "id": tid})
     return ctx.repo.update("tasks", tid, upd)

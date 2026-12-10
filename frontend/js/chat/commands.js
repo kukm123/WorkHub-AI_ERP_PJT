@@ -12,6 +12,7 @@ import * as auto from './auto.js';
 import { CMDS, PLANNED_NOTE } from './cmddefs.js';
 import * as M from './messages.js';
 import { play as playExamples } from './demo.js';
+import { snapshot as localInfo } from './localInfo.js';
 
 const KIND_OF = { '/출근': 'in', '/퇴근': 'out', '/직출근': 'dirIn', '/직퇴근': 'dirOut', '/외근': 'field' };
 const today = () => dayOf(nowIso());
@@ -71,7 +72,8 @@ async function askBot(text, history, forceSearch) {
     redraw();
   };
   try {
-    await streamPost('/bot/stream', { text, history, force_search: !!forceSearch }, ev => {
+    const local = await localInfo(today()).catch(() => ({}));          // v4.76: 이 기기에만 있는 내 일정·투두·경비(조회 질문용)
+    await streamPost('/bot/stream', { text, history, force_search: !!forceSearch, local }, ev => {
       if (ev.type === 'meta') {
         if (ev.notice) M.sys(ev.notice);
         if (ev.mode === 'fallback') fb = true;

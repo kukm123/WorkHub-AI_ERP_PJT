@@ -91,6 +91,15 @@ def test_order_flow_budget_and_warn(client, auth, ctx):
     assert client.post(f"/orders/{big['id']}/reject", headers=me).json()["status"] == "반려"
     assert client.post(f"/orders/{o['id']}/receive", headers=jh).json()["status"] == "입고완료"
     assert any(a["what"] == "발주 승인·예산 차감" for a in ctx.repo.find("audit"))
+    # v4.81 마일스톤: 승인·경고·입고 줄은 그 발주 카드를 가리킨다(화면은 카드 안 진행 기록으로)
+    d = client.get(f"/projects/{P1}", headers=me).json()
+    refs = [(m["text"].split(" · ")[0], m.get("ref")) for m in d["msgs"] if m["kind"] == "system" and m.get("ref", {}).get("id") == o["id"]]
+    assert [r[0] for r in refs] == ["발주 승인", "예산 경고", "입고 완료"] and all(r[1]["type"] == "order" for r in refs)
+    assert any(m.get("ref") == {"type": "order", "id": big["id"]} and m["text"].startswith("발주 반려") for m in d["msgs"])
+    tk = client.post(f"/projects/{P1}/tasks", json={"title": "마일스톤 확인"}, headers=me).json()
+    client.patch(f"/tasks/{tk['id']}", json={"status": "doing"}, headers=me)
+    d = client.get(f"/projects/{P1}", headers=me).json()
+    assert d["msgs"][-1]["ref"] == {"type": "task", "id": tk["id"]} and "진행중" in d["msgs"][-1]["text"]
 
 
 def test_thread_and_gate(client, auth, ctx):

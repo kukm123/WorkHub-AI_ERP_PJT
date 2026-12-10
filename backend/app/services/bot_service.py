@@ -12,7 +12,7 @@ import re
 
 from app.agent import fallback, guard, hub, prompts, usage
 from app.agent.client import AIError
-from app.agent.tools import ANALYZE_TOOL, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
+from app.agent.tools import ANALYZE_TOOL, SYSTEM_TOOLS, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
 from app.services import auto_punch_service
 from app.domain.dates import add_days, dow_of, monday_of
 from app.domain.regime import site_of
@@ -21,6 +21,7 @@ from app.errors import bad_request
 from app.services import analysis_service
 from app.services import attendance_service as att
 from app.services import leave_ot_service as lv
+from app.services import my_info
 
 GENERAL_MAX_TOKENS = 2500
 
@@ -250,7 +251,47 @@ def _short_question(text: str) -> bool:
     return len(text) <= NOTICE_LEN and ("?" in text or "？" in text) and not SYSTEM_WORDS.search(text)
 
 
-def stream(ctx, user, text, history, force_search=False):
+LOOKUP_ROUNDS = 3       # 한 질문에서 lookup_my_info 를 부를 수 있는 왕복 수(v4.76)
+
+
+def _system_rounds(ctx, user, ai, system, msgs, local, today):
+    """시스템 답(v4.76): 모델이 문맥을 판단해 lookup_my_info 를 부르면 서버가 본인 정보를 조회해 돌려주고, 모델이 그 결과로 답한다.
+    조회 없이 답하거나 명령을 제안하면 한 번에 끝난다. 이벤트는 ai.stream 과 같은 모양(text·tool·usage)."""
+    msgs = list(msgs)
+    for rnd in range(LOOKUP_ROUNDS + 1):
+        text, calls = "", []
+        for ev in ai.stream(system, msgs, SYSTEM_TOOLS if rnd < LOOKUP_ROUNDS else TOOLS, 700):
+            if ev["type"] == "text":
+                if rnd and not text and ev["text"].strip():
+                    ev = {**ev, "text": ev["text"].lstrip()}
+                text += ev["text"]
+                yield ev
+            elif ev["type"] == "tool":
+                calls.append(ev)
+                if ev.get("name") == "propose_command":
+                    yield ev
+            else:
+                yield ev
+        if not any(c.get("name") == "lookup_my_info" for c in calls):
+            return
+        if text.strip():
+            yield {"type": "text", "text": "\n\n"}
+        ids = [c.get("id") or f"call_{rnd}_{i}" for i, c in enumerate(calls)]
+        msgs.append({"role": "assistant", "content": ([{"type": "text", "text": text}] if text else []) +
+                     [{"type": "tool_use", "id": ids[i], "name": c.get("name"), "input": c.get("input") or {}} for i, c in enumerate(calls)]})
+        results = []
+        for i, c in enumerate(calls):
+            if c.get("name") == "lookup_my_info":
+                out = my_info.lookup(ctx, user, c.get("input") or {}, local, today)
+            elif c.get("name") == "propose_command":
+                out = {"ok": True, "note": "제안으로 접수됨. 사용자가 [실행]을 눌러야 처리됩니다."}
+            else:
+                out = {"error": "알 수 없는 도구입니다."}
+            results.append({"type": "tool_result", "tool_use_id": ids[i], "content": json.dumps(out, ensure_ascii=False)})
+        msgs.append({"role": "user", "content": results})
+
+
+def stream(ctx, user, text, history, force_search=False, local=None):
     """검증 후 이벤트 제너레이터를 돌려준다(잘못된 입력은 여기서 400).
     이벤트: meta · route · text · search · sources · note · proposal · search_offer · fallback · done
     force_search: 이미 일반 질문으로 분류된 답을 사용자가 [구글 검색]으로 다시 시킨 경우. 분류기를 다시 타지 않는다."""
@@ -259,7 +300,7 @@ def stream(ctx, user, text, history, force_search=False):
         raise bad_request("메시지를 입력하세요.")
     st = ctx.settings
     truncated = len(text) > st.ai_paste_chars
-    return _events(ctx, user, text[:st.ai_paste_chars], history, truncated, bool(force_search))
+    return _events(ctx, user, text[:st.ai_paste_chars], history, truncated, bool(force_search), my_info.clean_local(local))
 
 
 # 기본 응답(규칙 기반)으로 답할 때 이유를 한 줄로 알려 준다(v4.60). 이유를 모르면 화면에 'AI가 고장' 으로만 보인다.
@@ -352,7 +393,7 @@ def _internal_events(ctx, user, text, history, today, ai):
         yield {"type": "proposal", "proposal": proposal}
 
 
-def _events(ctx, user, text, history, truncated, force_search=False):
+def _events(ctx, user, text, history, truncated, force_search=False, local=None):
     st, today = ctx.settings, ctx.clock.today()
     uid = user["id"]
     used = []                                  # 이번 답에 쓴 클라이언트들 → 실제로 답한 연결 이름(done.by)
@@ -391,7 +432,7 @@ def _events(ctx, user, text, history, truncated, force_search=False):
     emitted, proposal = False, None
     try:
         for ev in ([] if general else ai.stream(prompts.OTHER, msgs, None, 600) if route == "other"
-                   else ai.stream(_system(ctx, user, today), msgs, TOOLS, 600)):   # 2단계(시스템): 답하거나 명령 제안 / (기타): 가벼운 답
+                   else _system_rounds(ctx, user, ai, _system(ctx, user, today), msgs, local, today)):   # 2단계(시스템): 답·조회 후 답·명령 제안 / (기타): 가벼운 답
             if ev["type"] == "usage":
                 usage.add_tokens(ctx, uid, route, ev["in"], ev["out"])
             elif ev["type"] == "text":
@@ -495,11 +536,11 @@ def _events(ctx, user, text, history, truncated, force_search=False):
     yield done(route)
 
 
-def handle(ctx, user, text, history, force_search=False) -> dict:
+def handle(ctx, user, text, history, force_search=False, local=None) -> dict:
     """스트리밍 이벤트를 모아 한 번에 돌려주는 형태(테스트·비스트리밍 클라이언트용)."""
     out = {"mode": "claude", "reason": None, "reply": "", "proposal": None, "usage": None, "notice": None, "truncated": False,
            "route": "system", "sources": [], "searches": [], "notes": [], "search_offer": None, "by": None}
-    for ev in stream(ctx, user, text, history, force_search):
+    for ev in stream(ctx, user, text, history, force_search, local):
         t = ev["type"]
         if t == "meta":
             out.update(mode=ev["mode"], reason=ev["reason"], notice=ev["notice"])

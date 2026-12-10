@@ -59,18 +59,15 @@ let t = await text();
 ok(t.includes('현장점검 모바일앱') && (await ev(`document.querySelector('.m-left .item.on')?.dataset.id`)) === 'p_demo2', '처음엔 가장 최근 진행 PJT 선택');
 await click('[data-act="pjt-open"][data-id="p_demo1"]');
 t = await text();
-// 사용 방법(설명서): 처음 한 번 자동으로 펼침, 나에게만 보임
-ok(t.includes('이 방에서 할 수 있는 일') && t.includes('나에게만 보이는 설명서') && t.includes('내 역할 PM') && t.includes('내 역할로 가능'), '사용 방법: 처음 들어오면 자동으로 펼침(내 역할 기준)');
-await click('[data-act="pjt-guide-topic"][data-id="order"]');
-t = await text();
-ok(t.includes('발주 · 구매 계획') && await ev(`document.querySelectorAll('.pjt-guide .g-card').length`) === 1, '기능별 보기(발주만)');
-await click('[data-act="pjt-try"]');
-ok(await ev(`document.getElementById('pjt-inp').value`) === '/발주 개발 서버 2 6500000' && !(await ev(`!!document.querySelector('.pjt-guide')`)), '[입력해 보기] → 입력창에만 채움(보내지 않음)');
+// 사용 방법(v4.79 시연 모달): 처음 한 번 자동으로 열림, 나에게만 보임
+ok(t.includes('이 방에서 할 수 있는 일') && t.includes('내 역할: PM') && t.includes('내 역할로 가능') && await ev(`!!document.querySelector('.demo-view .pd-pick')`), '사용 방법: 처음 들어오면 시연 모달(기능 목록) 자동으로 열림');
+await click('.demo-view [data-act="pjt-try"][data-cmd="/할일 회의록 정리 ~내일"]');
+ok(await ev(`document.getElementById('pjt-inp').value`) === '/할일 회의록 정리 ~내일' && !(await ev(`!!document.querySelector('.demo-view')`)), '[입력해 보기] → 모달 닫고 입력창에만 채움(보내지 않음)');
 const nMsg = await ev(`document.querySelectorAll('#pjt-chat .mrow, #pjt-chat .sys').length`);
 await say('/도움말');
-ok(await ev(`!!document.querySelector('.pjt-guide')`) && await ev(`document.querySelectorAll('#pjt-chat .mrow, #pjt-chat .sys').length`) === nMsg, '/도움말 → 설명서만 열림(방에 글이 올라가지 않음)');
-await click('.pjt-guide [data-act="pjt-guide"]');
-ok(!(await ev(`!!document.querySelector('.pjt-guide')`)), '닫기');
+ok(await ev(`!!document.querySelector('.demo-view')`) && await ev(`document.querySelectorAll('#pjt-chat .mrow, #pjt-chat .sys').length`) === nMsg, '/도움말 → 시연 모달만 열림(방에 글이 올라가지 않음)');
+await click('[data-act="pd-close"][data-esc]');
+ok(!(await ev(`!!document.querySelector('.demo-view')`)), '닫기');
 // 증빙 문서: 대화창에 끌어다 놓기 → 제목 입력 → 업로드 → 카드(키 없음: 저장만) · txt 는 md 보기
 const dropFile = (name, body, type) => ev(`(()=>{const el=document.querySelector('.m-center'); const dt=new DataTransfer(); dt.items.add(new File([${JSON.stringify(body)}], ${JSON.stringify(name)}, {type:${JSON.stringify(type)}}));
   el.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:dt})); return true;})()`)
@@ -96,7 +93,7 @@ await click('[data-act="fd-md-close"]');
 t = await text();
 ok(t.includes('통합 ERP 고도화') && t.includes('현장점검 모바일앱') && t.includes('사내 포털 개편'), '좌측: 진행 2 + 완료 보관 1');
 ok(t.includes('주문 API 에러 원인 분석') && t.includes('개발 서버 (R760)') && t.includes('인건비 소진율 82%'), '대화방: 할일·발주 카드·예산 경고');
-ok(t.includes('승인 대기 1') && t.includes('결의 비율 배분 / 소진율') && t.includes('M/M') && t.includes('칸반'), '우측 패널: 승인 대기·예산·인력·칸반');
+ok(t.includes('승인 대기 1') && t.includes('배분 / 소진율') && t.includes('M/M') && t.includes('칸반'), '우측 패널: 승인 대기·예산·인력·칸반');
 await shot('pjt-room');
 await say('/할일 @박지훈 배포 체크리스트 작성 ~12/20');
 t = await text();
@@ -107,7 +104,7 @@ ok(t.includes('상태 변경') && t.includes('할일 → 진행중'), '진행 �
 await click('[data-act="pjt-ord"][data-do="approve"]');
 t = await text();
 ok(t.includes('발주 승인 · 개발 서버 (R760)') && (await toastT()).includes('예산에서 차감'), 'PM 발주 승인 → 예산 차감 메시지');
-await say('/발주 스토리지 2 15000000');
+await click('[data-act="pjt-pick"][data-cmd="/발주"]'); await setv('#po-item', '스토리지'); await setv('#po-qty', '2'); await setv('#po-price', '15000000'); await click('#po-ok');   // v4.78: 발주는 양식으로
 await click('[data-act="pjt-ord"][data-do="approve"]');
 t = await text();
 ok(t.includes('재료/장비비 소진율') && t.includes('임계치 80% 초과'), '80% 처음 넘으면 예산 경고');
@@ -145,14 +142,14 @@ await click('[data-act="page"][data-id="pjt"]');
 await click('[data-act="pjt-open"][data-id="p_demo1"]');
 t = await text();
 ok(t.includes('구매 계획 · 주요 장비/품목') && t.includes('스토리지 확장') && t.includes('배분 54.2%') && t.includes('구매 담당'), '우측: 구매 계획·결의 비율 배분·직접 기재 역할 표시');
-ok(t.includes('내 역할 구매 담당 · 권한 그룹 구매') && t.includes('프로젝트·할일 제안 권한 필요'), '사용 방법: 역할별로 가능/불가 표시(구매 그룹은 할일 불가)');
-await click('.pjt-guide [data-act="pjt-guide"]');
+ok(t.includes('내 역할: 구매 담당') && t.includes('프로젝트·할일 제안 권한 필요'), '사용 방법: 역할별로 가능/불가 표시(구매 그룹은 할일 불가)');
+await click('[data-act="pd-close"][data-esc]');
 await say('/할일 화면 시안');
 ok((await text()).includes('제안 권한이 필요'), '구매 그룹 /할일 → 권한 안내');
 ok(!(await ev(`!!document.querySelector('[data-act="pjt-gate-propose"]')`)), '구매 그룹에게 단계 전환 버튼 없음');
 await click('[data-act="pjt-pur-order"][data-id="pp3"]');
 t = await text();
-ok(t.includes('APM 모니터링 라이선스') && t.includes('구매 계획 · APM 모니터링 라이선스') && t.includes('PM 승인 대기 중'), '구매 계획에서 바로 발주 요청 → 계획 연결 발주 카드');
+ok(t.includes('APM 모니터링 라이선스') && t.includes('PM 승인 대기 중'), '구매 계획에서 바로 발주 요청 → 계획 연결 발주 카드');
 await login('u_me'); await click('[data-act="page"][data-id="pjt"]'); await click('[data-act="pjt-open"][data-id="p_demo1"]');
 await click('[data-act="pjt-ord"][data-do="approve"]');
 ok((await text()).includes('제경비 차감'), 'PM 승인 → 계획의 예산 항목(제경비)에서 차감');
@@ -161,7 +158,8 @@ ok((await text()).includes('제경비 차감'), 'PM 승인 → 계획의 예산 
 await login('u_owner');
 await click('[data-act="page"][data-id="pjt"]');
 await click('[data-act="pjt-open"][data-id="p_demo2"]');
-ok((await text()).includes('대화만 참여합니다') && await ev(`!!document.getElementById('pjt-inp')`), '소유자: 투입 인력이 아니어도 입력창 표시(대화만 참여 안내)');
+t = await text();
+ok(t.includes('대화만 참여합니다') && await ev(`!!document.getElementById('pjt-inp')`), '소유자: 투입 인력이 아니어도 입력창 표시(대화만 참여 안내)');
 await say('일정 확인 부탁드립니다');
 ok((await text()).includes('일정 확인 부탁드립니다'), '소유자 메시지 전송');
 await say('/할일 보고서');

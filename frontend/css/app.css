@@ -132,6 +132,24 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .m-head{flex:none;display:flex;align-items:center;gap:.5rem;padding:.5rem .75rem;background:var(--surface);border-bottom:1px solid var(--line)}
 .m-head .t-short{display:none}.nw{white-space:nowrap}
 .m-chat{flex:1;overflow-y:auto;padding:.75rem 0}
+/* PJT 스레드 바로 가기 버블(v4.80) */
+.th-bar{flex:none;display:flex;gap:.35rem;overflow-x:auto;padding:.45rem .75rem;background:var(--surface);border-bottom:1px solid var(--line);scrollbar-width:thin}
+.th-bub{flex:none;display:inline-flex;align-items:center;gap:.3rem;max-width:14rem;padding:.3rem .7rem;border-radius:999px;border:1px solid var(--line);background:var(--sunken);color:var(--ink);font-size:.8rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.th-bub:hover{border-color:var(--accent)}
+.th-bub.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.th-n{flex:none;min-width:1.15rem;height:1.15rem;padding:0 .3rem;border-radius:999px;background:#d64545;color:#fff;font-size:.68rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.th-n.new{background:var(--accent)}
+/* PJT 마일스톤(v4.81): 카드 안 진행 기록 + 기록 모달 */
+.ms-box{margin-top:.6rem;padding-top:.5rem;border-top:1px dashed var(--line)}
+.ms-k{font-size:.72rem;font-weight:700;color:var(--muted);margin-bottom:.25rem}
+.ms-list,.ms-log{list-style:none;margin:0;padding:0;display:grid;gap:.3rem}
+.ms-list li{display:flex;align-items:flex-start;gap:.4rem;font-size:.78rem;line-height:1.35}
+.ms-ic{flex:none;width:1.05rem;height:1.05rem;border-radius:50%;background:var(--accent);color:#fff;font-size:.65rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center;margin-top:.05rem}
+.ms-list li.warn,.ms-row.warn{color:#9a5b00}.ms-list li.warn .ms-ic,.ms-row.warn .ms-ic{background:#d08a1c}
+.ms-t{flex:none;color:var(--muted);font-size:.72rem}
+.ms-day{font-size:.75rem;font-weight:700;color:var(--muted);padding:.6rem 0 .1rem}
+.ms-row{display:flex;align-items:center;gap:.5rem;padding:.45rem .6rem;background:var(--surface);border:1px solid var(--line);border-radius:.6rem}
+.ms-hit .card{outline:3px solid var(--accent);outline-offset:2px}
 .m-foot{flex:none;position:relative;background:var(--surface);border-top:1px solid var(--line)}
 .m-chips{display:flex;gap:.5rem;overflow-x:auto;padding:.5rem 1rem 0}
 .m-chips .chip-end{margin-left:auto}
@@ -447,12 +465,13 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .op-person.on{background:var(--accent-soft)}
 .ln-list{display:flex;flex-direction:column;gap:.3rem}
 .ln-item{display:flex;align-items:center;gap:.4rem;padding:.3rem .5rem;border:1px solid var(--line);border-radius:.5rem;flex-wrap:wrap}
-/* PJT 방 사용 방법(나에게만 보이는 설명서) */
-.pjt-guide{flex:none;max-height:48%;overflow:auto;padding:.75rem 1rem;background:var(--sunken);border-bottom:1px solid var(--line)}
-.pjt-guide .g-list{display:grid;gap:.5rem;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));margin-top:.6rem}
-.pjt-guide .g-card{background:var(--surface);border:1px solid var(--line);border-radius:.6rem;padding:.6rem .75rem}
-.pjt-guide .g-ex{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin-top:.3rem}
-.pjt-guide code{background:var(--sunken);padding:.1rem .35rem;border-radius:.3rem;font-size:.75rem;word-break:break-all}
+/* PJT 방 사용 방법 — 시연 모달(v4.79, .demo-view 재사용) */
+.pd-pick{display:grid;gap:.5rem}
+.pd-pick .g-card{background:var(--surface);border:1px solid var(--line);border-radius:.6rem;padding:.6rem .75rem}
+.pd-pick details summary{cursor:pointer}
+.demo-log .card{margin:0;max-width:100%}
+.pd-press{outline:3px solid var(--accent);outline-offset:2px;transform:scale(.96)}
+@media (prefers-reduced-motion:no-preference){.pd-press{transition:transform .15s}}
 /* PJT 증빙 문서 */
 .doc-drop{position:absolute;inset:0;z-index:25;display:grid;place-items:center;background:rgba(31,111,92,.12);border:3px dashed var(--accent);border-radius:.75rem;pointer-events:none;text-align:center;font-weight:700;color:var(--accent);font-size:1.05rem}
 .doc-up{margin:.5rem 1rem 0;padding:.6rem .75rem;border:1px solid var(--accent);border-radius:.6rem;background:var(--surface)}
@@ -672,6 +691,8 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .sum-times{display:grid;grid-template-columns:1fr 1fr;gap:.35rem .75rem;margin-bottom:.45rem}
 .sum-map-row{grid-column:1 / -1}
 .sum-map{height:9.5rem;border:1px solid var(--line);border-radius:.5rem;overflow:hidden;background:var(--sunken)}
+.punch-map{width:min(18rem,68vw);height:8.5rem;margin-top:.5rem}
+.punch-map-cap{margin-top:.25rem}
 button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 /* 느린 요청 알림(v4.52): 0.7초 넘게 걸리는 요청(콜드 스타트 등) 동안 화면 위 가운데 스피너 */
 .slow-pill{position:fixed;left:50%;top:3.6rem;transform:translate(-50%,-.5rem);z-index:2000;display:flex;align-items:center;gap:.5rem;padding:.45rem .9rem;border-radius:999px;background:var(--surface);color:var(--ink);border:1px solid var(--line);box-shadow:0 6px 20px rgba(0,0,0,.18);font-size:.82rem;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s}
@@ -699,3 +720,14 @@ button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 .demo-inp{flex:1;min-width:0;min-height:2.4rem;max-height:5.5rem;overflow:auto;white-space:pre-wrap;word-break:break-word;display:flex;align-items:center;flex-wrap:wrap}
 @media (prefers-reduced-motion:no-preference){.demo-view{animation:fade-in .2s ease-out}}
 @media (max-width:760px){.demo-view{left:0;top:0;transform:none;width:100%;height:100%;height:100dvh;border-radius:0}.demo-view .sheet-head{padding-top:calc(.7rem + env(safe-area-inset-top))}}
+
+/* PJT 발주 양식(v4.78) */
+.po-form{margin:0 0 .5rem;max-height:60vh;overflow:auto}
+.po-grid{display:grid;grid-template-columns:1.2fr .6fr 1fr;gap:.5rem}
+@media (max-width:520px){.po-grid{grid-template-columns:1fr 1fr}.po-grid>div:first-child{grid-column:1 / -1}}
+.po-sum{margin-top:.6rem;padding:.55rem .7rem;border:1px solid var(--line);border-radius:.5rem;background:var(--sunken);display:grid;gap:.15rem}
+.po-sum.bad{border-color:var(--bad)}
+.po-doc{border:1px solid var(--line);border-radius:.5rem;padding:.6rem .7rem;margin-top:.4rem}
+.po-doc table{width:100%;border-collapse:collapse;font-size:.8125rem}
+.po-doc th{text-align:left;font-weight:600;color:var(--muted);width:5.5rem;padding:.15rem 0}
+.po-doc td{padding:.15rem 0}

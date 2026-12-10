@@ -59,11 +59,12 @@ function progress(text) {
   return m;
 }
 const progressText = (m, text) => { if (m) { m.text = text; M.refresh(m); } };
-function finishLine(m, text) {
-  if (!m) return M.bot(text);
+function finishLine(m, text, spot = null) {
+  if (!m) { m = M.bot(text); if (spot && m) { m.spot = spot; M.save(); redraw(); } return m; }
   m.kind = 'text';
   m.who = 'bot';
   m.text = text;
+  if (spot) m.spot = spot;                 // v4.77: 같은 말풍선 안에 찍힌 위치 지도
   M.save();
   redraw();
   return m;
@@ -170,7 +171,7 @@ async function record(kind, r, place, m, timeOnly = false, samples = null, wait 
     const done = timeOnly ? `${hm(p.t)} ${who(r)} 시간만 ${VERB[kind]}.${pend}`
       : kind === 'field' ? `${hm(p.t)} ${who(r)} [${where}]에서 외근 기록을 남겼습니다.`
       : `${hm(p.t)} ${who(r)} [${where}]로 ${VERB[kind]}.${pend}`;
-    finishLine(wait, done);
+    finishLine(wait, done, timeOnly ? null : spotOf(p));
     if (kind === 'out' || kind === 'dirOut') {
       const follow = afterOut;
       afterOut = null;

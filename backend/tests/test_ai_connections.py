@@ -206,7 +206,7 @@ def test_openai_adapter_stream_text_tool_and_usage():
         return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
     ev = list(_client(h).stream("s", [{"role": "user", "content": "퇴근"}]))
     assert "".join(e["text"] for e in ev if e["type"] == "text") == "안녕하세요"
-    assert {"type": "tool", "name": "propose_command", "input": {"command": "/퇴근", "summary": "퇴근"}} in ev
+    assert {"type": "tool", "id": "c1", "name": "propose_command", "input": {"command": "/퇴근", "summary": "퇴근"}} in ev
     assert ev[-1] == {"type": "usage", "in": 40, "out": 9} and seen["stream"] and seen["stream_options"] == {"include_usage": True}
     seen.clear()
     list(_client(h, stream_usage=False).stream("s", [{"role": "user", "content": "x"}]))

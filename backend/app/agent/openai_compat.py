@@ -262,7 +262,7 @@ class OpenAICompatClient:
                         if ch.get("finish_reason"):
                             stop = self._stop(ch["finish_reason"])
                 for i in sorted(calls):
-                    yield {"type": "tool", "name": calls[i]["name"], "input": self._args("".join(calls[i]["args"]))}
+                    yield {"type": "tool", "id": calls[i]["id"], "name": calls[i]["name"], "input": self._args("".join(calls[i]["args"]))}
                 if stop:
                     yield {"type": "stop", "reason": stop}
                 yield {"type": "usage", "in": tok_in, "out": tok_out}
