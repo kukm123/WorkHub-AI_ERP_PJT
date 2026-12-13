@@ -7,9 +7,7 @@
  */
 import { S } from './state.js';
 import { confirmDialog } from './dialog.js';
-import { isPhone, isStandalone } from './positions.js';
-
-const COARSE_M = 300;      // 이 값보다 흐린 측정이면 '대략적 위치'로 본다
+import { COARSE_M, isPhone, isStandalone } from './positions.js';
 
 /** 'granted' | 'prompt' | 'denied' | 'unknown' */
 export async function locState() {
@@ -33,7 +31,11 @@ const HOW = '휴대폰 설정 › 앱 › 워크 허브 › 권한 › 위치에
 export async function ensureLocation() {
   if (!S.user || !isPhone() || !isStandalone()) return;
   const st = await locState();
-  if (st === 'granted') return;
+  if (st === 'granted') {
+    // '허용'이어도 '대략적 위치'만 허용됐을 수 있다(안드로이드). 조용히 한 번 재서 흐리면 정확한 위치를 켜라고 안내한다.
+    if ((await askPrecise()) === 'coarse') await confirmDialog(`위치가 대략적으로만 잡히고 있습니다. 정확한 출퇴근 기록을 위해 ${HOW}`, { ok: '확인', cancel: '나중에' });
+    return;
+  }
   if (st === 'denied') {
     await confirmDialog(`위치 권한이 꺼져 있어 GPS 출퇴근을 기록할 수 없습니다. ${HOW}`, { ok: '확인', cancel: '나중에' });
     return;

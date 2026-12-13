@@ -42,13 +42,21 @@ function sim(pos) {
   if (pos === 'fix') return [0, 1, 2].map(() => ({ lat: la, lng: ln, acc: 1 }));
   return [0, 1, 2].map(() => ({ lat: la + (Math.random() - .5) * 0.0002, lng: ln + (Math.random() - .5) * 0.0002, acc: Math.round(8 + Math.random() * 25) }));
 }
+/** 이보다 흐린 측정(대략적 위치: 안드로이드 '대략적 위치' 허용 등)은 출퇴근 기록에 쓰지 않는다(v4.89). */
+export const COARSE_M = 300;
 function gps() {
   const one = () => new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
     p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
     e => rej(new Error('위치 권한/측정 실패: ' + e.message)), { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }));
   // 측정 사이에 잠깐 쉰다: 콜백 직후 바로 다시 요청하면 일부 브라우저(Chromium 계열)에서 다음 측정이 시간 초과된다
   const pause = () => new Promise(r => setTimeout(r, 300));
-  return (async () => { const out = []; for (let i = 0; i < 3; i++) { if (i) await pause(); out.push(await one()); } return out; })();
+  return (async () => {
+    const out = [];
+    for (let i = 0; i < 3; i++) { if (i) await pause(); out.push(await one()); }
+    const worst = Math.max(...out.map(s => s.acc));
+    if (worst > COARSE_M) throw new Error(`정확한 위치가 아니라서 기록하지 않았습니다(측정 오차 약 ${Math.round(worst)}m). 휴대폰 설정 › 앱 › 워크 허브 › 위치에서 "정확한 위치"를 켠 뒤 다시 눌러 주세요.`);
+    return out;
+  })();
 }
 export const getSamples = pos => (pos === 'gps' ? gps() : Promise.resolve(sim(pos)));
 export const posOptions = cur => Object.entries(POS).map(([k, v]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${v[0]}</option>`).join('');

@@ -21,7 +21,7 @@ let id = 0; const pend = {}; const errors = [];
 ws.addEventListener('message', m => {
   const d = JSON.parse(m.data);
   if (d.id && pend[d.id]) { pend[d.id](d); delete pend[d.id]; }
-  if (d.method === 'Runtime.exceptionThrown') { const x = d.params.exceptionDetails; errors.push(x.exception?.description || x.text); }
+  if (d.method === 'Runtime.exceptionThrown') { const x = d.params.exceptionDetails; errors.push((x.exception?.description || x.text) + ' @' + (x.url || '') + ':' + x.lineNumber); }
   if (d.method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', { accept: true });
 });
 const send = (method, params = {}) => new Promise(r => { const i = ++id; pend[i] = r; ws.send(JSON.stringify({ id: i, method, params })); });
@@ -68,6 +68,19 @@ try {
   ok(t2.includes('정확한 위치 권한이 필요합니다'), '설치한 앱 + 아직 미정 → 허용 요청 창');
   await click('[data-dlg="no"]', 500);
   ok((await dlgText()) === '', '"나중에" 를 누르면 창이 닫힘');
+
+  // 4) 허용됐지만 대략적 위치(오차 1.5km): 정확한 위치 켜기 안내
+  await send('Emulation.setGeolocationOverride', { latitude: 37.5351, longitude: 126.9028, accuracy: 1500 });
+  await send('Browser.setPermission', { origin: ORIGIN, permission: { name: 'geolocation' }, setting: 'granted' });
+  await send('Page.reload'); await sleep(3500);
+  const t4 = await dlgText();
+  ok(t4.includes('대략적으로만') && t4.includes('정확한 위치'), '허용됐지만 대략적 위치(오차 1.5km) → 정확한 위치 켜기 안내');
+  await click('[data-dlg="no"]', 500);
+
+  // 5) 허용 + 정확한 위치(오차 5m): 창을 띄우지 않음
+  await send('Emulation.setGeolocationOverride', { latitude: 37.5351, longitude: 126.9028, accuracy: 5 });
+  await send('Page.reload'); await sleep(3500);
+  ok((await dlgText()) === '', '허용 + 정확한 위치(오차 5m) → 창 없음');
 
   ok(errors.length === 0, '페이지 오류 없음' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(n + '개 점검');
