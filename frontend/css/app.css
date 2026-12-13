@@ -745,3 +745,25 @@ button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 .brief .br-pjt{display:flex;align-items:center;gap:.5rem;width:100%;text-align:left;padding:.45rem .6rem;border:1px solid var(--line);border-radius:.55rem;background:var(--sunken);color:var(--ink);cursor:pointer}
 .brief .br-pjt:hover{border-color:var(--accent)}
 .brief .br-chips{flex:none;display:flex;flex-wrap:wrap;gap:.25rem;justify-content:flex-end;max-width:50%}
+/* ---- v4.91 근무 기록 카드(my AI: 오늘·이번 주·이번 달) ---- */
+.wk .wk-h{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.4rem}
+.wk .wk-line{list-style:none;margin:.2rem 0 0;padding:0 0 0 .35rem;border-left:2px solid var(--line)}
+.wk .wk-ev{position:relative;display:flex;align-items:baseline;gap:.6rem;padding:.3rem 0 .3rem .7rem;font-size:.9rem}
+.wk .wk-dot{position:absolute;left:-.48rem;top:.62rem;width:.62rem;height:.62rem;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--surface)}
+.wk .wk-ev.field .wk-dot{background:#d08a1e}.wk .wk-ev.out .wk-dot,.wk .wk-ev.dirOut .wk-dot{background:var(--muted)}
+.wk .wk-t{flex:none;font-weight:700;min-width:3.2rem}
+.wk .wk-what{min-width:0;overflow-wrap:anywhere}
+.wk .wk-rows{list-style:none;margin:0;padding:0;display:grid;gap:.15rem}
+.wk .wk-row{display:grid;grid-template-columns:2.2rem 6.6rem minmax(3rem,1fr) 3.2rem;align-items:center;gap:.5rem;padding:.3rem .35rem;border-radius:.4rem;font-size:.85rem}
+.wk .wk-row.now{background:var(--sunken)}
+.wk .wk-row.future{opacity:.55}
+.wk .wk-row .wk-x{grid-column:2 / -1;display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;min-width:0}
+.wk .wk-row .wk-x:empty{display:none}
+.wk .wk-d{color:var(--muted);font-weight:700}
+.wk .wk-d.wide{grid-column:1 / 3}
+.wk .wk-span{color:var(--ink);white-space:nowrap}
+.wk .wk-n{text-align:right;font-weight:700}
+.wk .wk-bar{display:block;height:.5rem;border-radius:999px;background:var(--sunken);overflow:hidden;border:1px solid var(--line)}
+.wk .wk-bar>span{display:block;height:100%;background:var(--accent);border-radius:999px}
+.wk .wk-field{font-size:.78rem;color:#8a5a12;background:#fff4e2;border:1px solid #f0d9a8;border-radius:.4rem;padding:.05rem .4rem;overflow-wrap:anywhere}
+.wk .wk-sum{margin-top:.55rem;padding-top:.5rem;border-top:1px solid var(--line);font-size:.9rem}

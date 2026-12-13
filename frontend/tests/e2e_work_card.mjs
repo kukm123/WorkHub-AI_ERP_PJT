@@ -1,0 +1,84 @@
+// my AI 근무 기록 카드(v4.91) 점검(실제 Edge): "오늘 근무기록은?" · "이번 주 근무 현황" · "이번 달 근무는?" · /근무 주간
+// → AI 를 거치지 않고 시계열 카드. 다른 사람 이름·명령형("출근할게")은 카드로 가로채지 않는다.
+// 사용: 키를 비운 개발 서버(DEV_MODE=1, 새 데이터, DEV_CLOCK=2026-11-27T09:00:00+09:00)를 띄운 뒤
+//   node frontend/tests/e2e_work_card.mjs http://localhost:8000/ [스크린샷 폴더]
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const URL_ = process.argv[2] || 'http://localhost:8000/';
+const SHOTS = process.argv[3];
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const EDGE = process.env.EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const PORT = 9367;
+const proc = spawn(EDGE, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${PORT}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'edge-'))}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
+let targets; for (let i = 0; i < 40; i++) { try { targets = await (await fetch(`http://localhost:${PORT}/json`)).json(); if (targets.length) break; } catch { } await sleep(250); }
+const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
+await new Promise(r => ws.addEventListener('open', r));
+let id = 0; const pend = {}; const errors = [];
+ws.addEventListener('message', m => {
+  const d = JSON.parse(m.data);
+  if (d.id && pend[d.id]) { pend[d.id](d); delete pend[d.id]; }
+  if (d.method === 'Runtime.exceptionThrown') { const x = d.params.exceptionDetails; errors.push((x.exception?.description || x.text) + ' @' + (x.url || '') + ':' + x.lineNumber); }
+  if (d.method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', { accept: true });
+});
+const send = (method, params = {}) => new Promise(r => { const i = ++id; pend[i] = r; ws.send(JSON.stringify({ id: i, method, params })); });
+const ev = async e => { const r = await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true }); if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails.exception?.description)); return r.result.result.value; };
+const click = async (sel, wait = 500) => { const r = await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return false; e.click(); return true;})()`); if (!r) throw new Error('없음: ' + sel); await sleep(wait); };
+const typeInp = async t => { await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(t)}; e.dispatchEvent(new Event('input',{bubbles:true}));})()`); await sleep(150); };
+const sendText = async (t, wait = 2000) => { await typeInp(t); await click('[data-act="chat-send"]', wait); };
+const cards = () => ev(`document.querySelectorAll('#m-chat .card.wk').length`);
+const lastCard = () => ev(`[...document.querySelectorAll('#m-chat .card.wk')].pop()?.innerText || ''`);
+const shot = async name => { if (!SHOTS) return; const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
+let n = 0; const ok = (c, m) => { n++; console.log(c ? 'ok  :' : 'FAIL:', m); if (!c) process.exitCode = 1; };
+
+try {
+  await send('Runtime.enable'); await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: 420, height: 900, deviceScaleFactor: 2, mobile: true });
+  await send('Page.navigate', { url: URL_ }); await sleep(1500);
+  await ev('localStorage.clear()'); await send('Page.navigate', { url: URL_ }); await sleep(1500);
+  await click('[data-act="login"][data-uid="u_me"]', 2500);
+
+  await sendText('오늘 근무기록은?');
+  let c = await lastCard();
+  ok((await cards()) === 1 && c.includes('근무 기록 · 오늘') && c.includes('11/27(금)'), '"오늘 근무기록은?" → 오늘 카드');
+  ok(/근무 중이세요|근무했습니다|기록이 없습니다/.test(c), '오늘 카드에 합계 문장: ' + c.split('\n').pop());
+  await shot('work-today');
+
+  await sendText('이번 주 근무 현황');
+  c = await lastCard();
+  const rows = await ev(`[...document.querySelectorAll('#m-chat .card.wk')].pop().querySelectorAll('.wk-row').length`);
+  ok(c.includes('근무 기록 · 이번 주') && c.includes('(월)') && c.includes('(금)') && rows === 5 && c.includes('합계'), `"이번 주 근무 현황" → 월~금 ${rows}줄 + 합계`);
+  await shot('work-week');
+
+  await sendText('이번 달 근무는?');
+  c = await lastCard();
+  ok(c.includes('근무 기록 · 11월') && c.includes('(1~10일)') && c.includes('(11~20일)') && c.includes('(21~말일)') && c.includes('이번 달 합계'), '"이번 달 근무는?" → 10일 구간 3줄 + 합계');
+  await shot('work-month');
+
+  const before = await cards();
+  await sendText('/근무 주간');
+  ok((await cards()) === before + 1 && (await lastCard()).includes('이번 주'), '/근무 주간 → 주간 카드');
+
+  const n0 = await cards();
+  await sendText('박지훈 과장 오늘 근무 기록', 3000);
+  ok((await cards()) === n0, '다른 사람(과장) 질문은 카드로 가로채지 않음(AI 로)');
+  await sendText('오늘 출근 기록해줘', 3000);
+  ok((await cards()) === n0, '명령형("기록해줘")은 카드로 가로채지 않음');
+
+  // 출근(시간만 기록) 뒤 2시간 지나 다시 물으면 → 시계열에 출근 줄 + "근무 중이세요"
+  await ev(`fetch('/attendance/punch',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('wh_token')},body:JSON.stringify({kind:'in',samples:[]})}).then(r=>r.status)`);
+  await ev(`fetch('/dev/clock',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('wh_token')},body:JSON.stringify({now:'2026-11-27T11:00:00'})}).then(r=>r.status)`);
+  await sendText('오늘 근무는?');
+  c = await lastCard();
+  const ev1 = await ev(`[...document.querySelectorAll('#m-chat .card.wk')].pop().querySelectorAll('.wk-ev').length`);
+  ok(ev1 === 1 && c.includes('09:00') && c.includes('출근') && c.includes('근무 중이세요') && c.includes('2.0h'), `출근 뒤 → 시계열 1줄(09:00 출근) + "현재 2.0h 근무 중이세요": ${c.replace(/\n/g, ' / ')}`);
+  await shot('work-today-open');
+
+  ok(errors.length === 0, '페이지 오류 없음' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  console.log(n + '개 점검');
+} finally {
+  ws.close(); proc.kill();
+}

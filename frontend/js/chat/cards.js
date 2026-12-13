@@ -153,6 +153,7 @@ export function html(m) {
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">명령어</div><div class="col small">${CMDS.map(c2 => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><b style="min-width:4rem">${c2[0]}</b><span class="muted">${esc(c2[1])}${c2[2] ? '' : ' ' + chip('예정', 'warn')}</span></div>`).join('')}</div>
         <div class="muted small mt">입력창에 / 를 치면 명령어가 나오고 Tab 으로 자동완성됩니다. 명령어 없이 말로 요청하면 AI가 이해해 명령을 제안하고, [실행]을 눌러야 처리됩니다. 근태·휴가와 무관한 질문은 웹을 검색해 원인 분석과 대응 방안을 알려 드립니다(한 사람당 하루 입력 200만·출력 100만 토큰, 둘 중 하나라도 모두 쓰면 일반 챗봇으로 전환).</div></div>`;
     case 'brief': return briefCard(c.data || {});    // v4.83 오늘 안내(그날 첫 화면)
+    case 'work': return workCard(c.data || {});       // v4.91 근무 기록(오늘·이번 주·이번 달) 시계열 카드
     case 'myfile': return fileCard(m);          // 내 문서(OCR → md → 300자 요약)
     case 'selsum': return selCard(c);           // 범위 지정 요약
     case 'examples':
@@ -193,6 +194,43 @@ function autoCard(m) {
 }
 
 /** v4.83 my AI 오늘 안내: 휴가 → 일정 → 투두 → 진행 중 PJT. 데이터는 그날 아침 기준으로 대화에 저장된다. */
+// ---------- v4.91 근무 기록 카드: 오늘(기록 시계열) · 이번 주(요일별 막대) · 이번 달(10일 구간 막대) ----------
+const hrs = min => `${((min || 0) / 60).toFixed(1)}h`;
+const bar = (min, max) => `<span class="wk-bar" aria-hidden="true"><span style="width:${max > 0 ? Math.min(100, Math.round((min || 0) / max * 100)) : 0}%"></span></span>`;
+const fieldChips = names => (names?.length ? `<span class="wk-field">외근 ${names.map(esc).join(', ')}</span>` : '');
+const leaveTag = (leave, half) => (leave ? chip(half === 'am' ? '오전반차' : half === 'pm' ? '오후반차' : '휴가', 'ok') : '');
+
+export function workCard(d) {
+  const head = (title, right = '') => `<div class="wk-h"><span class="card-k">근무 기록 · ${title}</span>${right}</div>`;
+  if (d.scope === 'today') {
+    const rows = (d.entries || []).map(e => `<li class="wk-ev ${e.kind}"><span class="wk-dot" aria-hidden="true"></span><span class="wk-t tabular">${esc(e.t)}</span>
+      <span class="wk-what"><b>${esc(e.kind_name)}</b> · ${esc(e.place)}${e.status === '확인대기' ? ' ' + chip('확인 대기', 'warn') : ''}</span></li>`).join('');
+    const sum = d.open ? `현재 <b class="tabular">${hrs(d.worked)}</b> 근무 중이세요.`
+      : (d.entries || []).length ? `오늘 <b class="tabular">${hrs(d.worked)}</b> 근무했습니다.` : '오늘 출퇴근 기록이 없습니다.';
+    return `<div class="card wk" style="width:min(34rem,100%)">${head(`오늘 ${md(d.date)}`, leaveTag(d.leave, d.leave_half))}
+      ${rows ? `<ol class="wk-line">${rows}</ol>` : ''}<div class="wk-sum">${sum}</div></div>`;
+  }
+  if (d.scope === 'week') {
+    const max = Math.max(12 * 60, ...(d.days || []).map(x => x.net || 0));
+    const rows = (d.days || []).map(x => {
+      const span = x.t_in ? `${esc(x.t_in)}~${x.open ? '근무 중' : esc(x.t_out || '')}` : (x.leave ? '' : x.hol ? '휴일' : '기록 없음');
+      return `<li class="wk-row ${x.day === d.today ? 'now' : ''}"><span class="wk-d">(${esc(x.dow)})</span><span class="wk-span tabular">${span}</span>
+        ${bar(x.net, max)}<span class="wk-n tabular">${hrs(x.net)}</span><span class="wk-x">${leaveTag(x.leave, x.leave_half)}${fieldChips(x.fields)}</span></li>`;
+    }).join('');
+    return `<div class="card wk" style="width:min(34rem,100%)">${head(`이번 주 ${md(d.mon)}~${md(d.sun)}`)}
+      <ol class="wk-rows">${rows}</ol><div class="wk-sum">합계 <b class="tabular">${hrs(d.worked)}</b>${d.sched ? ` / 소정 ${hrs(d.sched)}` : ''}</div></div>`;
+  }
+  if (d.scope === 'month') {
+    const max = Math.max(...(d.parts || []).map(p => p.worked || 0), 1);
+    const rows = (d.parts || []).map(p => `<li class="wk-row ${p.future ? 'future' : ''}"><span class="wk-d wide">(${p.from}~${p.last ? '말일' : p.to + '일'})</span>
+      ${p.future ? '<span class="wk-x muted small">예정</span>' : `${bar(p.worked, max)}<span class="wk-n tabular">${hrs(p.worked)}</span>
+      <span class="wk-x small">${p.days}일 근무${p.leave_days ? ` · 휴가 ${p.leave_days}일` : ''}${p.fields?.length ? ' · ' : ''}${fieldChips(p.fields)}</span>`}</li>`).join('');
+    return `<div class="card wk" style="width:min(34rem,100%)">${head(`${+String(d.month).slice(5, 7)}월`, `<span class="small muted">${md(d.today)}까지</span>`)}
+      <ol class="wk-rows">${rows}</ol><div class="wk-sum">이번 달 합계 <b class="tabular">${hrs(d.worked)}</b></div></div>`;
+  }
+  return '<div class="card">근무 기록을 표시할 수 없습니다.</div>';
+}
+
 function briefCard(b) {
   const who = `${esc(b.name || '')}${b.rank ? ' ' + esc(b.rank) : ''}님`;
   const day = b.date ? `${+b.date.slice(5, 7)}월 ${+b.date.slice(8, 10)}일(${esc(b.dow || '')})` : '오늘';

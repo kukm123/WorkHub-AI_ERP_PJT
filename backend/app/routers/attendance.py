@@ -96,6 +96,13 @@ def week(mon: str | None = None, ctx=Depends(get_ctx), user=Depends(active_user)
     return svc.week_view(ctx, user, mon)
 
 
+@router.get("/report")
+def report(scope: str = "today", ctx=Depends(get_ctx), user=Depends(active_user)):
+    """my AI 근무 기록 카드(v4.91): today · week · month. 본인 것만."""
+    from app.services import attendance_report
+    return attendance_report.report(ctx, user, scope)
+
+
 class FixBody(BaseModel):
     in_id: str
     date: str

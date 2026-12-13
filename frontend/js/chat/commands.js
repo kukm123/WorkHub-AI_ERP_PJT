@@ -55,7 +55,38 @@ const SIMPLE_WORD = /^(출근|퇴근|직출근|직퇴근|외근)\s*(해줘|할�
 export async function runText(raw, history = []) {
   raw = raw.trim();
   if (raw === '/' || raw === '/도움말') return run('/도움말');
+  const ws = workScope(raw);
+  if (ws) return workReport(ws);              // v4.91 내 근무 기록 질문은 AI 를 거치지 않고 바로 카드로
   return askBot(raw, history, false);
+}
+
+// ---------- v4.91 근무 기록(오늘·이번 주·이번 달) ----------
+const PERIODS = [[/이번\s*달|이달|금월|월간|한\s*달/, 'month'], [/이번\s*주|금주|주간|일주일/, 'week'], [/오늘|금일/, 'today']];
+const WORK_TOPIC = /근무|근로|출퇴근|근태|일한|일했/;
+const WORK_ASK = /기록|현황|내역|시간|내용|요약|상황|몇|얼마|보여|알려|확인|\?|[은는]\s*[?.!]?\s*$/;
+const NOT_ASK = /할게|할래|해\s*줘|하자|찍어|등록|신청|정정|연장|취소|켜|꺼|자동|님|씨|팀장|과장|부장|차장|대리|사원|대표|팀원/;
+const SLASH_SCOPE = { '오늘': 'today', '주간': 'week', '이번주': 'week', '월간': 'month', '이번달': 'month' };
+/** "오늘 근무기록은?" · "이번 주 몇 시간 일했어?" · "이번 달 출퇴근 현황" · /근무 주간 → 'today'|'week'|'month'. 다른 사람·명령형은 null(AI 로). */
+export function workScope(raw) {
+  const t = String(raw || '').trim();
+  const sl = t.match(/^\/근무(?:\s+(\S+))?$/);
+  if (sl) return SLASH_SCOPE[(sl[1] || '오늘').replace(/\s/g, '')] || 'today';
+  if (t.startsWith('/') || t.length > 40 || !WORK_TOPIC.test(t) || !WORK_ASK.test(t) || NOT_ASK.test(t)) return null;
+  const hit = PERIODS.find(([re]) => re.test(t));
+  return hit ? hit[1] : null;
+}
+async function workReport(scope) {
+  const typing = M.push({ who: 'bot', kind: 'typing', text: '근무 기록을 불러오는 중…' });
+  globalThis.dispatchEvent(new Event('wh:render'));
+  try {
+    const data = await get('/attendance/report?scope=' + scope);
+    M.remove(typing.id);
+    M.card({ type: 'work', data });
+  } catch (e) {
+    M.remove(typing.id);
+    if (e.status === 401) throw e;
+    M.bot('⚠ ' + e.message);
+  }
 }
 
 /** 일반 질문 답변의 [구글 검색을 해드릴까요?] — 같은 질문을 일반 질문으로 유지한 채 웹 검색을 강제한다. */
@@ -140,6 +171,7 @@ export async function run(raw) {
   if (!def[2]) return M.card({ type: 'planned', name: PLANNED_NOTE[cmd] });
   if (KIND_OF[cmd]) return punch.start(KIND_OF[cmd]);
   if (cmd === '/퇴근정정') return punch.fixStart();
+  if (cmd === '/근무') return workReport(workScope(raw) || 'today');
   if (cmd === '/자동출퇴근') {
     try { return arg ? await auto.apply(arg) : await auto.show(); } catch (e) { if (e.status === 401) throw e; return M.bot('⚠ ' + e.message); }
   }
