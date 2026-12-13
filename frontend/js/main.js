@@ -25,7 +25,7 @@ import * as admin from './pages/admin/index.js';
 
 const AUTH_ACTS = ['login', 'logout', 'signup', 'google-login'];
 const PAGES = { my, pjt, reg, close, att, dash, set: settings };
-const TITLES = { my: 'my AI', pjt: 'PJT수행', reg: 'PJT등록', close: 'PJT완료', att: '근태/캘린더', dash: '대시보드', set: '설정' };
+const TITLES = { my: 'my AI', pjt: 'PJT수행', reg: 'PJT등록', close: 'PJT완료', att: '캘린더근태', dash: '대시보드', set: '설정' };
 const pageModule = () => (!S.user || S.user.status !== 'active') ? login : (S.page === 'dash' && !isGlobalAdmin(S.user)) ? my : (PAGES[S.page] || my);
 const titleOf = () => (!S.user ? '로그인' : S.user.status !== 'active' ? '승인 대기' : TITLES[S.page] || 'my AI');
 

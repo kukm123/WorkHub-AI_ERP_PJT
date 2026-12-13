@@ -46,7 +46,7 @@ function sharePane() {
     <label class="row" style="gap:.5rem;align-items:flex-start;cursor:pointer"><input type="checkbox" id="ai-share" ${on ? 'checked' : ''} style="margin-top:.2rem">
       <span class="small">my AI 가 내 <b>서버 기록</b>(출퇴근·근무시간·휴가·연장·일정·투두)을 조회해 외부 AI 로 답하는 것을 허용합니다.
       <br>켜면 지난달·다음 달 일정도 물어볼 수 있고, <b>같은 팀원과 대표·수퍼관리자</b>도 자기 my AI 로 나를 조회할 수 있습니다(그 사람도 허용한 경우만, 조회 기록은 감사 로그).
-      <br>끄면 근태 탭에 지금 불러와 있는 자료만 보고 답하고, 다른 사람의 조회도 막힙니다. 위치 좌표·경비는 다른 사람에게 보이지 않습니다.</span></label>
+      <br>끄면 캘린더근태 탭에 지금 불러와 있는 자료만 보고 답하고, 다른 사람의 조회도 막힙니다. 위치 좌표·경비는 다른 사람에게 보이지 않습니다.</span></label>
     ${on ? `<div class="small muted mt">허용한 시각 ${esc(String(S.user.ai_share).slice(0, 16).replace('T', ' '))}</div>` : ''}</section>`;
 }
 /** PWA 모바일 설치 및 업데이트: 미설치 → 설치, 설치한 앱 → 새 버전 강제 업데이트 */

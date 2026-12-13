@@ -51,7 +51,7 @@ await ev('localStorage.clear()'); await send('Page.navigate', { url: URL_ + '?si
 // --- 직원: 새 상단 구조 ---
 await click('[data-act="login"][data-uid="u_me"]');
 let t = await text();
-ok(JSON.stringify(await tabs()) === JSON.stringify(['my AI', '근태/캘린더', 'PJT수행', 'PJT등록', 'PJT완료', '설정']), '상단 탭: my AI · PJT수행 · PJT등록 · PJT완료 · 근태/캘린더 · 설정 (숫자 없음)');
+ok(JSON.stringify(await tabs()) === JSON.stringify(['my AI', '캘린더근태', 'PJT수행', 'PJT등록', 'PJT완료', '설정']), '상단 탭: my AI · PJT수행 · PJT등록 · PJT완료 · 캘린더근태 · 설정 (숫자 없음)');
 ok(await ev(`document.querySelector('#nav .tab.on').textContent.trim()`) === 'my AI', '로그인 후 기본 화면은 my AI');
 const head = await ev(`document.querySelector('.m-head').innerText`);
 ok(!head.includes('하루 100회') && !head.includes('이 브라우저에 저장') && !head.includes('Claude Haiku') && head.includes('my AI') && head.includes('과거 대화') && head.includes('대화 지우기'), '채팅 헤더: 안내 문구 제거, [과거 대화] 버튼이 [대화 지우기] 앞에 있음');
@@ -187,9 +187,9 @@ for (const [tab, word] of [['pjt', '통합 ERP 고도화'], ['reg', '프로젝�
   t = await text(); ok(t.includes(word) && !t.includes('들어올 기능'), `${tab} 탭: 실제 화면(${word})`);
 }
 await shot('03-pjt', 1280);
-// --- 근태/캘린더 ---
+// --- 캘린더근태 ---
 await click('[data-act="page"][data-id="att"]');
-t = await text(); ok(t.includes('내 근태와 일정') && t.includes('캘린더') && t.includes('외부 시스템 연동 예정') && t.includes('주간 근무시간') && t.includes('초과근무 신청·승인') && t.includes('연차 · 보상휴가 사용 내역') && !(await ev(`!!document.querySelector('[data-act="punch"]')`)), '근태/캘린더 탭(간단): 캘린더·투두·주간 근무시간·초과근무(월)·휴가 사용 내역(분기), 출근 버튼 없음(모바일 my AI 에서)');
+t = await text(); ok(t.includes('내 근태와 일정') && t.includes('캘린더') && t.includes('외부 시스템 연동 예정') && t.includes('주간 근무시간') && t.includes('초과근무 신청·승인') && t.includes('연차 · 보상휴가 사용 내역') && !(await ev(`!!document.querySelector('[data-act="punch"]')`)), '캘린더근태 탭(간단): 캘린더·투두·주간 근무시간·초과근무(월)·휴가 사용 내역(분기), 출근 버튼 없음(모바일 my AI 에서)');
 // 캘린더 1달/2주
 ok((await ev(`document.getElementById('cal-title').textContent`)) === '2026년 11월' && (await ev(`document.querySelectorAll('.cal-g .cal-c').length`)) === 42 && await ev(`!!document.querySelector('.cal-c.today[data-d="2026-11-27"]')`), '캘린더 1달 보기: 2026년 11월(6주 42칸), 오늘(11/27) 표시');
 await click('[data-act="cal-view"][data-v="2w"]');

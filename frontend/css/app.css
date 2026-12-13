@@ -228,7 +228,7 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 @keyframes caret{to{visibility:hidden}}
 .past{opacity:.82;border-bottom:1px dashed var(--line);margin-bottom:.5rem;padding-bottom:.5rem}
 
-/* ---- 근태/캘린더: 1달·2주 캘린더 ---- */
+/* ---- 캘린더근태: 1달·2주 캘린더 ---- */
 .cal-grid{grid-template-columns:minmax(0,2fr) minmax(16rem,1fr);align-items:stretch}
 .cal-grid>.pane{margin-bottom:0}
 .cal-head{align-items:flex-start}
@@ -690,8 +690,8 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .sum-carry{padding:.5rem .6rem;border-radius:.5rem;background:var(--warn-soft);line-height:1.5}   /* 요약 카드: 지난 날 출근에서 넘어온 퇴근(철야, v4.51) */
 .sum-times{display:grid;grid-template-columns:1fr 1fr;gap:.35rem .75rem;margin-bottom:.45rem}
 .sum-map-row{grid-column:1 / -1}
-.sum-map{height:9.5rem;border:1px solid var(--line);border-radius:.5rem;overflow:hidden;background:var(--sunken)}
-.punch-map{width:min(18rem,68vw);height:8.5rem;margin-top:.5rem}
+.sum-map{height:9.5rem;border:1px solid var(--line);border-radius:.5rem;overflow:hidden;background:var(--sunken);position:relative;z-index:0;isolation:isolate}
+.punch-map{width:min(18rem,68vw);height:8.5rem;margin-top:.5rem;position:relative;z-index:0;isolation:isolate}
 .punch-map-cap{margin-top:.25rem}
 button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 /* 느린 요청 알림(v4.52): 0.7초 넘게 걸리는 요청(콜드 스타트 등) 동안 화면 위 가운데 스피너 */

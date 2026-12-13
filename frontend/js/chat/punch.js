@@ -171,7 +171,13 @@ async function record(kind, r, place, m, timeOnly = false, samples = null, wait 
     const done = timeOnly ? `${hm(p.t)} ${who(r)} 시간만 ${VERB[kind]}.${pend}`
       : kind === 'field' ? `${hm(p.t)} ${who(r)} [${where}]에서 외근 기록을 남겼습니다.`
       : `${hm(p.t)} ${who(r)} [${where}]로 ${VERB[kind]}.${pend}`;
-    finishLine(wait, done, timeOnly ? null : spotOf(p));
+    if (m?.card) {                        // 질문 카드 말풍선 안에서 결과 문장·지도로 바꾼다(한 말풍선)
+      m.card.done = done;
+      m.card.spot = timeOnly ? null : spotOf(p);
+      M.remove(wait.id);
+      M.save();
+      redraw();
+    } else finishLine(wait, done, timeOnly ? null : spotOf(p));
     if (kind === 'out' || kind === 'dirOut') {
       const follow = afterOut;
       afterOut = null;

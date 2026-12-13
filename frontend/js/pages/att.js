@@ -1,5 +1,5 @@
 /**
- * 근태/캘린더 탭(간단 버전)
+ * 캘린더근태 탭(간단 버전)
  *  1) 캘린더: 1달 / 2주 보기 + 일정 기록, 간단 투두 — 외부 시스템 API 로 연결해 표시할 예정이라 프런트 전용(core/extApi.js 어댑터).
  *     내 근태 데이터(휴가·초과근무)는 같은 칸에 표시만 한다.
  *  2) 주간 근무시간(서버 계산), 3) 초과근무: 월 기준 신청·승인 현황, 4) my 경비: 월 기준 모아 두기와 체크 확정, 5) 연차·보상휴가 사용 내역: 분기 단위 페이지.
@@ -412,7 +412,7 @@ export function html() {
   if (!d) return `<div class="wrap">${skel(8, 'card')}</div>`;
   const rg = d.regime, open = d.open;
   const state = open ? `근무 중 (${hm(open.t)} ${esc(open.kind_name)})` : d.punches.length ? '퇴근' : '근무 전';
-  return `<div class="wrap"><div class="mb2"><div class="small muted">근태/캘린더</div><h1>내 근태와 일정</h1>
+  return `<div class="wrap"><div class="mb2"><div class="small muted">캘린더근태</div><h1>내 근태와 일정</h1>
     <div class="badges" aria-label="근태 요약">
       <span class="chip ok" title="${esc(rgDesc(rg))}">${esc(rg.name)}</span>
       <span class="chip" title="${esc(d.regime_source)}">${esc(d.regime_source)}</span>

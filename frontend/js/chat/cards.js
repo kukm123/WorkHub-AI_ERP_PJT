@@ -18,11 +18,16 @@ export function html(m) {
       return `<div class="card"><div class="card-k">GPS 근태 · ${KIND[c.kind] || ''}</div><div class="small muted">이전 방식의 카드입니다. 다시 /${KIND[c.kind] || '출근'} 으로 기록하세요.</div></div>`;
     case 'ask': {
       const done = c.state;
+      // 예 → 같은 말풍선 안에서 기록 결과 문장과 찍힌 위치 지도로 바뀐다(c.done · c.spot, punch.record 가 채움)
+      const spot = c.spot && Number.isFinite(+c.spot.lat) && Number.isFinite(+c.spot.lng) ? c.spot : null;
+      const result = c.done ? `<div class="bold mt" style="line-height:1.5">${esc(c.done)}</div>` : '';
+      const map = spot ? `<div class="sum-map punch-map" id="pmc-${esc(m.id)}" data-lat="${+spot.lat}" data-lng="${+spot.lng}" role="img" aria-label="${esc(`기록된 위치${spot.place ? ': ' + spot.place : ''} 지도`)}"></div>`
+        + (spot.place ? `<div class="small muted punch-map-cap">📍 ${esc(spot.place)}</div>` : '') : '';
       return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">${c.timeOnly ? '시간 기록' : 'GPS 근태'} · ${esc(KIND[c.kind] || '')}</div><div class="bold" style="line-height:1.5">${esc(c.text)}</div>
-        ${c.sim ? `<div class="row mt"><span class="small muted">시연 위치</span><select class="sel" data-pos-msg="${m.id}" aria-label="시연 위치" ${done ? 'disabled' : ''}>${posOptions(c.sim)}</select></div>` : ''}
+        ${c.sim && !c.done ? `<div class="row mt"><span class="small muted">시연 위치</span><select class="sel" data-pos-msg="${m.id}" aria-label="시연 위치" ${done ? 'disabled' : ''}>${posOptions(c.sim)}</select></div>` : ''}
         <div class="row mt">${done ? chip(done === 'yes' ? '예' : done === 'no' ? '아니오' : '기록 안 됨', done === 'yes' ? 'ok' : done === 'no' ? '' : 'bad')
           : m.demo ? `<button class="btn btn-p" disabled>예</button><button class="btn" disabled>아니오</button>`
-          : `<button class="btn btn-p" data-act="chat-ask" data-do="yes" data-mid="${m.id}">예</button><button class="btn" data-act="chat-ask" data-do="no" data-mid="${m.id}">아니오</button>`}</div></div>`;
+          : `<button class="btn btn-p" data-act="chat-ask" data-do="yes" data-mid="${m.id}">예</button><button class="btn" data-act="chat-ask" data-do="no" data-mid="${m.id}">아니오</button>`}</div>${result}${map}</div>`;
     }
     case 'consent': {           // 위치정보 수집·이용 동의(운영, 첫 GPS 기록 전)
       const done = c.state;
