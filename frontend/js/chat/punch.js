@@ -12,7 +12,7 @@
 import { get, post } from '../core/api.js';
 import { dayOf, hm, md, mondayOf } from '../core/dates.js';
 import { ATTR, OSM, loadLeaflet } from '../core/mapPicker.js';
-import { canPunch, getSamples, sel, simMode, timeOnlyNote } from '../core/positions.js';
+import { COARSE_M, canPunch, getSamples, sel, simMode, timeOnlyNote } from '../core/positions.js';
 import { S } from '../core/state.js';
 import { state as panelState } from './panel.js';
 import * as M from './messages.js';
@@ -59,6 +59,8 @@ function progress(text) {
   return m;
 }
 const progressText = (m, text) => { if (m) { m.text = text; M.refresh(m); } };
+/** GPS 를 기다리는 동안 진행 말풍선에 지금 오차를 보여 준다(v4.90) */
+const tick = wait => acc => progressText(wait, acc > COARSE_M ? `정확한 위치를 잡는 중… (오차 약 ${acc}m)` : `위치 확인 중… (오차 약 ${acc}m)`);
 function finishLine(m, text, spot = null) {
   if (!m) { m = M.bot(text); if (spot && m) { m.spot = spot; M.save(); redraw(); } return m; }
   m.kind = 'text';
@@ -108,7 +110,7 @@ export async function start(cmd) {
       return M.card({ type: 'consent', cmd, text, state: '' });
     }
     progressText(wait, '위치 확인 중…');
-    const samples = await getSamples(sel.pos);
+    const samples = await getSamples(sel.pos, tick(wait));
     remember(samples);
     const r = await locateSamples(samples);
     const p = plan(cmd, r);
@@ -147,7 +149,7 @@ export async function answer(mid, yes) {
   try {
     let samples = reuseSamples();
     if (!samples) {
-      samples = await getSamples(sel.pos);
+      samples = await getSamples(sel.pos, tick(wait));
       remember(samples);
       progressText(wait, '기록 중…');
     }

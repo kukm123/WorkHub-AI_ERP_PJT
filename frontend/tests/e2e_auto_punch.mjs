@@ -36,7 +36,7 @@ const clock = t => api('POST', '/dev/clock', { now: t });
 const setPos = p => ev(`import('./js/core/positions.js').then(m=>{m.sel.pos=${JSON.stringify(p)};return true})`);
 const openAuto = async (kind, pos) => {
   await send('Page.navigate', { url: URL_ + '?auto=' + kind + (pos ? '&pos=' + pos : '') });   // 시연 위치는 주소로(개발 모드)
-  await sleep(3000);
+  await sleep(pos === 'gps' ? 7000 : 3000);   // 실제 GPS(v4.90): 정확한 측정이 들어온 뒤 표본을 더 모으는 시간(최대 3초)까지 기다린다
 };
 
 try {

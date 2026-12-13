@@ -69,18 +69,31 @@ try {
   await click('[data-dlg="no"]', 500);
   ok((await dlgText()) === '', '"나중에" 를 누르면 창이 닫힘');
 
-  // 4) 허용됐지만 대략적 위치(오차 1.5km): 정확한 위치 켜기 안내
-  await send('Emulation.setGeolocationOverride', { latitude: 37.5351, longitude: 126.9028, accuracy: 1500 });
+  // 4) 허용 상태: 첫 위치가 흐려도(GPS 잡히기 전) 앱을 열 때 잘못 경고하지 않음(v4.90)
+  const geo = acc => send('Emulation.setGeolocationOverride', { latitude: 37.5351, longitude: 126.9028, accuracy: acc });
+  await geo(2000);
   await send('Browser.setPermission', { origin: ORIGIN, permission: { name: 'geolocation' }, setting: 'granted' });
   await send('Page.reload'); await sleep(3500);
-  const t4 = await dlgText();
-  ok(t4.includes('대략적으로만') && t4.includes('정확한 위치'), '허용됐지만 대략적 위치(오차 1.5km) → 정확한 위치 켜기 안내');
-  await click('[data-dlg="no"]', 500);
+  ok((await dlgText()) === '', '허용 상태 + 첫 위치 흐림(2km) → 앱을 열 때 경고 창 없음');
 
-  // 5) 허용 + 정확한 위치(오차 5m): 창을 띄우지 않음
-  await send('Emulation.setGeolocationOverride', { latitude: 37.5351, longitude: 126.9028, accuracy: 5 });
-  await send('Page.reload'); await sleep(3500);
-  ok((await dlgText()) === '', '허용 + 정확한 위치(오차 5m) → 창 없음');
+  // 5) 측정: 정확한 위치면 바로 3개 표본
+  const measure = `import('/js/core/positions.js').then(m => { const prog = []; const t0 = Date.now();
+    return m.getSamples('gps', a => prog.push(a)).then(s => ({ ok: true, n: s.length, acc: s.map(x => x.acc), prog, ms: Date.now() - t0 }), e => ({ ok: false, msg: e.message, prog, ms: Date.now() - t0 })); })`;
+  await geo(8);
+  let r = await ev(measure);
+  ok(r.ok && r.n === 3 && r.acc.every(a => a <= 300) && r.ms < 6000, `정확한 위치(8m) → 표본 3개, ${r.ms}ms`);
+
+  // 6) 처음엔 흐리다가(2km) 정확해지면(15m) 기다렸다가 정확한 값으로 기록
+  await geo(2000);
+  await ev(`window.__m = ${measure}; 1`);
+  await sleep(2500); await geo(15);
+  r = await ev('window.__m');
+  ok(r.ok && r.acc.every(a => a === 15) && r.prog.includes(2000), `흐림(2km) → 정확(15m): 기다렸다가 정확한 값만 사용, 진행 표시 ${JSON.stringify(r.prog)}`);
+
+  // 7) 20초 동안 계속 흐리면 기록하지 않고 안내(설정 탓으로 단정하지 않음)
+  await geo(2000);
+  r = await ev(measure);
+  ok(!r.ok && r.msg.includes('정확한 위치를 잡지 못해') && r.msg.includes('2000m') && r.msg.includes('실외나 창가') && r.ms >= 19000, `계속 흐림 → 20초 뒤 안내: ${r.msg}`);
 
   ok(errors.length === 0, '페이지 오류 없음' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(n + '개 점검');
