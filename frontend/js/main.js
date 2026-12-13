@@ -8,6 +8,7 @@
  */
 import { finishRedirect, loadConfig, restoreSession } from './core/auth.js';
 import { checkVersion, watchVersion } from './core/pwa.js';
+import { ensureLocation } from './core/locGate.js';
 import { S, isAdmin, isGlobalAdmin } from './core/state.js';
 import { toast } from './core/toast.js';
 import { confirmDialog } from './core/dialog.js';
@@ -237,6 +238,7 @@ globalThis.addEventListener('wh:error', async e => { handleError(e.detail); if (
   if (auto || page) { q.delete('auto'); q.delete('page'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
   let last = null; try { last = sessionStorage.getItem('wh_page'); localStorage.removeItem('wh_page'); } catch { /* 저장 불가 */ }
   await go(auto ? 'my' : PAGES[page] ? page : last || 'my');
+  ensureLocation();                  // 설치한 휴대폰 앱을 열 때마다: 정확한 위치 권한 확인(v4.88)
 })();
 
 // 앱이 열려 있을 때 알림을 누르면 서비스 워커가 알려 준다(sw.js notificationclick).
