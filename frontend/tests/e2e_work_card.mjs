@@ -77,6 +77,24 @@ try {
   ok(ev1 === 1 && c.includes('09:00') && c.includes('출근') && c.includes('근무 중이세요') && c.includes('2.0h'), `출근 뒤 → 시계열 1줄(09:00 출근) + "현재 2.0h 근무 중이세요": ${c.replace(/\n/g, ' / ')}`);
   await shot('work-today-open');
 
+  // v4.92 장소를 누르면 지도가 열리고, 다시 누르면 닫힘(좌표 있는 기록만 버튼)
+  await ev(`import('/js/chat/messages.js').then(M => { M.card({ type: 'work', data: { scope: 'today', date: '2026-11-27', dow: '금', open: true, worked: 66,
+    entries: [{ t: '07:50', kind: 'in', kind_name: '출근', place: '미등록지', status: '정상', lat: 37.5219, lng: 126.9245 },
+              { t: '08:34', kind: 'field', kind_name: '외근', place: '본사', status: '정상', lat: 37.5351, lng: 126.9028 },
+              { t: '09:00', kind: 'in', kind_name: '출근', place: '시간만 기록', status: '정상', lat: null, lng: null }] } });
+    dispatchEvent(new Event('wh:render')); return 1; })`);
+  await sleep(800);
+  const lastWk = `[...document.querySelectorAll('#m-chat .card.wk')].pop()`;
+  ok(await ev(`${lastWk}.querySelectorAll('.wk-place').length === 2`), '좌표 있는 기록만 장소가 버튼(시간만 기록은 글자)');
+  ok((await lastCard()).includes('미등록지') && (await lastCard()).includes('외근 · 본사'), '장소 이름은 짧게(미등록지 · 본사)');
+  await ev(`${lastWk}.querySelectorAll('.wk-place')[1].click(); 1`); await sleep(1500);
+  ok(await ev(`!!${lastWk}.querySelector('.wk-map.leaflet-container') && ${lastWk}.querySelectorAll('.wk-map').length === 1`), '[본사] 누르면 그 줄 아래 지도 열림');
+  await shot('work-today-map');
+  await ev(`${lastWk}.querySelectorAll('.wk-place')[0].click(); 1`); await sleep(1200);
+  ok(await ev(`${lastWk}.querySelectorAll('.wk-map').length === 1 && ${lastWk}.querySelectorAll('.wk-place')[0].getAttribute('aria-expanded') === 'true'`), '[미등록지] 누르면 그쪽 지도로 바뀜');
+  await ev(`${lastWk}.querySelectorAll('.wk-place')[0].click(); 1`); await sleep(800);
+  ok(await ev(`${lastWk}.querySelectorAll('.wk-map').length === 0`), '같은 장소를 다시 누르면 지도 닫힘');
+
   ok(errors.length === 0, '페이지 오류 없음' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(n + '개 점검');
 } finally {

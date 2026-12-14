@@ -153,7 +153,7 @@ export function html(m) {
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">명령어</div><div class="col small">${CMDS.map(c2 => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><b style="min-width:4rem">${c2[0]}</b><span class="muted">${esc(c2[1])}${c2[2] ? '' : ' ' + chip('예정', 'warn')}</span></div>`).join('')}</div>
         <div class="muted small mt">입력창에 / 를 치면 명령어가 나오고 Tab 으로 자동완성됩니다. 명령어 없이 말로 요청하면 AI가 이해해 명령을 제안하고, [실행]을 눌러야 처리됩니다. 근태·휴가와 무관한 질문은 웹을 검색해 원인 분석과 대응 방안을 알려 드립니다(한 사람당 하루 입력 200만·출력 100만 토큰, 둘 중 하나라도 모두 쓰면 일반 챗봇으로 전환).</div></div>`;
     case 'brief': return briefCard(c.data || {});    // v4.83 오늘 안내(그날 첫 화면)
-    case 'work': return workCard(c.data || {});       // v4.91 근무 기록(오늘·이번 주·이번 달) 시계열 카드
+    case 'work': return workCard(c.data || {}, m.id, c.map);   // v4.91 근무 기록(오늘·이번 주·이번 달) 시계열 카드
     case 'myfile': return fileCard(m);          // 내 문서(OCR → md → 300자 요약)
     case 'selsum': return selCard(c);           // 범위 지정 요약
     case 'examples':
@@ -200,11 +200,18 @@ const bar = (min, max) => `<span class="wk-bar" aria-hidden="true"><span style="
 const fieldChips = names => (names?.length ? `<span class="wk-field">외근 ${names.map(esc).join(', ')}</span>` : '');
 const leaveTag = (leave, half) => (leave ? chip(half === 'am' ? '오전반차' : half === 'pm' ? '오후반차' : '휴가', 'ok') : '');
 
-export function workCard(d) {
+export function workCard(d, mid = '', open = null) {
   const head = (title, right = '') => `<div class="wk-h"><span class="card-k">근무 기록 · ${title}</span>${right}</div>`;
   if (d.scope === 'today') {
-    const rows = (d.entries || []).map(e => `<li class="wk-ev ${e.kind}"><span class="wk-dot" aria-hidden="true"></span><span class="wk-t tabular">${esc(e.t)}</span>
-      <span class="wk-what"><b>${esc(e.kind_name)}</b> · ${esc(e.place)}${e.status === '확인대기' ? ' ' + chip('확인 대기', 'warn') : ''}</span></li>`).join('');
+    // v4.92 장소를 누르면 그 기록의 찍힌 위치 지도가 줄 아래로 열리고, 다시 누르면 닫힌다(좌표가 있는 기록만)
+    const rows = (d.entries || []).map((e, i) => {
+      const geo = Number.isFinite(+e.lat) && Number.isFinite(+e.lng) && e.lat != null && e.lng != null;
+      const on = geo && open === i;
+      const place = geo && mid ? `<button type="button" class="wk-place" data-act="work-map" data-mid="${esc(mid)}" data-i="${i}" aria-expanded="${on}">${esc(e.place)}</button>` : esc(e.place);
+      const map = on ? `<div class="sum-map punch-map wk-map" id="wkm-${esc(mid)}-${i}" data-lat="${+e.lat}" data-lng="${+e.lng}" role="img" aria-label="${esc(`${e.t} ${e.kind_name} 위치: ${e.place} 지도`)}"></div>` : '';
+      return `<li class="wk-ev ${e.kind}"><span class="wk-dot" aria-hidden="true"></span><span class="wk-t tabular">${esc(e.t)}</span>
+      <span class="wk-what"><b>${esc(e.kind_name)}</b> · ${place}${e.status === '확인대기' ? ' ' + chip('확인 대기', 'warn') : ''}</span>${map}</li>`;
+    }).join('');
     const sum = d.open ? `현재 <b class="tabular">${hrs(d.worked)}</b> 근무 중이세요.`
       : (d.entries || []).length ? `오늘 <b class="tabular">${hrs(d.worked)}</b> 근무했습니다.` : '오늘 출퇴근 기록이 없습니다.';
     return `<div class="card wk" style="width:min(34rem,100%)">${head(`오늘 ${md(d.date)}`, leaveTag(d.leave, d.leave_half))}

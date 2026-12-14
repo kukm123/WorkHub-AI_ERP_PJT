@@ -75,6 +75,14 @@ export function workScope(raw) {
   const hit = PERIODS.find(([re]) => re.test(t));
   return hit ? hit[1] : null;
 }
+/** v4.92 근무 기록 카드에서 장소를 누르면 그 기록의 지도를 열고, 같은 장소를 다시 누르면 닫는다(다른 장소면 그쪽으로 바꿈). */
+export function toggleWorkMap(mid, i) {
+  const m = M.find(mid);
+  if (!m || m.card?.type !== 'work') return;
+  const n = Number(i);
+  m.card.map = m.card.map === n ? null : n;
+  M.save();
+}
 async function workReport(scope) {
   const typing = M.push({ who: 'bot', kind: 'typing', text: '근무 기록을 불러오는 중…' });
   globalThis.dispatchEvent(new Event('wh:render'));

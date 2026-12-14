@@ -240,6 +240,7 @@ export async function act(a, el) {
   else if (a === 'chat-fix') return task(() => punch.fixAnswer(el.dataset.mid, el.dataset.do));
   else if (a === 'chat-fixstart') return task(() => punch.fixStart(null, el.dataset.mid));
   else if (a === 'sum-map') { await punch.toggleMap(el.dataset.mid, el.dataset.which); return false; }
+  else if (a === 'work-map') { cmd.toggleWorkMap(el.dataset.mid, el.dataset.i); return false; }
   else if (a === 'chat-prop') { drawer = null; return task(() => cmd.proposalAction(el.dataset.mid, el.dataset.do)); }
   else if (a === 'auto-cancel') { drawer = null; return task(() => auto.cancel(el.dataset.id, el.dataset.mid)); }
   else if (a === 'auto-push') return task(() => auto.togglePush(el.dataset.mid, el.dataset.do === 'on'));
