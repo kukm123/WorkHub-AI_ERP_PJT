@@ -214,7 +214,7 @@ export function workCard(d, mid = '', open = null) {
     }).join('');
     const sum = d.open ? `현재 <b class="tabular">${hrs(d.worked)}</b> 근무 중이세요.`
       : (d.entries || []).length ? `오늘 <b class="tabular">${hrs(d.worked)}</b> 근무했습니다.` : '오늘 출퇴근 기록이 없습니다.';
-    return `<div class="card wk" style="width:min(34rem,100%)">${head(`오늘 ${md(d.date)}`, leaveTag(d.leave, d.leave_half))}
+    return `<div class="card wk">${head(`오늘 ${md(d.date)}`, leaveTag(d.leave, d.leave_half))}
       ${rows ? `<ol class="wk-line">${rows}</ol>` : ''}<div class="wk-sum">${sum}</div></div>`;
   }
   if (d.scope === 'week') {
@@ -224,7 +224,7 @@ export function workCard(d, mid = '', open = null) {
       return `<li class="wk-row ${x.day === d.today ? 'now' : ''}"><span class="wk-d">(${esc(x.dow)})</span><span class="wk-span tabular">${span}</span>
         ${bar(x.net, max)}<span class="wk-n tabular">${hrs(x.net)}</span><span class="wk-x">${leaveTag(x.leave, x.leave_half)}${fieldChips(x.fields)}</span></li>`;
     }).join('');
-    return `<div class="card wk" style="width:min(34rem,100%)">${head(`이번 주 ${md(d.mon)}~${md(d.sun)}`)}
+    return `<div class="card wk">${head(`이번 주 ${md(d.mon)}~${md(d.sun)}`)}
       <ol class="wk-rows">${rows}</ol><div class="wk-sum">합계 <b class="tabular">${hrs(d.worked)}</b>${d.sched ? ` / 소정 ${hrs(d.sched)}` : ''}</div></div>`;
   }
   if (d.scope === 'month') {
@@ -232,7 +232,7 @@ export function workCard(d, mid = '', open = null) {
     const rows = (d.parts || []).map(p => `<li class="wk-row ${p.future ? 'future' : ''}"><span class="wk-d wide">(${p.from}~${p.last ? '말일' : p.to + '일'})</span>
       ${p.future ? '<span class="wk-x muted small">예정</span>' : `${bar(p.worked, max)}<span class="wk-n tabular">${hrs(p.worked)}</span>
       <span class="wk-x small">${p.days}일 근무${p.leave_days ? ` · 휴가 ${p.leave_days}일` : ''}${p.fields?.length ? ' · ' : ''}${fieldChips(p.fields)}</span>`}</li>`).join('');
-    return `<div class="card wk" style="width:min(34rem,100%)">${head(`${+String(d.month).slice(5, 7)}월`, `<span class="small muted">${md(d.today)}까지</span>`)}
+    return `<div class="card wk">${head(`${+String(d.month).slice(5, 7)}월`, `<span class="small muted">${md(d.today)}까지</span>`)}
       <ol class="wk-rows">${rows}</ol><div class="wk-sum">이번 달 합계 <b class="tabular">${hrs(d.worked)}</b></div></div>`;
   }
   return '<div class="card">근무 기록을 표시할 수 없습니다.</div>';
