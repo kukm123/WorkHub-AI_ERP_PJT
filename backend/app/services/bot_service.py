@@ -72,11 +72,21 @@ def _system(ctx, user, today: str) -> str:
     if last:
         state += f" · 최근 기록: {last['t'][:10]} {_rec_text(last)}"
     try:
+        from app.services import attendance_report as AR
+        from app.services.my_info import hm
+        ps = att.user_punches(ctx, user["id"])
         w = att.week_view(ctx, user, monday_of(today))
         row = next((r for r in w["rows"] if r["day"] == today), None)
-        if row and row.get("net"):
-            state += f" · 오늘 인정 근무 {row['net'] // 60}시간 {row['net'] % 60}분(휴게 차감 후)"
-        state += f" · 이번 주 실근무 {w['worked'] // 60}시간 {w['worked'] % 60}분 / 소정 {w['sched'] // 60}시간"
+        live = AR.today_live(ctx, user, ps)        # v4.94 근무 중이면 실제 경과(외근일 근무 구간 통째 인정 값을 쓰지 않는다)
+        worked = w["worked"]
+        if live is not None:
+            worked += live - (row["net"] if row else 0)
+            state += f" · 오늘 지금까지 근무 {hm(live)}(근무 중, 출근부터 실제 경과)"
+        elif row and row.get("net"):
+            state += f" · 오늘 근무 {hm(row['net'])}(휴게 차감 후)"
+        state += f" · 이번 주 실근무 {hm(worked)} / 소정 {hm(w['sched'])}"
+        first = AR.first_day(ps)
+        state += f" · 첫 근태 기록일 {first}(그 이전은 앱 사용 전이라 기록 없음)" if first else " · 근태 기록 없음(앱 사용 전)"
     except Exception:
         pass
     try:

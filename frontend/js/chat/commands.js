@@ -60,20 +60,45 @@ export async function runText(raw, history = []) {
   return askBot(raw, history, false);
 }
 
-// ---------- v4.91 근무 기록(오늘·이번 주·이번 달) ----------
+// ---------- v4.91 근무 기록(오늘·이번 주·이번 달) · v4.94 지난주·N월 N째/마지막 주·지난달·N월·소정 미달 주 ----------
 const PERIODS = [[/이번\s*달|이달|금월|월간|한\s*달/, 'month'], [/이번\s*주|금주|주간|일주일/, 'week'], [/오늘|금일/, 'today']];
 const WORK_TOPIC = /근무|근로|출퇴근|근태|일한|일했/;
-const WORK_ASK = /기록|현황|내역|시간|내용|요약|상황|몇|얼마|보여|알려|확인|\?|[은는]\s*[?.!]?\s*$/;
+const WORK_ASK = /기록|현황|내역|시간|내용|요약|상황|몇|얼마|보여|알려|확인|있|\?|[은는가]\s*[?.!]?\s*$|(근무|근태|근로|출퇴근)\s*[.!]?\s*$/;
 const NOT_ASK = /할게|할래|해\s*줘|하자|찍어|등록|신청|정정|연장|취소|켜|꺼|자동|님|씨|팀장|과장|부장|차장|대리|사원|대표|팀원/;
-const SLASH_SCOPE = { '오늘': 'today', '주간': 'week', '이번주': 'week', '월간': 'month', '이번달': 'month' };
-/** "오늘 근무기록은?" · "이번 주 몇 시간 일했어?" · "이번 달 출퇴근 현황" · /근무 주간 → 'today'|'week'|'month'. 다른 사람·명령형은 null(AI 로). */
+const SHORT = /소정.*(못|미달|부족|모자|안된|덜)|(못|덜)채운주|미달/;
+const NTH = { 첫: 1, 첫째: 1, 첫번째: 1, 둘째: 2, 두번째: 2, 셋째: 3, 세번째: 3, 넷째: 4, 네번째: 4, 다섯째: 5, 다섯번째: 5 };
+const SLASH_SCOPE = { '오늘': 'today', '주간': 'week', '이번주': 'week', '월간': 'month', '이번달': 'month', '지난주': 'week:-1', '지난달': 'month:-1', '미달': 'short' };
+const q = (scope, o = {}) => ({ scope, ...o });
+/** 질문 → 조회 조건 {scope, off?, month?, nth?, weeks?, since?}. 다른 사람·명령형·근무와 무관한 말은 null(AI 로).
+ *  "오늘 근무기록은?" · "지난주 근무 현황?" · "10월 마지막주 근무는?" · "지난달 근무" · "11월 근무 현황"
+ *  · "소정근로시간 못 채운 주 있어? 11월 이후" · /근무 오늘|주간|월간|지난주|지난달|미달 */
 export function workScope(raw) {
   const t = String(raw || '').trim();
   const sl = t.match(/^\/근무(?:\s+(\S+))?$/);
-  if (sl) return SLASH_SCOPE[(sl[1] || '오늘').replace(/\s/g, '')] || 'today';
-  if (t.startsWith('/') || t.length > 40 || !WORK_TOPIC.test(t) || !WORK_ASK.test(t) || NOT_ASK.test(t)) return null;
+  if (sl) {
+    const [s, off] = (SLASH_SCOPE[(sl[1] || '오늘').replace(/\s/g, '')] || 'today').split(':');
+    return q(s, off ? { off: +off } : {});
+  }
+  if (t.startsWith('/') || t.length > 50 || !WORK_TOPIC.test(t) || !WORK_ASK.test(t) || NOT_ASK.test(t)) return null;
+  const sp = t.replace(/\s+/g, '');
+  const mon = sp.match(/(1[0-2]|[1-9])월/);
+  if (SHORT.test(sp)) {
+    const since = sp.match(/(1[0-2]|[1-9])월(이후|부터|~|달부터)/);
+    const wk = sp.match(/최근(\d{1,2})주/);
+    return q('short', since ? { since: +since[1] } : wk ? { weeks: Math.min(26, +wk[1]) } : mon ? { since: +mon[1] } : {});
+  }
+  if (/지지난\s*주|지지난주/.test(sp)) return q('week', { off: -2 });
+  if (/지난주|저번주|전주|지난\s*주/.test(sp)) return q('week', { off: -1 });
+  if (/지난달|저번달|전월|지난\s*달/.test(sp)) return q('month', { off: -1 });
+  if (mon) {
+    if (/월\d{1,2}일/.test(sp)) return null;           // 특정 날짜는 AI 조회로
+    if (/마지막주|막주|말주/.test(sp)) return q('week', { month: +mon[1], nth: 'last' });
+    const n = sp.match(/월(첫째|첫번째|첫|둘째|두번째|셋째|세번째|넷째|네번째|다섯째|다섯번째|[1-5])(번째|째)?주/);
+    if (n) return q('week', { month: +mon[1], nth: NTH[n[1]] || +n[1] });
+    return q('month', { month: +mon[1] });
+  }
   const hit = PERIODS.find(([re]) => re.test(t));
-  return hit ? hit[1] : null;
+  return hit ? q(hit[1]) : null;
 }
 /** v4.92 근무 기록 카드에서 장소를 누르면 그 기록의 지도를 열고, 같은 장소를 다시 누르면 닫는다(다른 장소면 그쪽으로 바꿈). */
 export function toggleWorkMap(mid, i) {
@@ -83,11 +108,12 @@ export function toggleWorkMap(mid, i) {
   m.card.map = m.card.map === n ? null : n;
   M.save();
 }
-async function workReport(scope) {
+async function workReport(w) {
   const typing = M.push({ who: 'bot', kind: 'typing', text: '근무 기록을 불러오는 중…' });
   globalThis.dispatchEvent(new Event('wh:render'));
   try {
-    const data = await get('/attendance/report?scope=' + scope);
+    const qs = new URLSearchParams(Object.entries(typeof w === 'string' ? { scope: w } : w).map(([k, v]) => [k, String(v)]));
+    const data = await get('/attendance/report?' + qs);
     M.remove(typing.id);
     M.card({ type: 'work', data });
   } catch (e) {

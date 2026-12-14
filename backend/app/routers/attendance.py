@@ -97,10 +97,13 @@ def week(mon: str | None = None, ctx=Depends(get_ctx), user=Depends(active_user)
 
 
 @router.get("/report")
-def report(scope: str = "today", ctx=Depends(get_ctx), user=Depends(active_user)):
-    """my AI 근무 기록 카드(v4.91): today · week · month. 본인 것만."""
+def report(scope: str = "today", off: str = "0", month: str = "", nth: str = "", weeks: str = "", since: str = "",
+           ctx=Depends(get_ctx), user=Depends(active_user)):
+    """my AI 근무 기록 카드(v4.91): today · week · month · short(v4.94 소정 미달 주). 본인 것만.
+    off=-1 지난주/지난달, month=N(+nth=N|last 주), weeks=최근 N주, since=N월부터."""
     from app.services import attendance_report
-    return attendance_report.report(ctx, user, scope)
+    return attendance_report.report(ctx, user, scope, off=off, month=month or None, nth=nth or None,
+                                    weeks=weeks or None, since=since or None)
 
 
 class FixBody(BaseModel):

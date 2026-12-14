@@ -95,6 +95,30 @@ try {
   await ev(`${lastWk}.querySelectorAll('.wk-place')[0].click(); 1`); await sleep(800);
   ok(await ev(`${lastWk}.querySelectorAll('.wk-map').length === 0`), '같은 장소를 다시 누르면 지도 닫힘');
 
+  // v4.94 지난주 · N월 마지막 주 · 지난달 · 소정 미달 주도 카드로(AI 를 거치지 않음)
+  const parsed = await ev(`import('/js/chat/commands.js').then(C => JSON.stringify([
+    '지난주 근무 현황?', '10월 마지막주 근무 현황은?', '11월 둘째주 근무', '지난달 근무 기록', '10월 근무 현황',
+    '내가 소정근로시간을 못채운 주가 있는가? 11월 이후', '최근 4주 근무 미달 있어?', '12월 3일 근무 기록', '/근무 지난주'].map(C.workScope)))`);
+  ok(parsed === JSON.stringify([{ scope: 'week', off: -1 }, { scope: 'week', month: 10, nth: 'last' }, { scope: 'week', month: 11, nth: 2 },
+    { scope: 'month', off: -1 }, { scope: 'month', month: 10 }, { scope: 'short', since: 11 }, { scope: 'short', weeks: 4 }, null, { scope: 'week', off: -1 }]),
+  '기간 해석(지난주·N월 마지막/둘째 주·지난달·N월·미달·날짜는 AI 로): ' + parsed);
+
+  await sendText('지난주 근무 현황?');
+  c = await lastCard();
+  ok(c.includes('근무 기록 · 지난주 11/16(월)~11/22(일)') && c.includes('합계'), '"지난주 근무 현황?" → 지난주 카드');
+  await shot('work-lastweek');
+  await sendText('10월 마지막주 근무 현황은?');
+  c = await lastCard();
+  ok(c.includes('10/26(월)~11/1(일)'), '"10월 마지막주" → 10/26~11/1 주 카드');
+  await sendText('지난달 근무 기록');
+  c = await lastCard();
+  ok(c.includes('근무 기록 · 10월') && c.includes('10월 합계') || c.includes('앱 사용 전'), '"지난달 근무 기록" → 10월 카드');
+  await sendText('내가 소정근로시간을 못채운 주가 있는가? 11월 이후');
+  c = await lastCard();
+  const wkRows = await ev(`${lastWk}.querySelectorAll('.wk-wk').length`);
+  ok(c.includes('소정 미달 주') && wkRows === 5 && c.includes('진행 중') && /못 채운 주/.test(c), `"소정 못 채운 주? 11월 이후" → 주별 ${wkRows}줄 + 판정`);
+  await shot('work-short');
+
   ok(errors.length === 0, '페이지 오류 없음' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(n + '개 점검');
 } finally {

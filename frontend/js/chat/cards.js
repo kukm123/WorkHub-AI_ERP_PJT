@@ -195,6 +195,7 @@ function autoCard(m) {
 
 /** v4.83 my AI 오늘 안내: 휴가 → 일정 → 투두 → 진행 중 PJT. 데이터는 그날 아침 기준으로 대화에 저장된다. */
 // ---------- v4.91 근무 기록 카드: 오늘(기록 시계열) · 이번 주(요일별 막대) · 이번 달(10일 구간 막대) ----------
+const sd = s => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
 const hrs = min => `${((min || 0) / 60).toFixed(1)}h`;
 const bar = (min, max) => `<span class="wk-bar" aria-hidden="true"><span style="width:${max > 0 ? Math.min(100, Math.round((min || 0) / max * 100)) : 0}%"></span></span>`;
 const fieldChips = names => (names?.length ? `<span class="wk-field">외근 ${names.map(esc).join(', ')}</span>` : '');
@@ -217,23 +218,53 @@ export function workCard(d, mid = '', open = null) {
     return `<div class="card wk">${head(`오늘 ${md(d.date)}`, leaveTag(d.leave, d.leave_half))}
       ${rows ? `<ol class="wk-line">${rows}</ol>` : ''}<div class="wk-sum">${sum}</div></div>`;
   }
+  // v4.94 첫 근태 기록 이전 기간: 0시간을 미달처럼 보이지 않게 '앱 사용 전'으로
+  const beforeNote = first => `<div class="wk-sum muted">앱 사용 전이라 기록이 없습니다${first ? ` (첫 기록 ${md(first)})` : ''}.</div>`;
   if (d.scope === 'week') {
+    const rel = d.rel ?? 0;
+    const label = rel === 0 ? '이번 주 ' : rel === -1 ? '지난주 ' : rel === -2 ? '지지난주 ' : '';
+    const title = `${label}${md(d.mon)}~${md(d.sun)}`;
+    if (d.before) return `<div class="card wk">${head(title)}${beforeNote(d.first)}</div>`;
     const max = Math.max(12 * 60, ...(d.days || []).map(x => x.net || 0));
     const rows = (d.days || []).map(x => {
       const span = x.t_in ? `${esc(x.t_in)}~${x.open ? '근무 중' : esc(x.t_out || '')}` : (x.leave ? '' : x.hol ? '휴일' : '기록 없음');
       return `<li class="wk-row ${x.day === d.today ? 'now' : ''}"><span class="wk-d">(${esc(x.dow)})</span><span class="wk-span tabular">${span}</span>
         ${bar(x.net, max)}<span class="wk-n tabular">${hrs(x.net)}</span><span class="wk-x">${leaveTag(x.leave, x.leave_half)}${fieldChips(x.fields)}</span></li>`;
     }).join('');
-    return `<div class="card wk">${head(`이번 주 ${md(d.mon)}~${md(d.sun)}`)}
-      <ol class="wk-rows">${rows}</ol><div class="wk-sum">합계 <b class="tabular">${hrs(d.worked)}</b>${d.sched ? ` / 소정 ${hrs(d.sched)}` : ''}</div></div>`;
+    const gap = rel < 0 && d.sched && d.worked < d.sched ? ` ${chip(`${hrs(d.sched - d.worked)} 부족`, 'warn')}` : '';
+    return `<div class="card wk">${head(title)}
+      <ol class="wk-rows">${rows}</ol><div class="wk-sum">합계 <b class="tabular">${hrs(d.worked)}</b>${d.sched ? ` / 소정 ${hrs(d.sched)}` : ''}${gap}</div></div>`;
   }
   if (d.scope === 'month') {
+    const mm = +String(d.month).slice(5, 7);
+    const yy = String(d.month).slice(0, 4);
+    const title = `${String(d.today || '').slice(0, 4) !== yy ? yy + '년 ' : ''}${mm}월`;
+    if (d.before) return `<div class="card wk">${head(title)}${beforeNote(d.first)}</div>`;
     const max = Math.max(...(d.parts || []).map(p => p.worked || 0), 1);
     const rows = (d.parts || []).map(p => `<li class="wk-row ${p.future ? 'future' : ''}"><span class="wk-d wide">(${p.from}~${p.last ? '말일' : p.to + '일'})</span>
-      ${p.future ? '<span class="wk-x muted small">예정</span>' : `${bar(p.worked, max)}<span class="wk-n tabular">${hrs(p.worked)}</span>
+      ${p.future ? '<span class="wk-x muted small">예정</span>' : p.before ? '<span class="wk-x muted small">앱 사용 전</span>' : `${bar(p.worked, max)}<span class="wk-n tabular">${hrs(p.worked)}</span>
       <span class="wk-x small">${p.days}일 근무${p.leave_days ? ` · 휴가 ${p.leave_days}일` : ''}${p.fields?.length ? ' · ' : ''}${fieldChips(p.fields)}</span>`}</li>`).join('');
-    return `<div class="card wk">${head(`${+String(d.month).slice(5, 7)}월`, `<span class="small muted">${md(d.today)}까지</span>`)}
-      <ol class="wk-rows">${rows}</ol><div class="wk-sum">이번 달 합계 <b class="tabular">${hrs(d.worked)}</b></div></div>`;
+    const right = d.this === false ? '' : `<span class="small muted">${md(d.today)}까지</span>`;
+    return `<div class="card wk">${head(title, right)}
+      <ol class="wk-rows">${rows}</ol><div class="wk-sum">${d.this === false ? `${mm}월` : '이번 달'} 합계 <b class="tabular">${hrs(d.worked)}</b></div></div>`;
+  }
+  if (d.scope === 'short') {
+    // v4.94 소정 미달 주: 주별 실근무/소정 막대. 앱 사용 전·기록 없음 주는 판정하지 않는다(소정은 휴일·휴가를 뺀 값).
+    const ws = d.weeks || [];
+    const max = Math.max(...ws.map(w => Math.max(w.worked || 0, w.sched || 0)), 1);
+    const tag = w => w.status === 'short' ? chip(`${hrs(w.sched - w.worked)} 부족`, 'warn') : w.status === 'ok' ? chip('충족', 'ok')
+      : w.status === 'current' ? chip('진행 중', '') : '';
+    const rows = ws.map(w => {
+      const quiet = w.status === 'before' || w.status === 'none';
+      return `<li class="wk-row wk-wk ${w.status}"><span class="wk-d wide tabular">${sd(w.mon)}~${sd(w.sun)}</span>
+        ${quiet ? `<span class="wk-x muted small">${w.status === 'before' ? '앱 사용 전' : '기록 없음'}</span>`
+        : `${bar(w.worked, max)}<span class="wk-n tabular">${hrs(w.worked)}</span><span class="wk-x small"><span class="muted">소정 ${hrs(w.sched)}</span>${tag(w)}</span>`}</li>`;
+    }).join('');
+    const n = d.short || 0;
+    const sum = n ? `소정근로시간을 못 채운 주가 <b>${n}주</b> 있습니다.` : '지난 주들 가운데 소정근로시간을 못 채운 주는 없습니다.';
+    const note = ws.some(w => w.status === 'before') ? `<div class="small muted mt">앱 사용 전 주${d.first ? `(첫 기록 ${md(d.first)} 이전)` : ''}는 판정하지 않습니다.</div>` : '';
+    return `<div class="card wk">${head(`소정 미달 주 · ${md(d.from)}부터`)}
+      <ol class="wk-rows">${rows}</ol><div class="wk-sum">${sum}</div>${note}</div>`;
   }
   return '<div class="card">근무 기록을 표시할 수 없습니다.</div>';
 }

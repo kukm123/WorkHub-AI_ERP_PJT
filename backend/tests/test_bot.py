@@ -602,7 +602,7 @@ def test_work_question_is_system_with_today_records(client, auth, ai, ctx):
     j = say(client, me, "내 오늘 근무 내용은?")
     assert j["route"] == "system" and j["notes"] == []
     system = ai.calls[-1]["system"]
-    assert "오늘 기록: 09:50 출근(" in system and ", 19:10 퇴근(" in system and "오늘 인정 근무" in system and "이번 주 실근무" in system
+    assert "오늘 기록: 09:50 출근(" in system and ", 19:10 퇴근(" in system and "오늘 근무 " in system and "이번 주 실근무" in system and "첫 근태 기록일" in system
     assert "최근 기록: 2026-11-27 19:10 퇴근(" in system and "37.53" not in system          # 장소 이름만, 좌표 없음(v4.61)
 
 

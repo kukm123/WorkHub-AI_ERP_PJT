@@ -58,9 +58,14 @@ def _day(d):
     return f"{d}({DOW[dow_of(d)]})"
 
 
-def _hm(m):
+def hm(m):
+    """시간 표기(v4.94 카드와 통일): '27.1h(27시간 7분)'"""
     m = int(m or 0)
-    return f"{m // 60}시간 {m % 60}분" if m % 60 else f"{m // 60}시간"
+    long = f"{m // 60}시간 {m % 60}분" if m % 60 else f"{m // 60}시간"
+    return f"{m / 60:.1f}h({long})"
+
+
+_hm = hm
 
 
 def _punches(ctx, user, a, b):
@@ -75,10 +80,24 @@ def _punches(ctx, user, a, b):
     return {"records": out[-120:], "count": len(out), **({"note": "최근 120건만 보냅니다."} if len(out) > 120 else {})}
 
 
-def _week(ctx, user, a, b):
+def _week(ctx, user, a, b, today):
+    from app.services import attendance_report as AR
+    ps = att.user_punches(ctx, user["id"])
+    live = AR.today_live(ctx, user, ps)                     # v4.94 근무 중인 오늘은 실제 경과
+    first = AR.first_day(ps)
     weeks, mon = [], monday_of(a)
     while mon <= b and len(weeks) < MAX_WEEKS:
         w = att.week_view(ctx, user, mon)
+        if live is not None:
+            for r in w["rows"]:
+                if r["day"] == today:
+                    w["worked"] += live - r["net"]
+                    r["net"] = live
+        sun = add_days(mon, 6)
+        if first is None or sun < first:                   # 앱 사용 전: 0시간을 미달로 보지 않게
+            weeks.append({"week": f"{mon}~{sun}", "no_record": "앱 사용 전(첫 기록 " + (first or "없음") + ")이라 기록이 없습니다. 미달로 판단하지 마세요."})
+            mon = add_days(mon, 7)
+            continue
         days = [{"day": _day(r["day"]), "in": r.get("t_in"), "out": r.get("t_out"), "work": _hm(r["net"]),
                  **({"ot": _hm(r["ot"])} if r.get("ot") else {}), **({"leave_hours": r["leave_hours"]} if r.get("leave") else {}),
                  **({"field": True} if r.get("field") else {}), **({"late_min": r["late"]} if r.get("late") else {}),
@@ -89,7 +108,7 @@ def _week(ctx, user, a, b):
                       "closed": w.get("closed", False), "days": days})
         mon = add_days(mon, 7)
     more = mon <= b
-    return {"weeks": weeks, **({"note": f"주간 근무는 한 번에 {MAX_WEEKS}주까지입니다. 나머지는 기간을 나눠 다시 조회하세요."} if more else {})}
+    return {"weeks": weeks, "first_record": first, **({"note": f"주간 근무는 한 번에 {MAX_WEEKS}주까지입니다. 나머지는 기간을 나눠 다시 조회하세요."} if more else {})}
 
 
 def _leave(ctx, user, a, b, today):
@@ -186,7 +205,7 @@ def lookup(ctx, user, inp: dict, local: dict | None, today: str) -> dict:
         elif topic == "punches":
             data = _punches(ctx, target, a, b)
         elif topic == "week":
-            data = _week(ctx, target, a, b)
+            data = _week(ctx, target, a, b, today)
         elif topic == "leave":
             data = _leave(ctx, target, a, b, today)
         elif topic == "ot":

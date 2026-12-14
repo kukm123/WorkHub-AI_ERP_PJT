@@ -35,6 +35,58 @@ def test_report_scope_validated_and_own_only(client, auth):
     assert client.get("/attendance/report?scope=today").status_code == 401
 
 
+def _punch(client, h, t, kind, s=HQ):
+    return client.post("/attendance/punch", headers=h, json={"kind": kind, "samples": s})
+
+
+def test_report_past_periods_and_short_weeks(client, auth, ctx):
+    """v4.94 지난주 · N월 마지막 주 · 지난달 · 소정 미달 주(앱 사용 전 주는 미달로 보지 않음)."""
+    fm = auth("u_tl")                                               # 기록이 없던 사람
+    ctx.clock.set("2026-11-16T09:00:00+09:00")                    # 첫 기록(월)
+    assert _punch(client, fm, None, "in").status_code == 200
+    ctx.clock.set("2026-11-16T18:00:00+09:00")
+    assert _punch(client, fm, None, "out").status_code == 200
+    ctx.clock.set("2026-11-27T09:00:00+09:00")                    # 오늘(금)
+
+    w = client.get("/attendance/report?scope=week&off=-1", headers=fm).json()
+    assert w["mon"] == "2026-11-16" and w["rel"] == -1 and w["before"] is False
+    assert [d["dow"] for d in w["days"]] == list("월화수목금")        # 지난 주의 빈 주말은 뺀다
+    assert w["days"][0]["t_in"] == "09:00" and w["days"][0]["net"] > 0
+
+    o = client.get("/attendance/report?scope=week&month=10&nth=last", headers=fm).json()
+    assert o["mon"] == "2026-10-26" and o["before"] is True and o["first"] == "2026-11-16"
+    assert client.get("/attendance/report?scope=week&month=11&nth=last", headers=fm).status_code == 400   # 11/30 주는 아직
+    assert client.get("/attendance/report?scope=week&off=1", headers=fm).status_code == 400
+
+    m = client.get("/attendance/report?scope=month&off=-1", headers=fm).json()
+    assert m["month"] == "2026-10" and m["this"] is False and m["before"] is True and m["end"] == "2026-10-31"
+    assert client.get("/attendance/report?scope=month&month=12", headers=fm).json()["month"] == "2025-12"   # 아직 안 온 달 → 작년
+
+    s = client.get("/attendance/report?scope=short&weeks=4", headers=fm).json()
+    assert [(x["mon"], x["status"]) for x in s["weeks"]] == [
+        ("2026-11-02", "before"), ("2026-11-09", "before"), ("2026-11-16", "short"), ("2026-11-23", "current")]
+    assert s["short"] == 1 and s["weeks"][2]["worked"] < s["weeks"][2]["sched"]
+    s2 = client.get("/attendance/report?scope=short&since=11", headers=fm).json()
+    assert s2["from"] == "2026-10-26" and s2["weeks"][-1]["status"] == "current"
+
+
+def test_ai_week_lookup_live_and_no_record(client, auth, ctx):
+    """v4.94 AI 조회도 카드와 같은 값: 근무 중인 오늘은 실제 경과, 첫 기록 이전 주는 no_record."""
+    from app.services import my_info
+    fm = auth("u_tl")
+    ctx.clock.set("2026-11-27T09:00:00+09:00")
+    assert _punch(client, fm, None, "in").status_code == 200
+    ctx.clock.set("2026-11-27T10:30:00+09:00")
+    assert _punch(client, fm, None, "field", BUSAN).status_code == 200
+    user = next(u for u in ctx.repo.find("users") if u["id"] == "u_tl")
+    user = {**user, "ai_share": True}
+    r = my_info.lookup(ctx, user, {"topic": "week", "from": "2026-11-16", "to": "2026-11-27"}, None, "2026-11-27")
+    assert r["first_record"] == "2026-11-27"
+    assert "no_record" in r["weeks"][0]
+    fri = r["weeks"][1]["days"][-1]
+    assert fri["work"].startswith("1.5h") and r["weeks"][1]["worked"].startswith("1.5h")
+
+
 def test_short_site_name():
     from app.services.attendance_report import short_site
     assert short_site("사업장_본사") == "본사" and short_site("판교 지사") == "판교 지사" and short_site("") == "사업장"
