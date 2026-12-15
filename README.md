@@ -1,6 +1,6 @@
 # 워크 허브 (workhub)
 
-메신저형 업무 관리 시스템(근태·휴가·PJT 수행·전자결재·my AI). 로컬(환경 0)과 **Firebase 테스트 배포(환경 1, https://onoff-hy.web.app)** 에서 동작하며, VPS·사내 서버로 옮길 수 있는 구조입니다(환경 0 로컬 → 1 Firebase → 2 VPS).
+메신저형 업무 관리 시스템(근태·휴가·PJT 수행·전자결재·my AI). 로컬(환경 0)과 **Firebase 테스트 배포(환경 1, https://work-aihub.web.app)** 에서 동작하며, VPS·사내 서버로 옮길 수 있는 구조입니다(환경 0 로컬 → 1 Firebase → 2 VPS).
 이 저장소에는 **소스 코드만** 있습니다. 기획서·API 명세·화면 캡처 같은 문서(`docs/`)는 저장소에 포함하지 않습니다.
 
 ## 진행 현황 (2026-12-10, v4.81)
@@ -49,10 +49,10 @@
 - 이미지: `docker build --build-arg EXTRAS=baas .` (포트 8080, 비루트 사용자).
 
 ### 테스트 배포 (Firebase, 2026-12-03)
-- 주소: **https://onoff-hy.web.app**. 화면 파일(`frontend/`)은 **Firebase Hosting CDN** 이 직접 제공하고, 파일이 없는 경로(API)만 Cloud Run `workhub`(서울 `asia-northeast3`, 인스턴스 최대 1개)로 전달합니다. 저장소 Firestore `(default)`(서울).
+- 주소: **https://work-aihub.web.app**. 화면 파일(`frontend/`)은 **Firebase Hosting CDN** 이 직접 제공하고, 파일이 없는 경로(API)만 Cloud Run `workhub`(서울 `asia-northeast3`, 인스턴스 최대 1개)로 전달합니다. 저장소 Firestore `(default)`(서울).
 - **배포는 한 번에**: `.\scripts\deploy_firebase.ps1` — ① Cloud Run(API·화면 버전 계산) → ② Hosting(화면 파일, 배포 때마다 CDN 캐시 자동 비움) → ③ 캐시 헤더·버전 확인. 둘 중 하나만 올리면 설치 앱 강제 업데이트 버전이 어긋나니 보통 둘 다 올립니다.
   환경값은 첫 배포 때 넣어 둔 것이 유지됩니다(`DEPLOY_PROFILE=baas`, `DEV_MODE=0`, Firebase 값, `OWNER_EMAILS`, `AUTO_JOBS=1`). `AUTH_SECRET` 은 Secret Manager `workhub-auth-secret`. `.gcloudignore` 가 `.env`·데이터를 빌드 업로드에서 뺍니다.
-- **업로드 파일 저장소(v4.69)**: Firebase Storage 기본 버킷 `onoff-hy.firebasestorage.app`(위치 US-CENTRAL1, 브라우저 직접 접근은 storage.rules 로 전부 차단, 업로드 후 3년(1,095일) 지나면 자동 삭제, 지운 파일 7일 복구)을 Cloud Run 2세대 볼륨 `/mnt/uploads` 로 연결(`UPLOAD_DIR`). 폴더 구조 `[사용자id]/[yymmdd]/[원본이름__문서ID].확장자` + 같은 폴더 같은 이름의 `.md`(내 문서·PJT 증빙·사내 자료 공통, 올린 사람 기준). 서버 계정(기본 compute)은 버킷 `storage.objectUser`. 배포 스크립트가 연결 여부를 확인해 빠져 있으면 경고합니다.
+- **업로드 파일 저장소(v4.69)**: Firebase Storage 기본 버킷(위치 US-CENTRAL1, 브라우저 직접 접근은 storage.rules 로 전부 차단, 업로드 후 3년(1,095일) 지나면 자동 삭제, 지운 파일 7일 복구)을 Cloud Run 2세대 볼륨 `/mnt/uploads` 로 연결(`UPLOAD_DIR`). 폴더 구조 `[사용자id]/[yymmdd]/[원본이름__문서ID].확장자` + 같은 폴더 같은 이름의 `.md`(내 문서·PJT 증빙·사내 자료 공통, 올린 사람 기준). 서버 계정(기본 compute)은 버킷 `storage.objectUser`. 배포 스크립트가 연결 여부를 확인해 빠져 있으면 경고합니다.
 - **캐시 전략**
   | 대상 | 브라우저 | CDN | 비고 |
   |---|---|---|---|
@@ -64,7 +64,7 @@
   | 서버 데이터 | Firestore 를 메모리 작업본으로 읽음(쓰기는 변경분 묶음) | | 인스턴스 1개 전제 |
 - Claude 키는 배포 환경변수에 넣지 않았습니다(로컬 테스트용 키) → 운영에서는 소유자가 **설정 > AI·MCP 연결 > AI 연결**에서 키를 넣으면 바로 쓰입니다(Firestore 에 암호화 저장, `AUTH_SECRET` 으로 암호화). 환경변수로 넣을 때는 Secret Manager 에 만들고 `--set-secrets ANTHROPIC_API_KEY=…:latest`.
 - Cloud Run 은 `z` 로 끝나는 경로(`/healthz`)를 예약하므로 상태 확인은 `/health` 를 씁니다.
-- **보안 규칙**(`infra/firebase/*.rules`, 2026-12-03): Firestore·Storage 모두 **브라우저 직접 접근 차단**. 읽기·쓰기는 서버(Cloud Run 서비스 계정, 규칙 미적용)만 하고 권한 검사도 서버가 합니다. 직접 접근이 필요해지면 컬렉션별로 좁게 엽니다. 배포: `firebase deploy --only firestore:rules,storage --project onoff-hy`.
+- **보안 규칙**(`infra/firebase/*.rules`, 2026-12-03): Firestore·Storage 모두 **브라우저 직접 접근 차단**. 읽기·쓰기는 서버(Cloud Run 서비스 계정, 규칙 미적용)만 하고 권한 검사도 서버가 합니다. 직접 접근이 필요해지면 컬렉션별로 좁게 엽니다. 배포: `firebase deploy --only firestore:rules,storage --project <프로젝트ID>`.
 - **앱 설치·업데이트**: 설정 › 내 계정 › **PWA 모바일 설치 및 업데이트**. 미설치면 [앱 설치](안드로이드 설치 창 / 아이폰 홈 화면에 추가 안내), 설치한 앱이면 [지금 업데이트](캐시 삭제 후 새로 고침). 서버가 `/auth/config` 의 `app_version`(화면 파일 해시)을 알려 주고, **설치한 앱은 시작하거나 다시 화면에 나타날 때 버전이 바뀌었으면 자동으로 강제 업데이트**합니다. 배포만 하면 되고 버전을 손으로 올릴 필요는 없습니다.
 
 ## 계정 (개발용 로그인)
