@@ -52,6 +52,50 @@ def update_labor(ctx, actor, f: dict) -> dict:
 
 PJT_KINDS_DEFAULT = ["제안", "CRM", "구축", "유지보수", "생산"]
 KIND_MAX, KINDS_MAX = 12, 30
+RANK_MAX, RANKS_MAX = 20, 40
+
+
+def default_ranks() -> list[str]:
+    """회사 직급 기본값. PJT 인건비 등급에 들어 있는 직급을 등급 순서대로 펼친다."""
+    from app.domain.labor import DEFAULT
+    out = []
+    for g in DEFAULT["grades"]:
+        for r in g["ranks"]:
+            if r not in out:
+                out.append(r)
+    return out
+
+
+def company_ranks(repo) -> list[str]:
+    """회사 기준 직급 목록. 저장된 값이 없으면 기본값."""
+    v = repo.get("rules", "ranks")
+    return list(v["ranks"]) if v and isinstance(v.get("ranks"), list) and v["ranks"] else default_ranks()
+
+
+def update_ranks(ctx, actor, f: dict) -> dict:
+    raw = f.get("ranks")
+    if not isinstance(raw, list):
+        raise bad_request("직급 목록 형식이 올바르지 않습니다.")
+    ranks = []
+    for r in raw:
+        r = str(r or "").strip()
+        if not r:
+            continue
+        if len(r) > RANK_MAX:
+            raise bad_request(f"직급 이름은 {RANK_MAX}자까지 입력할 수 있습니다: {r}")
+        if r in ranks:
+            raise bad_request(f"같은 직급이 두 번 있습니다: {r}")
+        ranks.append(r)
+    if not ranks:
+        raise bad_request("직급을 한 개 이상 두세요.")
+    if len(ranks) > RANKS_MAX:
+        raise bad_request(f"직급은 {RANKS_MAX}개까지 둘 수 있습니다.")
+    old = company_ranks(ctx.repo)
+    ctx.repo.put("rules", "ranks", {"ranks": ranks})
+    add, gone = [r for r in ranks if r not in old], [r for r in old if r not in ranks]
+    note = ", ".join([*(f"+{r}" for r in add), *(f"-{r}" for r in gone)]) or "순서 변경"
+    record(ctx, actor, "회사 직급 수정", None, note)
+    return {"ranks": ranks}
 
 
 def pjt_kinds(repo) -> list[str]:
@@ -102,6 +146,7 @@ def all_settings(ctx) -> dict:
     cfg = load_cfg(ctx.repo)
     cfg["labor"] = labor_cfg(ctx.repo)
     cfg["pjt_kinds"] = pjt_kinds(ctx.repo)
+    cfg["ranks"] = company_ranks(ctx.repo)
     users = [u for u in ctx.repo.find("users") if u["status"] == "active"]
     for s in cfg["sites"]:
         s["assigned"] = sum(1 for u in users if u["hr"].get("site") == s["id"])

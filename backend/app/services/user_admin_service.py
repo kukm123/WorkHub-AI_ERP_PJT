@@ -7,11 +7,11 @@ from app.auth.roles import guard_uid, scope_uids
 from app.auth.bootstrap import public_user
 from app.domain.dates import is_date
 from app.domain.regime import org_path
-from app.services.settings_service import load_cfg
+from app.services.settings_service import company_ranks, load_cfg
 from app.errors import bad_request, conflict, forbidden, not_found, unprocessable
 
 EMP_TYPES = ("정규직", "계약직", "파견", "인턴")
-REQUIRED = {"empNo": "사번", "dept": "부서", "rank": "직급", "hire": "입사일", "org": "소속 조직", "site": "근무지"}
+REQUIRED = {"empNo": "사번", "rank": "직급", "hire": "입사일", "org": "소속 조직", "site": "근무지"}
 
 
 def clean_hr(ctx, hr: dict, uid: str) -> dict:
@@ -22,8 +22,14 @@ def clean_hr(ctx, hr: dict, uid: str) -> dict:
     out = {k: str(hr[k]).strip() for k in REQUIRED}
     if not is_date(out["hire"]):
         raise bad_request("입사일 형식이 올바르지 않습니다.")
-    if not ctx.repo.get("orgs", out["org"]):
+    org = ctx.repo.get("orgs", out["org"])
+    if not org:
         raise bad_request("존재하지 않는 조직입니다.")
+    out["dept"] = str(org.get("name") or "").strip()          # 부서는 소속 조직 이름. 따로 적지 않는다.
+    ranks = company_ranks(ctx.repo)
+    prev = ((ctx.repo.get("users", uid) or {}).get("hr") or {}).get("rank")
+    if out["rank"] not in ranks and out["rank"] != str(prev or ""):
+        raise bad_request("직급은 회사 기준에 등록된 값만 고를 수 있습니다.", "rank_unknown")
     if not ctx.repo.get("sites", out["site"]):
         raise bad_request("존재하지 않는 사업장입니다.")
     reg = hr.get("regime") or None

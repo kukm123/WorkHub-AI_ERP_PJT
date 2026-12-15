@@ -104,6 +104,22 @@ def test_admin_registers_employee_directly(client, auth):
     assert any(a["what"] == "직원 등록" and a["target"] == "신규직원" for a in log)
 
 
+def test_hr_dept_follows_org_and_rank_comes_from_company_list(client, auth):
+    """부서는 소속 조직 이름이고, 직급은 회사 기준 목록에 있는 값만 받는다."""
+    adm, owner = auth("u_fm"), auth("u_owner")
+    ranks = client.get("/admin/settings", headers=owner).json()["ranks"]
+    assert "사원" in ranks and "부장" in ranks
+    assert client.put("/admin/ranks", json={"ranks": ["사원"]}, headers=adm).status_code == 403
+    assert client.put("/admin/ranks", json={"ranks": []}, headers=owner).status_code == 400
+    assert client.put("/admin/ranks", json={"ranks": ["사원", "사원"]}, headers=owner).status_code == 400
+    saved = client.put("/admin/ranks", json={"ranks": [" 팀장 ", "사원", ""]}, headers=owner)
+    assert saved.status_code == 200 and saved.json()["ranks"] == ["팀장", "사원"]
+    hr = {"empNo": "E-0021", "dept": "없는부서", "rank": "사원", "hire": "2026-11-01", "org": "o3", "site": "s1"}
+    got = client.put("/admin/users/u_me/hr", json={"hr": hr}, headers=adm)
+    assert got.status_code == 200 and got.json()["hr"]["dept"] == "개발2팀" and got.json()["hr"]["rank"] == "사원"
+    assert client.put("/admin/users/u_me/hr", json={"hr": {**hr, "rank": "상무보"}}, headers=adm).status_code == 400
+
+
 def test_org_chart_data_head_and_today_stats(client, auth):
     own = auth("u_owner")
     s = client.get("/admin/settings", headers=own).json()

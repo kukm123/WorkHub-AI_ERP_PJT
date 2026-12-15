@@ -84,6 +84,12 @@ def update_pjt_kinds(b: dict, ctx=Depends(get_ctx), me=Depends(admin_or_owner)):
     return svc.update_pjt_kinds(ctx, me, b)
 
 
+@router.put("/ranks")
+def update_ranks(b: dict, ctx=Depends(get_ctx), me=Depends(owner_only)):
+    """회사 기준 직급 목록. 직원 인사정보의 직급은 이 목록에서만 고른다."""
+    return svc.update_ranks(ctx, me, b)
+
+
 @router.post("/holidays")
 def add_holiday(b: dict, ctx=Depends(get_ctx), me=Depends(admin_or_owner)):
     return svc.add_holiday(ctx, me, b.get("d"), b.get("n"))

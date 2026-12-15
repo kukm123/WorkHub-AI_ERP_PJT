@@ -56,7 +56,7 @@ export function html() {
     const h = x.hr, d = x.detail || {};
     return `<tr><td class="nw"><b>${esc(x.name)}</b><div class="small muted">${esc(x.email)}</div></td>
     <td class="nw tabular">${esc(h.empNo || '-')}<div class="small muted">${esc(h.type || '-')}</div></td>
-    <td class="nw">${esc(h.dept || '-')}<div class="small">${esc(h.rank || '')}${d.rank_tenure ? ` <span class="muted" title="${d.rank_tenure.assumed ? '발령일 미입력: 입사일 기준' : '발령일 ' + esc(d.rank_tenure.since)}">(현직급 체류 ${d.rank_tenure.years}년 ${d.rank_tenure.months}월)</span>` : ''}</div></td>
+    <td class="nw">${esc(h.rank || '-')}${d.rank_tenure ? `<div class="small muted" title="${d.rank_tenure.assumed ? '발령일 미입력: 입사일 기준' : '발령일 ' + esc(d.rank_tenure.since)}">현직급 체류 ${d.rank_tenure.years}년 ${d.rank_tenure.months}월</div>` : ''}</td>
     <td>${esc(x.org_path || orgName(h.org) || '-')}<div class="small muted">${esc(d.site || siteName(h.site))}</div></td>
     <td class="nw">${esc(d.regime || '-')}<div class="small muted">${esc(d.regime_source || '')}</div></td>
     <td class="nw tabular">${esc(h.hire || '-')}<div class="small muted">재직 ${ten(d.tenure)}</div></td>
@@ -70,7 +70,7 @@ export function html() {
   return `<section class="pane scroll"><div class="row mb"><div class="bold grow">직원 목록 <span class="muted small">${list.length}명</span></div>
      ${g ? '<button class="btn btn-p" data-act="staff-new">직원 등록</button>' : ''}</div>
     <div class="small muted mb">올해 배정 = 올해 부여된 연차·월차(자동 부여 기준), 잔여 = 오늘 기준 사용 가능 일수, 내년 배정 예정 = 내년에 부여될 연차(입사 1년 미만은 월차, 출근율 평가). 근로제도 아래는 적용 근거(조직 설정·개별 지정)입니다.</div>
-    <table class="dtbl staff-tbl"><thead><tr><th>이름</th><th>사번·고용형태</th><th>부서·직급</th><th>조직·근무지</th><th>근로제도</th><th>입사일·재직</th><th>시급</th><th>올해 배정 연차</th><th>내년 배정 예정</th><th>기초 이월</th><th>권한·상태</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>${sheet()}`;
+    <table class="dtbl staff-tbl"><thead><tr><th>이름</th><th>사번·고용형태</th><th>직급</th><th>조직·근무지</th><th>근로제도</th><th>입사일·재직</th><th>시급</th><th>올해 배정 연차</th><th>내년 배정 예정</th><th>기초 이월</th><th>권한·상태</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>${sheet()}`;
 }
 
 export async function act(a, el) {
@@ -87,3 +87,4 @@ export async function act(a, el) {
   else return false;
 }
 export function input(el) { if (el.dataset.hr) form[el.dataset.hr] = el.value; else if (el.dataset.nw) nw[el.dataset.nw] = el.value; }
+export const change = input;

@@ -416,7 +416,7 @@ await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbl
 ok(!(await ev(`!!document.querySelector('.sheet')`)), 'Esc 로 슬라이드 모달 닫기');
 await click('[data-act="staff-new"]');
 ok((await ev(`document.querySelector('.sheet-head').textContent`)).includes('직원 등록') && await ev(`!!document.getElementById('nw-name') && !!document.getElementById('nw-email')`), '[직원 등록] → 슬라이드 모달(이름·이메일·인사정보)');
-await ev(`(()=>{const set=(id,v)=>{const e=document.getElementById(id); e.value=v; e.dispatchEvent(new Event('input',{bubbles:true}));}; set('nw-name','신규직원'); set('nw-email','new.staff@company.kr'); set('hr-empNo','E-0099'); set('hr-dept','개발1팀'); set('hr-rank','사원'); set('hr-hire','2026-11-02'); set('hr-org','o2'); set('hr-site','s1');})()`);
+await ev(`(()=>{const set=(id,v)=>{const e=document.getElementById(id); e.value=v; e.dispatchEvent(new Event('input',{bubbles:true}));}; set('nw-name','신규직원'); set('nw-email','new.staff@company.kr'); set('hr-empNo','E-0099'); set('hr-rank','사원'); set('hr-hire','2026-11-02'); set('hr-org','o2'); set('hr-site','s1');})()`);
 await click('[data-act="staff-create"]');
 ok((await ev(`document.getElementById('toast').textContent`)).includes('등록했습니다') && (await text()).includes('신규직원') && (await text()).includes('E-0099') && !(await ev(`!!document.querySelector('.sheet')`)), '직원 등록 → 목록에 추가되고 모달 닫힘');
 await click('[data-act="page"][data-id="set"]');

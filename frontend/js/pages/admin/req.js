@@ -44,6 +44,7 @@ export async function act(a, el) {
   else return false;
 }
 
+export const change = el => input(el);
 export function input(el) {
   if (el.dataset.hr) {
     form[el.dataset.hr] = el.value;
