@@ -1,8 +1,8 @@
 """휴게 구간 차감, 일 근무 분할, 외근 인정, 지각·조퇴.
 - 일반·시차: 출근~퇴근에서 휴게를 자동 차감. 지각·조퇴는 이 두 제도에만 있다(오전/오후반차는 기준 시각을 옮김).
 - 외근직: 출퇴근 시각이 없다. 설정한 인정 시간대 안에 GPS 기록이 1건이라도 있으면 1일 근로시간(주간 근무시간 ÷ 5) 전체를 인정.
-- 다른 제도에서도 외근 기록이 있는 날은 같은 1일 근로시간을 인정(초과는 승인된 신청분만 추가).
-- 외근일 예외: 휴일은 승인된 연장근무 신청분만, 연차일은 0, 반차일은 남은 시간만(field_segments).
+- 일반·시차·자율은 외근 기록이 있는 날도 출근~퇴근 실제 시간(휴게 차감)으로 센다. 외근 기록은 장소 표시일 뿐(v4.95, 예전엔 1일 근로시간 자동 인정).
+- 외근직 예외: 휴일은 승인된 연장근무 신청분만, 연차일은 0, 반차일은 남은 시간만(field_segments).
 - 자율: 시간·위치 자유(실제 기록된 구간만 합산, 휴게는 시간만 차감·시작 시각 없음).
 - 휴게: 일반·시차는 시작 시각+시간, 외근·자율은 30·60·90·120분 중 택1(시작 시각 없는 자율 휴게). 자율은 출근한 날마다 (퇴근 − 출근 − 휴게)를 근무로 보고, 주간 합계를 주간 근무시간과 비교한다.
 출처: cutBreak/dayInfo 1096~1120행
@@ -106,7 +106,7 @@ def field_segments(cfg, rg, day: str, lv: dict, otreqs: list, w0: int, w1: int, 
     req = ot.get("reqBand") or {"from": "20:00", "to": "06:00"}
     open0, open1 = tmin(req["to"]), tmin(req["from"])          # 신청 없이 인정되는 시간: 06:00 ~ 20:00
     approved = merge_segs([[tmin(r["from"]), tmin(r["to"])] for r in otreqs if r["date"] == day and r["status"] == "승인"])
-    if lv.get("hours", 0) >= 8 or (lv.get("am") and lv.get("pm")):
+    if leave_frac(lv) >= 1 or (lv.get("am") and lv.get("pm")):
         return [], []
     if dow_of(day) in ot.get("holDays", []) or day in cfg.get("holidays", []):
         return [], approved
@@ -118,8 +118,8 @@ def field_segments(cfg, rg, day: str, lv: dict, otreqs: list, w0: int, w1: int, 
     if not recognized:
         return [], []
     d = daily_minutes(rg, cfg)
-    left = max(0, d - int(round(float(lv.get("hours", 0) or 0) * 60)))
-    base = ([[w0 + d - left, w0 + d]] if lv.get("am") else [[w0, w0 + left]]) if left > 0 else []
+    left = max(0, d - int(round(d * leave_frac(lv))))
+    base = ([[w0 + d - left, w0 + d]] if lv.get("am") or lv.get("front") else [[w0, w0 + left]]) if left > 0 else []
     extra = []
     if before:
         s0 = max(min(before), open0)
@@ -134,13 +134,23 @@ def field_segments(cfg, rg, day: str, lv: dict, otreqs: list, w0: int, w1: int, 
     return base, _minus(merge_segs(extra + approved), base)
 
 
+def leave_frac(lv: dict) -> float:
+    """그날 휴가 비중(0~1). frac 이 없으면(예전 형식) 8시간 기준."""
+    if not lv:
+        return 0.0
+    if "frac" in lv:
+        return min(1.0, float(lv["frac"]))
+    return min(1.0, float(lv.get("hours", 0) or 0) / 8)
+
+
 def norm_leaves(leaves) -> dict:
-    """{일자: {hours, am, pm}}. 일자 집합(예전 형식)이면 종일 휴가로 본다."""
+    """{일자: {hours, frac, am, pm, front, back}}. front·back = 시간 단위 보상휴가(분, 출근 늦춤·일찍 퇴근).
+    일자 집합(예전 형식)이면 종일 휴가로 본다."""
     if not leaves:
         return {}
     if isinstance(leaves, dict):
         return leaves
-    return {d: {"hours": 8, "am": True, "pm": True} for d in leaves}
+    return {d: {"hours": 8, "frac": 1.0, "am": True, "pm": True} for d in leaves}
 
 
 def _waiting_fix(punches: list, p: dict) -> bool:
@@ -176,20 +186,31 @@ def day_info(cfg, hr, day: str, punches: list, otreqs: list, leaves=None) -> dic
                 is_open = True
     gps = [m(p["t"]) for p in ps if ymd(p["t"]) == day]
     before_win = rg["type"] == "field" and any(x < w0 for x in gps)
-    field = (in_window or before_win) if rg["type"] == "field" else has_field
+    # v4.95 1일 근로시간(주간 ÷ 5) 자동 인정은 외근직만. 일반·시차·자율은 외근 기록이 있어도 출근~퇴근 실제 시간(휴게 차감)으로 센다.
+    daily = rg["type"] == "field" and (in_window or before_win)
+    field = daily if rg["type"] == "field" else has_field          # 표시용(외근한 날) · 일반·시차 지각·조퇴 판정 제외
     xsegs = []
-    if field:
-        segs, xsegs = field_segments(cfg, rg, day, lv, otreqs, w0, w1, gps, None if rg["type"] == "field" else True)
+    if daily:
+        segs, xsegs = field_segments(cfg, rg, day, lv, otreqs, w0, w1, gps)
     else:
         segs = cut_break([list(s) for s in raw], rg, False) if rg["type"] in ("fixed", "flex")             else cut_break_untimed(raw, int(rg.get("brk") or 0), rg["type"] == "free")
     late = early = 0
     if rg["type"] in ("fixed", "flex") and not field and 1 <= dow_of(day) <= 5 and day not in cfg["holidays"] \
-            and not (lv.get("am") and lv.get("pm")):
+            and not (lv.get("am") and lv.get("pm")) and leave_frac(lv) < 1:
         es, ee = w0, w1
+        b0, b1 = tmin(rg["brkAt"]), tmin(rg["brkAt"]) + rg["brk"]
         if lv.get("am"):
-            es = tmin(rg["brkAt"]) + rg["brk"]      # 오전반차: 점심 이후부터 근무
+            es = b1                                 # 오전반차: 점심 이후부터 근무
+        elif lv.get("front"):                       # 시간 단위 보상휴가(출근 늦춤): 휴게를 건너뛰어 그만큼 뒤로
+            es = w0 + int(lv["front"])
+            if es > b0:
+                es += rg["brk"]
         if lv.get("pm"):
-            ee = tmin(rg["brkAt"])                  # 오후반차: 점심 전까지 근무
+            ee = b0                                 # 오후반차: 점심 전까지 근무
+        elif lv.get("back"):                        # 시간 단위 보상휴가(일찍 퇴근)
+            ee = w1 - int(lv["back"])
+            if ee < b1:
+                ee -= rg["brk"]
         if ins:
             late = max(0, min(ins) - es)
         if raw and not is_open:

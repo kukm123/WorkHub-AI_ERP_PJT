@@ -31,18 +31,23 @@ def user_otreqs(ctx, uid) -> list:
 
 
 def leave_map(ctx, uid) -> dict:
-    """{일자: {hours, am, pm}} — 종일은 오전·오후 모두, 반차는 해당 반일만."""
+    """{일자: {hours, frac, am, pm, front, back}} — 승인된 휴가만. 종일은 오전·오후 모두, 반차는 해당 반일만,
+    시간 단위 보상휴가는 front(출근 늦춤)·back(일찍 퇴근) 분. frac = 1일 근로시간 대비 비중(v4.98 근로제도 기준)."""
+    from app.services.leave_request import frac_of, unit_of
     m = {}
     for l in ctx.repo.find("leaves", {"uid": uid}):
         if l.get("status", "승인") != "승인":
             continue
-        e = m.setdefault(l["date"], {"hours": 0, "am": False, "pm": False})
+        e = m.setdefault(l["date"], {"hours": 0, "frac": 0.0, "am": False, "pm": False, "front": 0, "back": 0})
         e["hours"] += l["hours"]
-        half = l.get("half")
-        if l["hours"] >= 8:
+        e["frac"] = round(min(1.0, e["frac"] + frac_of(l)), 4)
+        u = unit_of(l)
+        if u == "day":
             e["am"] = e["pm"] = True
-        elif half == "am":
+        elif u == "am":
             e["am"] = True
+        elif u == "hours":
+            e["front" if l.get("pos") == "start" else "back"] += int(round(float(l["hours"]) * 60))
         else:                       # 오후반차(또는 구분이 없던 예전 반차)
             e["pm"] = True
     return m

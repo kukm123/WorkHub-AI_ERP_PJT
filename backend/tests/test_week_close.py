@@ -52,6 +52,41 @@ def test_closed_week_blocks_leave_and_ot(client, auth):
     assert r.status_code == 409
 
 
+def _pending_leave(client, auth, ctx, day="2026-11-18"):
+    r = client.post("/leaves", headers=auth("u_me"), json={"date": day, "type": "연차", "hours": 8})
+    assert r.status_code == 200, r.text
+    return next(l for l in ctx.repo.find("leaves", {"uid": "u_me"}) if l["date"] == day and l.get("status") == "대기")
+
+
+def test_pending_request_blocks_close_and_shows_in_overview(client, auth, ctx):
+    """v4.97 승인 대기 건이 남은 주는 마감하지 않는다(마감 뒤에는 처리할 수 없게 되므로)."""
+    _pending_leave(client, auth, ctx)
+    h = auth("u_fm")
+    me = next(r for r in client.get("/admin/weeks", params={"mon": "2026-11-16"}, headers=h).json()["rows"] if r["uid"] == "u_me")
+    assert me["pending"] == {"leaves": 1, "ot": 0}
+    r = close(client, h, "u_me", "2026-11-16")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "pending_requests"
+
+
+def test_close_all_skips_users_with_pending(client, auth, ctx):
+    _pending_leave(client, auth, ctx)
+    r = client.post("/admin/weeks/close-all", params={"mon": "2026-11-16"}, headers=auth("u_owner")).json()
+    assert r["closed"] == 4 and len(r["skipped"]) == 1
+
+
+def test_closed_week_pending_can_be_rejected_not_approved(client, auth, ctx):
+    """예전 데이터처럼 마감된 주에 대기 건이 남았으면 반려만 된다(승인은 마감 숫자를 바꾼다)."""
+    l = _pending_leave(client, auth, ctx)
+    h = auth("u_fm")
+    ctx.repo.update("leaves", l["id"], {"status": "임시"})            # 마감을 통과시키려 잠시 숨긴다
+    assert close(client, h, "u_me", "2026-11-16").status_code == 200
+    ctx.repo.update("leaves", l["id"], {"status": "대기"})
+    r = client.post(f"/admin/leaves/{l['id']}/approve", headers=h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "week_closed"
+    r = client.post(f"/admin/leaves/{l['id']}/reject", headers=h)
+    assert r.status_code == 200 and r.json()["status"] == "반려"
+
+
 def test_overview_lists_active_users_with_closed_flag(client, auth):
     h = auth("u_fm")
     close(client, h, "u_me", "2026-11-16")

@@ -80,14 +80,17 @@ function lvHtml() {
   const m = st.lvMonth, all = L.rows, cnt = s => all.filter(r => r.status === s).length;
   const list = all.filter(r => st.lvStatus === 'all' || r.status === st.lvStatus);
   const pages = Math.max(1, Math.ceil(list.length / PAGE)); st.page = Math.min(st.page, pages);
-  const rows = list.slice((st.page - 1) * PAGE, st.page * PAGE).map(r => `<tr><td class="nw tabular">${md(r.date)}</td><td><b>${esc(r.name)}</b></td><td>${esc(r.type)}</td><td>${esc(leaveName(r))}</td>
-    <td>${chip(r.status, r.status === '승인' ? 'ok' : r.status === '반려' ? 'bad' : 'warn')}${r.decided_by ? `<div class="small muted">${esc(r.decided_by)}</div>` : ''}</td>
-    <td class="nw">${r.status === '대기' ? `<button class="btn btn-p" data-act="lv-ok" data-id="${r.id}">승인</button> <button class="btn btn-d" data-act="lv-no" data-id="${r.id}">반려</button>` : '<span class="small muted">-</span>'}</td></tr>`).join('')
+  // v4.98 여러 날 신청은 한 줄(묶음 전체 승인·반려), 승인 건은 [취소](마감 전, 잔여 복원)
+  const what = r => (r.days > 1 ? `${esc(r.summary)}` : `${esc(leaveName(r))}${r.unit === 'hours' ? '' : ` <span class="small muted">${r.hours}h</span>`}`);
+  const rows = list.slice((st.page - 1) * PAGE, st.page * PAGE).map(r => `<tr><td class="nw tabular">${md(r.date)}${r.days > 1 ? `~${md(r.end)}` : ''}</td><td><b>${esc(r.name)}</b></td><td>${esc(r.type)}</td><td>${what(r)}</td>
+    <td>${chip(r.status, r.status === '승인' ? 'ok' : r.status === '반려' ? 'bad' : r.status === '취소' ? '' : 'warn')}${r.decided_by || r.cancelled_by ? `<div class="small muted">${esc(r.cancelled_by || r.decided_by)}</div>` : ''}</td>
+    <td class="nw">${r.status === '대기' ? `<button class="btn btn-p" data-act="lv-ok" data-id="${r.id}"${r.days > 1 ? ` data-confirm="${esc(r.name)} · ${esc(r.summary)} 전체를 승인할까요?"` : ''}>승인</button> <button class="btn btn-d" data-act="lv-no" data-id="${r.id}">반려</button>`
+      : r.status === '승인' ? `<button class="btn" data-act="lv-cancel" data-id="${r.id}" data-confirm="${esc(r.name)} · ${esc(r.summary)} 휴가를 취소할까요? 잔여가 돌아오고 본인에게 알립니다(마감된 주는 제외).">취소</button>` : '<span class="small muted">-</span>'}</td></tr>`).join('')
     || '<tr><td colspan="6" class="muted">이 달 신청이 없습니다.</td></tr>';
   const f = (k, n, v) => `<button class="chipbtn ${st.lvStatus === k ? 'on' : ''}" data-act="lv-filter" data-v="${k}" aria-pressed="${st.lvStatus === k}">${n} <span class="chk-n">${v}</span></button>`;
   return `<div class="row mb"><button class="btn" data-act="lv-month" data-d="-1" aria-label="이전 달">‹</button><b id="lv-range">${m.slice(0, 4)}년 ${+m.slice(5, 7)}월</b><button class="btn" data-act="lv-month" data-d="1" aria-label="다음 달">›</button><button class="btn" data-act="lv-month" data-d="0">이번 달</button>
       <span class="small muted">전체 대기 ${L.pending_total}건(기간 무관)</span></div>
-    <div class="chips mb" role="group" aria-label="상태">${f('all', '전체', all.length)}${f('대기', '대기', cnt('대기'))}${f('승인', '승인', cnt('승인'))}${f('반려', '반려', cnt('반려'))}</div>
+    <div class="chips mb" role="group" aria-label="상태">${f('all', '전체', all.length)}${f('대기', '대기', cnt('대기'))}${f('승인', '승인', cnt('승인'))}${f('반려', '반려', cnt('반려'))}${f('취소', '취소', cnt('취소'))}</div>
     <section class="pane scroll"><table class="dtbl"><thead><tr><th>휴가일</th><th>직원</th><th>구분</th><th>내용</th><th>상태</th><th>처리</th></tr></thead><tbody>${rows}</tbody></table>
      <div class="small muted mt">승인하면 연차·보상휴가 잔여에서 차감됩니다. 대기 건이 먼저, 그다음 날짜순입니다.</div>${pager(st.page, pages, 'chk-page')}</section>`;
 }
@@ -117,6 +120,7 @@ export async function act(a, el) {
   else if (a === 'ot-no') await post(`/admin/ot-requests/${id}/reject`);
   else if (a === 'lv-ok') await post(`/admin/leaves/${id}/approve`);
   else if (a === 'lv-no') await post(`/admin/leaves/${id}/reject`);
+  else if (a === 'lv-cancel') await post(`/admin/leaves/${id}/cancel`);
   else return false;
   toast('처리했습니다.');
 }

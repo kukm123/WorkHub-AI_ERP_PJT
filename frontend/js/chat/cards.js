@@ -8,6 +8,7 @@ import { posOptions } from '../core/positions.js';
 import { chip, esc, meters } from '../core/util.js';
 import { CMDS } from './cmddefs.js';
 import { fileCard, selCard } from './mydocs.js';
+import { cardHtml as entryCard } from './entry.js';
 
 export const KIND = { in: '출근', out: '퇴근', field: '외근', dirIn: '직출근', dirOut: '직퇴근' };
 
@@ -82,9 +83,22 @@ export function html(m) {
         <div class="row mt">${c.state === 'sent' ? `${chip('정정 요청함', 'ok')} ${chip('관리자 확인 대기', 'warn')}` : c.state === 'cancel' ? chip('취소함')
           : `<button class="btn btn-p" data-act="chat-fix" data-do="send" data-mid="${m.id}">정정 요청</button><button class="btn" data-act="chat-fix" data-do="cancel" data-mid="${m.id}">취소</button>`}</div></div>`;
     }
-    case 'leave':
-      return `<div class="card"><div class="card-k">휴가 신청</div><div class="bold">${esc(c.kind)} · ${md(c.date)} · ${c.half === 'am' ? '오전반차(4h)' : c.half === 'pm' ? '오후반차(4h)' : '종일(8h)'}</div>
-        <div class="mt">${chip('승인 대기', 'warn')}</div><div class="small muted mt">관리자가 승인하면 잔여에서 차감됩니다. 연차 잔여 ${c.annual_left.toFixed(2)}일${c.annual_debt ? ' (선사용 ' + c.annual_debt + '일, 다음 부여에서 상계)' : ''} · 보상휴가 잔여 ${c.comp_balance.toFixed(1)}시간</div></div>`;
+    case 'leave': {
+      if (!c.items) {           // v4.97 이전 카드(저장된 대화)
+        return `<div class="card"><div class="card-k">휴가 신청</div><div class="bold">${esc(c.kind)} · ${md(c.date)} · ${c.half === 'am' ? '오전반차' : c.half === 'pm' ? '오후반차' : '종일'}</div>
+        <div class="mt">${chip('승인 대기', 'warn')}</div><div class="small muted mt">연차 잔여 ${(c.annual_left ?? 0).toFixed(2)}일 · 보상휴가 잔여 ${(c.comp_balance ?? 0).toFixed(1)}시간</div></div>`;
+      }
+      // v4.98 날짜별 내역 · 지금 잔여 → 승인 뒤 잔여 · [신청 취소]
+      const b = c.balance, u = b.unit, f = x => (Math.round(x * 100) / 100).toString();
+      const days = c.items.length > 1 ? `<div class="small mt" style="line-height:1.6">${c.items.map(i => `<div class="tabular">${md(i.date)} ${esc(i.label)}</div>`).join('')}</div>` : '';
+      const st = c.state === 'cancel' ? chip('취소함') + (c.cancelNote ? ` <span class="small muted">${esc(c.cancelNote)}</span>` : '')
+        : `${chip('승인 대기', 'warn')} <button class="btn tiny" data-act="chat-lvcancel" data-mid="${m.id}" data-confirm="${esc(c.summary)} 신청을 취소할까요?">신청 취소</button>`;
+      return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">휴가 신청</div><div class="bold">${esc(c.summary)}</div>${days}
+        <div class="small mt lv-bal" style="line-height:1.6">${esc(b.type)} 잔여 <b>${f(b.now)}${u}</b>${b.pending ? ` · 대기 중 다른 신청 ${f(b.pending)}${u}` : ''} · 이번 신청 <b>${f(b.this)}${u}</b><br>
+          → 모두 승인되면 잔여 <b class="${b.after < 0 ? 'bad-t' : ''}">${f(b.after)}${u}</b>${b.after < 0 && b.type === '연차' ? ' (선사용 · 다음 부여에서 상계)' : ''}</div>
+        <div class="row mt" style="align-items:center">${st}</div>
+        <div class="small muted mt">관리자가 승인하면 잔여에서 차감되고, 승인·반려되면 여기 my AI 로 알려 드립니다. 승인 뒤에도 오늘 이후 날짜는 취소할 수 있습니다.</div></div>`;
+    }
     case 'ot':
       return `<div class="card"><div class="card-k">연장근무 신청</div><div class="bold">${md(c.date)} ${c.from}~${c.to}</div>
         <div class="mt">${chip('승인 대기', 'warn')}</div><div class="small muted mt">관리자가 승인하면 외근일의 초과로 인정됩니다. 일반 근무일은 실제 근무 기록으로 산정됩니다.</div></div>`;
@@ -106,7 +120,8 @@ export function html(m) {
     case 'proposal': {
       const line = esc(c.command + (c.args ? ' ' + c.args : ''));
       const d = c.detail;
-      const diff = d ? `<div class="small mt" style="line-height:1.6">${d.scope === 'company' ? chip('회사 기본값', 'warn') + ' ' : ''}${d.changed ? '' : '<span class="muted">바뀌는 내용이 없습니다.</span>'}
+      const diff = d?.leave ? `<div class="small mt" style="line-height:1.6">${(d.before || []).map(x => `<div class="muted">${esc(x)}</div>`).join('')}${(d.after || []).map(x => `<div><b>${esc(x)}</b></div>`).join('')}</div>`
+        : d ? `<div class="small mt" style="line-height:1.6">${d.scope === 'company' ? chip('회사 기본값', 'warn') + ' ' : ''}${d.changed ? '' : '<span class="muted">바뀌는 내용이 없습니다.</span>'}
         ${(d.after || []).map((a, i) => (d.before?.[i] && d.before[i] !== a ? `<div><span class="muted" style="text-decoration:line-through">${esc(d.before[i])}</span><br>→ <b>${esc(a)}</b></div>` : `<div class="muted">${esc(a)}</div>`)).join('')}</div>` : '';
       return `<div class="card"><div class="card-k">my AI 제안 · 아직 실행되지 않았습니다</div><div class="bold">${esc(c.summary)}</div>${diff}<div class="small muted tabular mt">${line}</div>
         <div class="row mt">${c.state === 'run' ? chip('실행함', 'ok') : c.state === 'cancel' ? chip('취소함') : m.demo ? `<button class="btn btn-p" disabled>실행</button><button class="btn" disabled>취소</button>` : `<button class="btn btn-p" data-act="chat-prop" data-do="run" data-mid="${m.id}">실행</button><button class="btn" data-act="chat-prop" data-do="cancel" data-mid="${m.id}">취소</button>`}</div></div>`;
@@ -153,6 +168,7 @@ export function html(m) {
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">명령어</div><div class="col small">${CMDS.map(c2 => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><b style="min-width:4rem">${c2[0]}</b><span class="muted">${esc(c2[1])}${c2[2] ? '' : ' ' + chip('예정', 'warn')}</span></div>`).join('')}</div>
         <div class="muted small mt">입력창에 / 를 치면 명령어가 나오고 Tab 으로 자동완성됩니다. 명령어 없이 말로 요청하면 AI가 이해해 명령을 제안하고, [실행]을 눌러야 처리됩니다. 근태·휴가와 무관한 질문은 웹을 검색해 원인 분석과 대응 방안을 알려 드립니다(한 사람당 하루 입력 200만·출력 100만 토큰, 둘 중 하나라도 모두 쓰면 일반 챗봇으로 전환).</div></div>`;
     case 'brief': return briefCard(c.data || {});    // v4.83 오늘 안내(그날 첫 화면)
+    case 'entry': return entryCard(m);                         // v4.96 일정·투두 등록 양식([입력][수정][취소])
     case 'work': return workCard(c.data || {}, m.id, c.map);   // v4.91 근무 기록(오늘·이번 주·이번 달) 시계열 카드
     case 'myfile': return fileCard(m);          // 내 문서(OCR → md → 300자 요약)
     case 'selsum': return selCard(c);           // 범위 지정 요약
@@ -160,8 +176,8 @@ export function html(m) {
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">사용 방법 예시</div><div class="col small">
         <div><b>출퇴근</b> <span class="muted">/출근 · /퇴근 · /직출근 · /직퇴근</span></div>
         <div class="mt"><b>자동 출퇴근</b> <span class="muted">/자동출퇴근 · 말로: 자동 출퇴근 켜줘 · 나는 8시 30분부터 10분마다 확인해줘 · 거래처에서는 자동 출근하지 마</span></div>
-        <div class="mt"><b>휴가</b> <span class="muted">/연차 12/24 · /오전반차 12/28 · /오후반차 내일</span></div>
-        <div class="muted">보상휴가는 뒤에 보상. 예: /연차 12/24 보상 · /오전반차 내일 보상</div>
+        <div class="mt"><b>휴가</b> <span class="muted">/연차 12/24 · /오전반차 12/28 · /오후반차 내일 · 여러 날 /연차 12/23 오후 ~ 12/26 오전</span></div>
+        <div class="muted">보상휴가는 뒤에 보상(예: /연차 12/24 보상), 30분 단위는 /보상휴가 12/24 1.5시간 늦게출근. 신청 카드의 [신청 취소]로 취소</div>
         <div class="mt"><b>연장</b> <span class="muted">/연장 2 · /연장 12/2 4시간 · /연장 18:00~21:00</span></div>
         <div class="mt"><b>경비</b> ${chip('예정', 'warn')} <span class="muted">결재 문자를 모아 두고, 리스트에서 체크한 항목만 최종 경비로 전환. 영수증은 선택</span></div>
       </div>

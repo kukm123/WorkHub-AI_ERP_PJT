@@ -64,7 +64,7 @@ export function html(open) {
   const reqs = ot.slice(0, 3).map(r => `<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span>${md(r.date)} 연장 ${r.from}~${r.to}</span>${chip(r.status, r.status === '승인' ? 'ok' : r.status === '반려' ? 'bad' : 'warn')}</div>`).join('')
     + lv.slice(-3).reverse().map(l => {
       const stt = l.status || '승인';
-      return `<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span>${md(l.date)} ${esc(leaveName(l))}</span>${chip(stt === '대기' ? '대기' : stt, stt === '승인' ? 'ok' : stt === '반려' ? 'bad' : 'warn')}</div>`;
+      return `<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span>${md(l.date)} ${esc(leaveName(l))}</span>${chip(stt === '대기' ? '대기' : stt, stt === '승인' ? 'ok' : stt === '반려' ? 'bad' : stt === '취소' ? '' : 'warn')}</div>`;
     }).join('');
   return `<aside class="m-right ${open ? 'open' : ''}" aria-label="정보">
     ${sec('오늘 근태', `<div class="cols3 tc"><div><div class="small muted">출근</div><div class="bold tabular">${inText}</div></div><div><div class="small muted">퇴근</div><div class="bold tabular">${outs.length ? hm(outs.at(-1).t) : '-'}</div></div><div><div class="small muted">근무</div><div class="bold tabular">${worked}</div></div></div>

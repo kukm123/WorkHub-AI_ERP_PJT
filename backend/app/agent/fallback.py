@@ -119,9 +119,9 @@ def reply(text: str, today: str, state: dict | None = None) -> dict:
         return {"reply": "휴가와 연장근무는 하나씩 신청해 주세요. 예: '모레 연차' 다음에 '내일 연장 2시간'.", "proposal": None}
     if leave:
         if CHANGE_WORD.search(t) or ASK_WORD.search(t):     # 조회·변경·확인 질문에는 신청을 제안하지 않는다
-            return {"reply": "휴가 잔여·신청 내역 확인과 취소·변경은 [근태] 화면에서 할 수 있어요. 신청은 '내일 연차'처럼 말해 주세요.", "proposal": None}
+            return {"reply": "휴가 잔여·신청 내역은 [캘린더근태] 화면에서 볼 수 있고, 취소는 신청 카드나 휴가 내역의 [취소] 버튼으로 해요. 신청은 '내일 연차'처럼 말해 주세요.", "proposal": None}
         if len(re.findall(r"\d{1,2}\s*[/월]\s*\d{1,2}|\d{4}-\d{1,2}-\d{1,2}", t)) > 1:
-            return {"reply": "휴가는 하루씩 신청해 주세요. 예: '12/24 연차'", "proposal": None}
+            return {"reply": "여러 날 휴가는 '/연차 12/23 오후 ~ 12/26 오전'처럼 입력해 주세요(첫날 오후반차·끝날 오전반차는 선택, 보상휴가는 끝에 '보상').", "proposal": None}
         half = "반차" in t
         d = _date(t, today)
         if not d:

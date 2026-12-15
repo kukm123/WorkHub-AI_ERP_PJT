@@ -89,6 +89,12 @@ def add_events(ctx, user: dict, evs: list) -> list:
         raise bad_request("일정이 없습니다.")
     if len(evs) > 400:
         raise bad_request("한 번에 400일까지 등록할 수 있습니다.")
+    from app.services.entry_service import room_clash      # v4.96 회의실 중복은 서버도 막는다(예전엔 화면만 검사)
+    rows = [_ev_row(ev) for ev in evs]
+    for room in {r["room"] for r in rows if r["room"]}:
+        msg = room_clash(ctx, [r for r in rows if r["room"] == room], room)
+        if msg:
+            raise AppError(409, "room_taken", msg)
     out = []
     with ctx.repo.atomic():
         for ev in evs:

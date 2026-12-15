@@ -3,7 +3,7 @@
 일반 질문(시스템 밖)은 웹 검색 도구만 쓰는 별도 호출로 처리한다(회사 데이터에 접근하는 도구 없음).
 구현 시점: Phase 6
 """
-PROPOSABLE = ("/출근", "/퇴근", "/직출근", "/직퇴근", "/외근", "/퇴근정정", "/연차", "/오전반차", "/오후반차", "/연장", "/자동출퇴근")
+PROPOSABLE = ("/출근", "/퇴근", "/직출근", "/직퇴근", "/외근", "/퇴근정정", "/연차", "/오전반차", "/오후반차", "/보상휴가", "/연장", "/자동출퇴근")
 NO_ARGS = ("/출근", "/퇴근", "/직출근", "/직퇴근", "/외근", "/퇴근정정")
 
 TOOLS = [{
@@ -15,6 +15,8 @@ TOOLS = [{
         "properties": {
             "command": {"type": "string", "enum": list(PROPOSABLE), "description": "제안할 명령"},
             "args": {"type": "string", "description": "명령 인자. /연차·/오전반차·/오후반차: '날짜 [보상]' (날짜는 YYYY-MM-DD, M/D, 오늘, 내일, 모레). "
+                                                      "여러 날은 /연차 '시작 [오후] ~ 끝 [오전] [보상]'(예: 2026-12-23 오후 ~ 2026-12-26 오전 = 첫날 오후반차, 사이 종일, 끝날 오전반차). "
+                                                      "/보상휴가: '날짜 N시간 [늦게출근|일찍퇴근]' 30분 단위 시간 사용(예: 2026-12-02 1.5시간 늦게출근, 기본 일찍퇴근). "
                                                       "/연장: '[날짜] 시간' 또는 '[날짜] HH:MM~HH:MM'(예: 2026-12-02 2). "
                                                       "/자동출퇴근: 공백으로 구분한 설정 토큰(켜기 끄기 알림만 자동기록 알림켜기 알림끄기 거래처허용 거래처제외 기본값, "
                                                       "출근=시작~끝/간격, 퇴근=시작~끝/간격 — 시작·끝은 HH:MM 시각 또는 기준 시각 앞뒤 분 -30·0·+30, 간격은 5~30분, "
@@ -44,7 +46,40 @@ LOOKUP_TOOL = {
         "required": ["topic"],
     },
 }
-SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL]
+# v4.96 일정·투두 등록: 대화에서 알아낸 항목만 넣는다(모르는 항목은 비움). 서버가 검사해 빠진 항목(missing)이나 오류(error)를 돌려주면
+# 그것을 사용자에게 한두 개씩 묻고, 다 갖춰지면 화면에 등록 양식 카드가 뜬다. 저장은 사용자가 카드의 [입력]을 눌러야 된다.
+ENTRY_TOOL = {
+    "name": "propose_entry",
+    "description": "일정(캘린더) 또는 투두(할 일)를 등록하려는 요청에서 지금까지 대화로 알게 된 항목을 넘긴다. 저장하지 않는다. "
+                   "모르는 항목은 비워 두고 추측하지 말 것(제목은 요청 내용으로 짧게 지어도 됨). 사용자가 앞서 말한 값과 이번 답을 합쳐서 매번 전체를 다시 넘긴다. "
+                   "결과의 missing·error 를 보고 되묻고, ok 면 카드가 뜬 것이다.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "type": {"type": "string", "enum": ["schedule", "todo"]},
+            "title": {"type": "string", "description": "제목(짧게)"},
+            "date": {"type": "string", "description": "일정 시작일 또는 투두 날짜. YYYY-MM-DD(날짜표 참고)"},
+            "end_date": {"type": "string", "description": "일정이 여러 날이면 마지막 날 YYYY-MM-DD"},
+            "start_time": {"type": "string", "description": "일정 시작 HH:MM(정시·30분). 종일이면 비움"},
+            "end_time": {"type": "string", "description": "일정 끝 HH:MM. 말하지 않았으면 비움(서버가 1시간으로)"},
+            "all_day": {"type": "boolean", "description": "종일 일정"},
+            "scope": {"type": "string", "enum": ["내부", "외부"], "description": "일정 구분"},
+            "event_kind": {"type": "string", "enum": ["사내미팅", "거래처 미팅", "원격점검", "일반 미팅", "방문점검", "상주근무", "일반", "휴가", "기타"],
+                           "description": "일정 종류. 내부: 사내미팅·거래처 미팅·원격점검·일반·휴가·기타 / 외부: 일반 미팅·거래처 미팅·방문점검·일반·기타·상주근무"},
+            "client": {"type": "string", "description": "거래처(거래처 미팅·방문점검·원격점검·상주근무는 필수)"},
+            "room": {"type": "string", "description": "회의실: 10층 베란다·라라·그린룸·에어·탈건·휴게실, 11층 1호기·2호기, 세라젬룸"},
+            "people": {"type": "string", "description": "함께할 사람·팀"},
+            "vis": {"type": "string", "enum": ["전사", "내본부", "특정인", "개인(비공개)"], "description": "공개 범위(말 없으면 비움=전사)"},
+            "who": {"type": "string", "description": "공개 범위가 특정인일 때 대상"},
+            "detail": {"type": "string", "description": "상세 내용"},
+            "due": {"type": "string", "description": "투두 기한 YYYY-MM-DD(없으면 비움=당일)"},
+            "assignee": {"type": "string", "description": "투두를 다른 사람에게 지시·요청할 때 그 이름(본인 할 일이면 비움)"},
+            "wbs_hours": {"type": "number", "description": "투두의 표준 업무 시간(시간) 추정. 처음 한 번만 정하고 이후 바꾸지 않음"},
+        },
+        "required": ["type"],
+    },
+}
+SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL, ENTRY_TOOL]
 
 # 일반 질문 전용: Anthropic 서버 측 웹 검색(질문당 최대 4회). 회사 데이터에는 접근하지 않는다.
 # user_location: 날씨·교통처럼 지역이 필요한 검색이 미국 기준으로 나오지 않게 한국(국가·시간대만, 좌표 없음)

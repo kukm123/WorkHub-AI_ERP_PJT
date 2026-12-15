@@ -27,7 +27,7 @@ export function loaded() {
     schedule: mine ? A.cal.events : null,
     todo: A.todos,
     week: (A.week?.rows || []).map(r => ({ date: r.day, in: r.t_in || '', out: r.t_out || '', work_min: r.net || 0, ot_min: r.ot || 0, late_min: r.late || 0 })),
-    leave: (A.lv || []).map(l => ({ date: l.date, type: l.type === 'comp' ? '보상휴가' : '연차', hours: l.hours, status: l.status || '승인' })),
+    leave: (A.lv || []).map(l => ({ date: l.date, type: l.type === '보상휴가' || l.type === 'comp' ? '보상휴가' : '연차', hours: l.hours, status: l.status || '승인' })),
     leave_bal: A.bal ? { annual_left: A.bal.annual_left, comp_balance: A.bal.comp_balance } : null,
     ot: (A.ot || []).map(r => ({ date: r.date, time: `${r.from}~${r.to}`, status: r.status })),
   };
@@ -124,14 +124,14 @@ function calHtml() {
   const title = c.view === 'month' ? `${c.anchor.slice(0, 4)}년 ${+c.anchor.slice(5, 7)}월` : `${md(s)} ~ ${md(addDays(s, 13))}`;
   const cell = d => {
     const out = c.view === 'month' && monthOf(d) !== monthOf(c.anchor), wk = [0, 6].includes(dow(d));
-    const items = [...(lvBy[d] || []).filter(l => l.status !== '반려').map(l => `<div class="cal-i lv">${esc(leaveName(l))}${l.status === '대기' ? '(대기)' : ''}</div>`),
+    const items = [...(lvBy[d] || []).filter(l => l.status !== '반려' && l.status !== '취소').map(l => `<div class="cal-i lv">${esc(leaveName(l))}${l.status === '대기' ? '(대기)' : ''}</div>`),
       ...(otBy[d] || []).filter(r => r.status !== '반려').map(r => `<div class="cal-i ot">초과 ${esc(r.from)}${r.status === '대기' ? '(대기)' : ''}</div>`),
       ...(evBy[d] || []).map(x => `<div class="cal-i ev" title="${esc(x.title)}">${evMark(x) ? esc(evMark(x)) + ' ' : ''}${esc(x.title)}</div>`)];
     const shown = items.slice(0, c.view === 'month' ? 3 : 6), more = items.length - shown.length;
     return `<button class="cal-c ${out ? 'out' : ''} ${wk ? 'wk' : ''} ${d === today ? 'today' : ''} ${d === c.sel ? 'sel' : ''}" data-act="cal-sel" data-d="${d}" aria-label="${md(d)}" ${d === c.sel ? 'aria-current="date"' : ''}>
       <span class="cal-n">${+d.slice(8, 10)}</span>${shown.join('')}${more > 0 ? `<div class="cal-more">+${more}</div>` : ''}</button>`;
   };
-  const sd = c.sel, sEv = (evBy[sd] || []), sLv = lvBy[sd] || [], sOt = otBy[sd] || [];
+  const sd = c.sel, sEv = (evBy[sd] || []), sLv = (lvBy[sd] || []).filter(l => l.status !== '반려' && l.status !== '취소'), sOt = otBy[sd] || [];
   return `<section class="pane" id="cal-pane"><div class="row mb cal-head">
       <div class="bold grow">캘린더 ${isLocal() ? '<span class="chip warn" title="다른 기기·관리자에게 보이지 않음(서버 연동 예정)">이 기기만 저장</span>' : `<span class="chip" title="${esc(extName())}">${esc(extName())}</span>`}</div>
       <select id="cal-who" class="sel cal-who" aria-label="조직원"><option value="">내 일정</option>${(A.members || []).map(m => `<option value="${esc(m.id)}"${m.id === c.who ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}</select>
@@ -298,7 +298,8 @@ function weekHtml() {
   const lab = r => {
     const p = [];
     if (r.leave) p.push(r.leave_half === 'am' ? '오전반차' : r.leave_half === 'pm' ? '오후반차' : '휴가');
-    if (r.field) p.push('외근 인정'); else if (r.hol) p.push(r.net ? '휴일근무' : '휴일'); else if (r.open) p.push('미퇴근'); else if (r.net) p.push('근무');
+    if (r.field && w.regime_type === 'field') p.push('외근 인정');      // v4.95 1일분 자동 인정은 외근직만
+    else if (r.field) { p.push('외근'); if (r.open) p.push('미퇴근'); else if (r.net) p.push('근무'); } else if (r.hol) p.push(r.net ? '휴일근무' : '휴일'); else if (r.open) p.push('미퇴근'); else if (r.net) p.push('근무');
     if (r.late) p.push(`지각 ${r.late}분`);
     if (r.early) p.push(`조퇴 ${r.early}분`);
     return p.join(' · ') || '-';
@@ -378,12 +379,15 @@ function otHtml() {
 const nextWorkday = s => { let x = addDays(s, 1); while ([0, 6].includes(dow(x))) x = addDays(x, 1); return x; };
 function leaveHtml() {
   const b = A.bal, [qs, qe] = quarterRange(A.q), list = A.lv.filter(l => l.date >= qs && l.date <= qe).sort((x, y) => (x.date < y.date ? -1 : 1));
-  const sum = t => list.filter(l => l.type === t).reduce((a, l) => a + (t === '연차' ? l.hours / 8 : l.hours), 0);
+  const fr = l => l.frac ?? (l.hours >= 8 ? 1 : 0.5);
+  const sum = t => list.filter(l => l.type === t && !['반려', '취소'].includes(l.status)).reduce((a, l) => a + (t === '연차' ? fr(l) : l.hours), 0);
   const rows = list.map(l => {
     const stt = l.status || '승인';
-    return `<tr><td class="nw">${md(l.date)}</td><td>${chip(l.type, l.type === '연차' ? '' : 'ok')}</td><td>${esc(leaveName(l))}</td><td class="tabular">${l.hours}h</td><td>${chip(stt, stt === '승인' ? 'ok' : stt === '반려' ? 'bad' : 'warn')}</td></tr>`;
+    const cx = l.can_cancel ? ` <button class="btn tiny" data-act="leave-cancel" data-id="${esc(l.id)}" data-confirm="${esc(l.summary || md(l.date) + ' ' + leaveName(l))} 신청을 취소할까요?${l.group_days > 1 ? ' (같이 신청한 날 모두)' : ''}${stt === '승인' ? ' 승인된 휴가는 잔여가 돌아옵니다.' : ''}">취소</button>` : '';
+    return `<tr><td class="nw">${md(l.date)}</td><td>${chip(l.type, l.type === '연차' ? '' : 'ok')}</td><td>${esc(leaveName(l))}${l.group_days > 1 ? ` <span class="small muted">(${l.group_days}일 신청)</span>` : ''}</td><td class="tabular">${l.hours}h</td><td class="nw">${chip(stt, stt === '승인' ? 'ok' : stt === '반려' ? 'bad' : stt === '취소' ? '' : 'warn')}${cx}</td></tr>`;
   }).join('')
     || '<tr><td colspan="5" class="muted">이 분기 사용 내역이 없습니다.</td></tr>';
+  const dh = b.day_hours || 8, hf = x => (Math.round(x * 100) / 100).toString();
   const alots = b.annual_lots.map(l => `<tr><td class="nw">${l.date}</td><td>${esc(l.label)}</td><td>${l.days}일</td><td>${l.used}일</td><td>${l.left}일</td><td class="nw">${l.expire}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">부여 내역이 없습니다.</td></tr>';
   const clots = b.lots.map(l => `<tr><td class="nw">${l.date}</td><td>${l.hours}h</td><td>${l.used}h</td><td>${l.left}h</td><td class="nw">${l.expire}</td><td>${l.dead ? chip('소멸', 'bad') : chip('사용 가능', 'ok')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">적립 내역이 없습니다.</td></tr>';
   return `<section class="pane scroll att-leave"><div class="pane-h"><div class="bold">연차 · 보상휴가 사용 내역</div>
@@ -391,10 +395,14 @@ function leaveHtml() {
     <div class="small mb">연차 잔여 <b>${b.annual_left.toFixed(2)}일</b>${b.annual_debt ? ' ' + chip('선사용 ' + b.annual_debt + '일', 'warn') : ''} · 보상휴가 잔여 <b>${b.comp_balance.toFixed(2)}시간</b>
       <span class="muted"> · 이 분기 사용: 연차 ${sum('연차').toFixed(1)}일, 보상휴가 ${sum('보상휴가').toFixed(1)}시간</span></div>
     <table class="dtbl"><thead><tr><th>사용일</th><th>구분</th><th>내용</th><th>시간</th><th>상태</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="small muted mt">휴가를 신청하면 승인 대기입니다. 관리자가 승인하면 잔여에서 차감됩니다.</div>
-    <div class="pane-form mt"><div><label class="lbl" for="lv-d">휴가일</label><input id="lv-d" type="date" class="fld" value="${nextWorkday(A.day.date)}"></div>
+    <div class="small muted mt">휴가를 신청하면 승인 대기입니다. 관리자가 승인하면 잔여에서 차감되고, 승인·반려는 my AI 로 알려 드립니다. 1일 = ${hf(dh)}h(근로제도 기준), 반차 = ${hf(dh / 2)}h. 보상휴가는 30분 단위로도 쓸 수 있습니다.</div>
+    <div class="pane-form mt"><div><label class="lbl" for="lv-d">시작일</label><input id="lv-d" type="date" class="fld" value="${nextWorkday(A.day.date)}"></div>
+     <div><label class="lbl" for="lv-e">끝일 <span class="muted">(여러 날)</span></label><input id="lv-e" type="date" class="fld" value=""></div>
      <div><label class="lbl" for="lv-k">사용 구분</label><select id="lv-k" class="sel"><option>연차</option><option>보상휴가</option></select></div>
-     <div><label class="lbl" for="lv-h">시간</label><select id="lv-h" class="sel"><option value="full">종일(8h)</option><option value="am">오전반차(4h)</option><option value="pm">오후반차(4h)</option></select></div>
+     <div><label class="lbl" for="lv-h">첫날</label><select id="lv-h" class="sel"><option value="day">종일(${hf(dh)}h)</option><option value="am">오전반차(${hf(dh / 2)}h)</option><option value="pm">오후반차(${hf(dh / 2)}h)</option><option value="hours">시간 단위(보상휴가)</option></select></div>
+     <div><label class="lbl" for="lv-eh">끝날</label><select id="lv-eh" class="sel"><option value="day">종일</option><option value="am">오전반차</option></select></div>
+     <div><label class="lbl" for="lv-n">시간 <span class="muted">(30분 단위)</span></label><input id="lv-n" type="number" class="fld" min="0.5" step="0.5" max="${hf(dh - 0.5)}" value="1" style="width:6rem"></div>
+     <div><label class="lbl" for="lv-p">시간 위치</label><select id="lv-p" class="sel"><option value="end">일찍 퇴근</option><option value="start">출근 늦춤</option></select></div>
      <button class="btn btn-p" data-act="leave-add">휴가 등록</button></div>
     <details class="mt"><summary class="small bold" style="cursor:pointer">부여·적립·소멸 내역 보기</summary>
      <div class="small muted mt mb">연차는 입사일(또는 회계연도) 기준으로 자동 부여되고, 부여 후 ${b.annual_rules.carryYears}년간 오래된 것부터 씁니다. 입사 1년 미만은 월차입니다.</div>
@@ -500,8 +508,14 @@ export async function act(a, el) {
   else if (a === 'ot-add') {
     await post('/ot-requests', { date: val('ot-d'), start: hmVal('ot-f'), end: hmVal('ot-t'), reason: val('ot-r') }); A.otMonth = monthOf(val('ot-d')); toast('초과근무를 신청했습니다.');
   } else if (a === 'leave-add') {
-    const h = val('lv-h'), date = val('lv-d');
-    await post('/leaves', { date, type: val('lv-k'), hours: h === 'full' ? 8 : 4, half: h === 'full' ? null : h }); A.q = quarterOf(date); toast('휴가를 신청했습니다. 승인 대기입니다.');
+    const h = val('lv-h'), date = val('lv-d'), end = val('lv-e');
+    const body = h === 'hours' ? { date, type: val('lv-k'), unit: 'hours', hours: Number(val('lv-n')), pos: val('lv-p') }
+      : end && end !== date ? { date, end, type: val('lv-k'), part: h, end_part: val('lv-eh') } : { date, type: val('lv-k'), part: h };
+    const r = await post('/leaves', body), b = r.balance;
+    A.q = quarterOf(date); toast(`${r.summary} 신청 · 승인 대기. 모두 승인되면 ${b.type} 잔여 ${b.after}${b.unit}`);
+  } else if (a === 'leave-cancel') {
+    const r = await post(`/leaves/${el.dataset.id}/cancel`);
+    toast(`${r.summary} 취소했습니다.${r.kept ? ` 지난 ${r.kept}일은 관리자에게 요청하세요.` : ''}`);
   } else return false;
 }
 

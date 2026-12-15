@@ -58,3 +58,10 @@ def leave_approve(lid: str, ctx=Depends(get_ctx), admin=Depends(manager)):
 @router.post("/leaves/{lid}/reject")
 def leave_reject(lid: str, ctx=Depends(get_ctx), admin=Depends(manager)):
     return lv.decide_leave(ctx, admin, lid, False)
+
+
+@router.post("/leaves/{lid}/cancel")
+def leave_cancel(lid: str, ctx=Depends(get_ctx), admin=Depends(manager)):
+    """관리자 취소: 마감 전이면 지난 날짜의 승인 휴가도 취소(원장 복원)."""
+    from app.services import leave_request as lr
+    return lr.cancel(ctx, admin, lid, as_admin=True)

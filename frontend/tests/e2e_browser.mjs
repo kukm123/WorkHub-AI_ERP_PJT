@@ -90,15 +90,17 @@ await click('[data-act="chat-ask"][data-do="yes"]');
 t = await text(); ok(t.includes('직퇴근하셨습니다') && t.includes('관리자 확인 대기') && t.includes('오늘 근태 요약'), '직퇴근 기록 → 확인대기 안내 + 오늘 근태 요약 카드');
 // 연차·반차·연장
 await type('/연차 12/24'); await enter();
-t = await text(); ok(t.includes('휴가 등록') && t.includes('연차') && t.includes('12/24(목)') && t.includes('등록 완료'), '/연차 12/24 → 등록 완료 카드');
+t = await text(); ok(t.includes('휴가 신청') && t.includes('연차') && t.includes('12/24(목)') && t.includes('승인 대기'), '/연차 12/24 → 휴가 신청(승인 대기) 카드');
 await type('/오전반차 12/28 보상'); await enter();
-t = await text(); ok(t.includes('보상휴가') && t.includes('오전반차(4h)') && t.includes('12/28(월)'), '/오전반차 12/28 보상 → 보상휴가 오전반차');
+t = await text(); ok(t.includes('12/28(월) 보상휴가 오전반차 (4시간)'), '/오전반차 12/28 보상 → 보상휴가 오전반차');
 await type('/반차 12/30'); await enter();
 ok((await text()).includes('반차는 오전·오후를 알려 주세요'), '/반차 는 오전·오후를 묻는다');
+await type('/연차 보상'); await enter();
+ok((await text()).includes('언제 쓰실지 날짜를 알려 주세요'), '/연차 날짜 없음 → 내일로 추측하지 않고 날짜를 묻는다');
 await type('/연차 내일'); await enter();                  // 2026-11-28 은 토요일
 ok((await text()).includes('⚠ 휴일(주말·공휴일)에는 휴가를 등록할 수 없습니다'), '주말에는 휴가 등록 불가(서버 안내)');
 await type('/연차 12/24'); await enter();
-ok((await text()).includes('⚠ 이미 휴가가 등록된 날입니다'), '같은 날 중복 휴가는 서버 메시지 안내');
+ok((await text()).includes('이미 휴가가 등록되어 있습니다'), '같은 날 중복 휴가는 서버 메시지 안내');
 await type('/연장 2'); await enter();
 t = await text(); ok(t.includes('연장근무 신청') && t.includes('19:00~21:00') && t.includes('승인 대기'), '/연장 2 → 퇴근 시각(19:00)부터 2시간 신청');
 await type('/연장 12/2 4시간'); await enter();
@@ -121,7 +123,7 @@ await type('12/29 연차 쓸게'); await enter();
 t = await text(); ok(t.includes('my AI 제안') && t.includes('/연차 2026-12-29') && t.includes('아직 실행되지 않았습니다'), '말로 요청 → 실행 전 제안 카드(날짜 계산)');
 ok(!(await ev(`document.querySelector('.m-right').innerText`)).includes('12/29(화) 연차'), '제안만으로는 휴가가 등록되지 않음');
 await click('[data-act="chat-prop"][data-do="run"]');
-t = await text(); ok(t.includes('실행함') && t.includes('휴가 등록') && t.includes('12/29(화)') && (await ev(`document.querySelector('.m-right').innerText`)).includes('12/29(화) 연차'), '[실행] → 휴가 등록, 제안 카드는 실행함');
+t = await text(); ok(t.includes('실행함') && t.includes('휴가 신청') && t.includes('12/29(화)') && (await ev(`document.querySelector('.m-right').innerText`)).includes('12/29(화) 연차'), '[실행] → 휴가 등록, 제안 카드는 실행함');
 await type('12/30 반차 쓸게'); await enter();
 ok((await text()).includes('오전반차인가요, 오후반차인가요?'), '말로 반차만 요청하면 일반 챗봇이 오전/오후를 되묻는다');
 await type('12/30 오전반차 쓸게'); await enter();
@@ -226,7 +228,7 @@ await click('[data-act="otm"][data-d="-1"]');
 ok((await text()).includes('11월 2026') && !(await text()).includes('배포 지원'), '초과근무 월 이동: 11월에는 12월 신청이 보이지 않음');
 // 연차·보상휴가 사용 내역: 분기 페이지네이션
 ok((await ev(`document.getElementById('lv-q').textContent`)) === '2026년 4분기', '사용 내역: 현재 분기(2026년 4분기)');
-ok(await ev(`[...document.querySelectorAll('#lv-h option')].map(o=>o.textContent).join('|')`) === '종일(8h)|오전반차(4h)|오후반차(4h)', '휴가 등록: 종일·오전반차·오후반차 선택');
+ok(await ev(`[...document.querySelectorAll('#lv-h option')].map(o=>o.textContent).join('|')`) === '종일(8h)|오전반차(4h)|오후반차(4h)|시간 단위(보상휴가)', '휴가 등록: 종일·오전반차·오후반차·시간 단위 선택');
 await ev(`(()=>{const set=(id,v)=>{const e=document.getElementById(id); e.value=v;}; set('lv-d','2026-12-10'); set('lv-k','연차'); set('lv-h','am');})()`);
 await click('[data-act="leave-add"]');
 t = await text(); ok(t.includes('12/10(목)') && t.includes('연차 오전반차') && t.includes('승인'), '오전반차 등록 → 분기 사용 내역에 "연차 오전반차 · 승인"');

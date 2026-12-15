@@ -18,7 +18,7 @@ TOPICS = ("punches", "week", "leave", "ot", "schedule", "todo", "expense")
 SERVER_TOPICS = ("punches", "week", "leave", "ot", "schedule", "todo")
 MAX_DAYS = 366
 MAX_WEEKS = 6
-LEAVE_NAME = {"annual": "연차", "comp": "보상휴가"}
+LEAVE_NAME = {"연차": "연차", "보상휴가": "보상휴가", "annual": "연차", "comp": "보상휴가"}
 DOW = "일월화수목금토"
 SHARE_HINT = "설정 › 내 계정 › 'my AI 서버 조회 허용'을 켜면 서버 기록(지난달·다음 달 포함)을 조회할 수 있습니다."
 LOCAL_NOTE = "서버 조회를 허용하지 않아 이 기기 화면에 불러온 자료만 보고 답합니다. " + SHARE_HINT
@@ -114,9 +114,10 @@ def _week(ctx, user, a, b, today):
 def _leave(ctx, user, a, b, today):
     bal = lv.balance(ctx, user, today)
     rows = [{"date": _day(l["date"]), "type": LEAVE_NAME.get(l.get("type"), l.get("type") or "휴가"), "hours": l["hours"],
-             **({"half": "오전" if l["half"] == "am" else "오후"} if l.get("half") else {}), "status": l.get("status", "승인")}
+             **({"half": "오전" if l["half"] == "am" else "오후"} if l.get("half") else {}), "what": l.get("label"), "status": l.get("status", "승인"),
+             **({"can_cancel": True} if l.get("can_cancel") else {})}
             for l in lv.my_leaves(ctx, user["id"]) if a <= l["date"] <= b]
-    return {"annual_left_days": bal["annual_left"], "comp_left_hours": bal["comp_balance"], "leaves": rows}
+    return {"annual_left_days": bal["annual_left"], "comp_left_hours": bal["comp_balance"], "day_hours": bal["day_hours"], "leaves": rows}
 
 
 def _ot(ctx, user, a, b):

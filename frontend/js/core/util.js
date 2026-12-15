@@ -5,7 +5,8 @@
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const won = n => '₩' + Math.round(n).toLocaleString('ko-KR');
 export const meters = m => (m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m) + 'm');
-export const leaveName = l => (l.hours >= 8 ? l.type : `${l.type} ${l.half === 'am' ? '오전반차' : l.half === 'pm' ? '오후반차' : '반차'}`);
+export const leaveName = l => (l.unit === 'hours' ? `${l.type} ${l.label || l.hours + '시간'}` : l.unit === 'day' || (!l.unit && l.hours >= 8) ? l.type
+  : `${l.type} ${l.half === 'am' || l.unit === 'am' ? '오전반차' : l.half === 'pm' || l.unit === 'pm' ? '오후반차' : '반차'}`);   // v4.98 unit(day|am|pm|hours)
 export const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
 /** PJT 표시 이름 '[구분] 프로젝트명'(v4.56, HTML 이스케이프 포함). 구분이 없는 예전 PJT 는 이름만 */
 export const pjtTitle = p => (p?.kind ? `<span class="pk-tag">[${esc(p.kind)}]</span> ` : '') + esc(p?.name);

@@ -10,6 +10,7 @@ from app.domain.dates import add_days, dow_of
 from app.domain.settlement import settle_week
 from app.errors import bad_request, conflict, not_found
 from app.services import leave_accrual_service as acc
+from app.services import leave_ot_service as lv
 from app.services.attendance_service import calc_week
 from app.services.settings_service import load_cfg
 
@@ -33,7 +34,7 @@ def overview(ctx, mon, actor=None):
         w = calc_week(ctx, cfg, u, mon)
         w.pop("rows"), w.pop("ots")
         rows.append({"uid": u["id"], "name": u["name"], "regime": _regime_name(cfg, u), **w,
-                     "closed": ctx.repo.get("weeks", f"{u['id']}_{mon}")})
+                     "closed": ctx.repo.get("weeks", f"{u['id']}_{mon}"), "pending": lv.pending_in_week(ctx, u["id"], mon)})
     return {"mon": mon, "closable": over, "rows": rows}
 
 
@@ -54,6 +55,10 @@ def close_week(ctx, admin, uid, mon) -> dict:
         done = ctx.repo.get("weeks", key)
         if done:
             return {"created": False, "week": done}
+        pend = lv.pending_in_week(ctx, uid, mon)                # v4.97 대기 건이 남은 채 마감하면 영영 승인·반영할 수 없다
+        if pend["leaves"] or pend["ot"]:
+            raise conflict(f"{user['name']}님의 이 주에 승인 대기 중인 휴가 {pend['leaves']}건·초과근무 {pend['ot']}건이 있습니다. "
+                           "먼저 승인 또는 반려하세요.", "pending_requests")
         w = calc_week(ctx, cfg, user, mon)
         s = settle_week(cfg, w)
         doc = ctx.repo.put("weeks", key, {"uid": uid, "mon": mon, "mode": s["mode"], "wh": round(s["wh"], 4),
@@ -70,14 +75,18 @@ def close_week(ctx, admin, uid, mon) -> dict:
 
 def close_all(ctx, admin, mon) -> dict:
     _check_mon(ctx, mon)
-    n, sc = 0, scope_uids(ctx, admin)
+    n, sc, skipped = 0, scope_uids(ctx, admin), []
     for u in ctx.repo.find("users", {"status": "active"}):
         if sc is not None and u["id"] not in sc:
             continue
+        p = lv.pending_in_week(ctx, u["id"], mon)
+        if (p["leaves"] or p["ot"]) and not ctx.repo.get("weeks", f"{u['id']}_{mon}"):   # v4.97 대기 건이 있는 사람은 건너뛴다
+            skipped.append(u["name"])
+            continue
         if close_week(ctx, admin, u["id"], mon)["created"]:
             n += 1
-    record(ctx, admin, "주간 일괄 마감", None, f"{mon} · {n}명")
-    return {"mon": mon, "closed": n}
+    record(ctx, admin, "주간 일괄 마감", None, f"{mon} · {n}명" + (f" · 대기 건으로 {len(skipped)}명 제외" if skipped else ""))
+    return {"mon": mon, "closed": n, "skipped": skipped}
 
 
 def payroll(ctx, month, actor=None):

@@ -50,7 +50,7 @@ def _week_values(ctx, cfg, u, mon) -> dict:
     w = calc_week(ctx, cfg, u, mon)
     rows = w["rows"]
     return {"work_hours": w["worked"] / 60, "ot_hours": w["ot_min"] / 60, "present_days": float(sum(1 for r in rows if r["net"] > 0)),
-            "leave_days": sum(r.get("leave_hours", 0) for r in rows) / 8, "late_min": float(w["late_min"])}
+            "leave_days": sum(r.get("leave_frac", r.get("leave_hours", 0) / 8) for r in rows), "late_min": float(w["late_min"])}
 
 
 def _units(ctx, user, f, t, group_by):

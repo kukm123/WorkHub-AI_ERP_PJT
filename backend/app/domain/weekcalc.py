@@ -9,7 +9,7 @@ import math
 
 from app.domain.dates import add_days, dow_of, tmin
 from app.domain.regime import pay_mode_of, regime_of, wage_of, weekly_target
-from app.domain.worktime import day_info, norm_leaves
+from app.domain.worktime import day_info, leave_frac, norm_leaves
 
 
 def is_hol_day(cfg, day: str) -> bool:
@@ -28,7 +28,7 @@ def week_calc(cfg, hr, mon: str, punches: list, otreqs: list, leaves) -> dict:
     rg = regime_of(cfg, hr)
     lm = norm_leaves(leaves)
     days = [add_days(mon, i) for i in range(7)]
-    weight = sum(1 - min(lm.get(d, {}).get("hours", 0), 8) / 8 for d in days if 1 <= dow_of(d) <= 5 and d not in cfg["holidays"])
+    weight = sum(1 - leave_frac(lm.get(d, {})) for d in days if 1 <= dow_of(d) <= 5 and d not in cfg["holidays"])   # v4.98 근로제도 1일 기준 비중
     sched = int(round(weekly_target(cfg, rg) * 60 * weight / 5))
     acc = worked = 0
     ot_segs, rows = [], []
@@ -53,9 +53,9 @@ def week_calc(cfg, hr, mon: str, punches: list, otreqs: list, leaves) -> dict:
             ot_segs.append({"day": d, "s": a, "e": b})
             ot_min += b - a
         l = lm.get(d, {})
-        half = None if l.get("hours", 0) >= 8 else ("am" if l.get("am") else "pm" if l.get("pm") else None)
+        half = None if leave_frac(l) >= 1 else ("am" if l.get("am") else "pm" if l.get("pm") else None)
         rows.append({"day": d, "net": di["net"], "reg": reg, "ot": ot_min, "field": di["field"], "open": di["open"],
-                     "hol": is_hol_day(cfg, d), "leave": d in lm, "leave_hours": l.get("hours", 0), "leave_half": half,
+                     "hol": is_hol_day(cfg, d), "leave": d in lm, "leave_hours": l.get("hours", 0), "leave_half": half, "leave_frac": leave_frac(l),
                      "late": di["late"], "early": di["early"], "t_in": di.get("t_in"), "t_out": di.get("t_out")})
     ots = []
     for o in ot_segs:

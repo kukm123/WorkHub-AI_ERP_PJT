@@ -81,7 +81,7 @@ def test_briefing_today_leave_schedule_todo_pjt_v483(client, auth, ctx):
     client.post("/calendar/events", json={"events": [{"date": today, "time": "14:00", "end": "15:00", "title": "고객 미팅", "client": "대성건설"},
                                                      {"date": today, "title": "보고서 마감", "allDay": True}]}, headers=me)
     client.post("/todos", json={"title": "오늘 할 일", "due": today}, headers=me)
-    ctx.repo.add("leaves", {"uid": "u_me", "date": today, "type": "annual", "hours": 4, "half": "pm", "status": "승인"}, prefix="lv_")
+    ctx.repo.add("leaves", {"uid": "u_me", "date": today, "type": "연차", "hours": 4, "half": "pm", "status": "승인"}, prefix="lv_")
     b = client.get("/me/briefing", headers=me).json()
     assert b["date"] == today and b["name"] == "김서연" and b["rank"] == "차장"
     assert b["leaves"][0]["label"] == "오후 반차" and b["leaves"][0]["time"] == "13:00 퇴근 · 13:00~19:00 휴가" and not b["off"]   # 시차 근무(10~19, 휴게 13시)
@@ -91,6 +91,6 @@ def test_briefing_today_leave_schedule_todo_pjt_v483(client, auth, ctx):
     p = next(x for x in b["pjts"] if x["code"] == "PJT-2026-014")
     assert p["role"] == "PM" and p["approvals"] >= 1 and "pct" in p                                         # PM: 발주 승인 대기
     assert all(not x["title"].startswith("[구축] 사내 포털") for x in b["pjts"])                              # 완료 PJT 제외
-    ctx.repo.add("leaves", {"uid": "u_jh", "date": today, "type": "comp", "hours": 8, "half": None, "status": "승인"}, prefix="lv_")
+    ctx.repo.add("leaves", {"uid": "u_jh", "date": today, "type": "보상휴가", "hours": 8, "half": None, "status": "승인"}, prefix="lv_")
     j = client.get("/me/briefing", headers=auth("u_jh")).json()
     assert j["off"] and j["leaves"][0]["label"] == "보상휴가(종일)"

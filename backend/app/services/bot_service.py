@@ -21,7 +21,7 @@ from app.errors import bad_request
 from app.services import analysis_service
 from app.services import attendance_service as att
 from app.services import leave_ot_service as lv
-from app.services import my_info
+from app.services import entry_service, my_info
 
 GENERAL_MAX_TOKENS = 2500
 
@@ -109,7 +109,7 @@ def _region(ctx, user) -> str:
 
 def _enrich(ctx, user, proposal):
     """/자동출퇴근 제안: 서버가 인자를 미리 검사하고 바뀌기 전 → 후를 붙인다. 잘못된 인자면 (None, 안내문)."""
-    if not proposal or proposal["command"] != "/자동출퇴근" or not proposal["args"]:
+    if not proposal or proposal.get("command") != "/자동출퇴근" or not proposal.get("args"):
         return proposal, None
     try:
         pv = auto_punch_service.preview(ctx, user, proposal["args"])
@@ -282,7 +282,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today):
                     yield ev
             else:
                 yield ev
-        if not any(c.get("name") == "lookup_my_info" for c in calls):
+        if not any(c.get("name") in ("lookup_my_info", "propose_entry") for c in calls):
             return
         if text.strip():
             yield {"type": "text", "text": "\n\n"}
@@ -293,6 +293,11 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today):
         for i, c in enumerate(calls):
             if c.get("name") == "lookup_my_info":
                 out = my_info.lookup(ctx, user, c.get("input") or {}, local, today)
+            elif c.get("name") == "propose_entry":                    # v4.96 일정·투두 등록: 다 갖춰지면 양식 카드, 아니면 되묻게
+                r = entry_service.propose(ctx, user, c.get("input") or {}, today)
+                if r.get("entry"):
+                    yield {"type": "entry", "entry": r["entry"]}
+                out = entry_service.tool_result(r)
             elif c.get("name") == "propose_command":
                 out = {"ok": True, "note": "제안으로 접수됨. 사용자가 [실행]을 눌러야 처리됩니다."}
             else:
@@ -450,6 +455,8 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
                 yield ev
             elif ev["type"] == "tool" and ev["name"] == "propose_command":
                 proposal = guard.clean_proposal(ev)
+            elif ev["type"] == "entry":                                # v4.96 일정·투두 등록 양식(저장은 사용자가 [입력])
+                proposal = {"entry": ev["entry"], "summary": entry_service.summary(ev["entry"])}
     except AIError as e:
         _ai_fail(ctx, uid, (used[-1] if used else ai), "답변", e)
         if not emitted:
@@ -540,7 +547,7 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
         yield {"type": "text", "text": ("\n\n" if emitted else "") + bad}
         emitted = True
     if not emitted:
-        yield {"type": "text", "text": (f"{proposal['summary']} — 아래 [실행]을 눌러 주세요." if proposal else "응답을 만들지 못했어요. 다시 말씀해 주세요.")}
+        yield {"type": "text", "text": (f"{proposal['summary']} — 아래 [{'입력' if proposal.get('entry') else '실행'}]을 눌러 주세요." if proposal else "응답을 만들지 못했어요. 다시 말씀해 주세요.")}
     if proposal:
         yield {"type": "proposal", "proposal": proposal}
     yield done(route)

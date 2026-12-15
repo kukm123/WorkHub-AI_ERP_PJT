@@ -16,6 +16,7 @@ import * as cmd from '../chat/commands.js';
 import { close as closeDemo, confirmExp, modalHtml as demoModal, replay as replayDemo, scrollDemo, slipAct, toggleExp } from '../chat/demo.js';
 import * as input from '../chat/input.js';
 import * as M from '../chat/messages.js';
+import * as entry from '../chat/entry.js';
 import * as panel from '../chat/panel.js';
 import * as dm from '../chat/dm.js';
 import * as records from '../chat/records.js';
@@ -176,6 +177,13 @@ function task(fn) {
   return false;
 }
 
+/** AI 에 보내는 오늘 대화 이력(최근 10개). v4.96 입력 전인 일정·투두 등록 양식도 한 줄로 넣어 '3시로 바꿔'처럼 말로 고칠 수 있게 한다. */
+function chatHistory() {
+  return M.todayList().filter(m => (m.kind === 'text' && !m.demo && !m.streaming && !(m.who === 'me' && m.text.startsWith('/')))
+    || (m.kind === 'card' && m.card?.type === 'entry' && !['done', 'cancel', 'replaced'].includes(m.card.state))).slice(-10)
+    .map(m => (m.kind === 'card' ? { role: 'assistant', text: entry.historyText(m.card), route: 'system' }
+      : { role: m.who === 'me' ? 'user' : 'assistant', text: m.text, route: m.route }));
+}
 export async function act(a, el) {
   if (a === 'sel-sum') return task(() => mydocs.summarize());
   if (a === 'pwa-install') { toast(await pwa.install()); return false; }    // 안드로이드: 설치 창 / 아이폰: 홈 화면에 추가 안내
@@ -214,8 +222,7 @@ export async function act(a, el) {
     const t = draft.trim();
     if (!t) return false;
     draft = ''; drawer = null; chipOpen = null;
-    const history = M.todayList().filter(m => m.kind === 'text' && !m.demo && !m.streaming && !(m.who === 'me' && m.text.startsWith('/'))).slice(-10)
-      .map(m => ({ role: m.who === 'me' ? 'user' : 'assistant', text: m.text, route: m.route }));
+    const history = chatHistory();
     M.me(t);
     return task(() => cmd.runText(t, history));
   } else if (a === 'chat-search') {
@@ -223,8 +230,7 @@ export async function act(a, el) {
     if (!src?.searchFor || src.searchOfferUsed) return false;
     src.searchOfferUsed = true;
     M.save();
-    const history = M.todayList().filter(m => m.kind === 'text' && !m.demo && !m.streaming && !(m.who === 'me' && m.text.startsWith('/'))).slice(-10)
-      .map(m => ({ role: m.who === 'me' ? 'user' : 'assistant', text: m.text, route: m.route }));
+    const history = chatHistory();
     return task(() => cmd.askSearch(src.searchFor, history));
   } else if (a === 'chat-chip') {
     drawer = null;
@@ -241,7 +247,9 @@ export async function act(a, el) {
   else if (a === 'chat-fixstart') return task(() => punch.fixStart(null, el.dataset.mid));
   else if (a === 'sum-map') { await punch.toggleMap(el.dataset.mid, el.dataset.which); return false; }
   else if (a === 'work-map') { cmd.toggleWorkMap(el.dataset.mid, el.dataset.i); return false; }
+  else if (a === 'entry-do') { drawer = null; return task(() => entry.action(el.dataset.mid, el.dataset.do)); }
   else if (a === 'chat-prop') { drawer = null; return task(() => cmd.proposalAction(el.dataset.mid, el.dataset.do)); }
+  else if (a === 'chat-lvcancel') { drawer = null; return task(() => cmd.cancelLeave(el.dataset.mid)); }
   else if (a === 'auto-cancel') { drawer = null; return task(() => auto.cancel(el.dataset.id, el.dataset.mid)); }
   else if (a === 'auto-push') return task(() => auto.togglePush(el.dataset.mid, el.dataset.do === 'on'));
   else if (a === 'exp-check') { toggleExp(el.dataset.mid, Number(el.dataset.i)); return false; }

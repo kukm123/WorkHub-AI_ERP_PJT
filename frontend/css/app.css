@@ -778,3 +778,16 @@ button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 .wk .wk-wk.short{background:#fff7ea}
 .wk .wk-wk .wk-x{gap:.4rem}
 .mcol:has(>.card.wk){flex:1 1 auto}
+/* v4.96 my AI 일정·투두 등록 양식 카드 */
+.card.en{width:30rem;max-width:100%;box-sizing:border-box}
+.mcol:has(>.card.en){flex:1 1 auto}
+.en .en-rows{display:grid;grid-template-columns:auto 1fr;gap:.3rem .8rem;margin:.5rem 0 0;font-size:.9rem}
+.en .en-rows dt{color:var(--muted);white-space:nowrap}
+.en .en-rows dd{margin:0;overflow-wrap:anywhere;font-weight:600}
+.en .en-grid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem .6rem;margin-top:.5rem}
+.en .en-f{display:flex;flex-direction:column;gap:.15rem;min-width:0}
+.en .en-f .fld,.en .en-f .sel{width:100%;box-sizing:border-box}
+.en .en-f:has(textarea),.en .en-f:first-child:has([data-ef="sk"]){grid-column:1 / -1}
+.en .en-err{color:var(--bad)}
+.card.en.replaced,.card.en.cancel{opacity:.65}
+@media (max-width:420px){.en .en-grid{grid-template-columns:1fr}}

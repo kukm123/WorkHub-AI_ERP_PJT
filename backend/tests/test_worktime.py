@@ -93,12 +93,14 @@ def test_field_regime_one_gps_in_window_recognizes_whole_day():
     assert day(FIELD, many)["net"] == 480                                                       # 여러 번이어도 하루 1일분
 
 
-def test_recognized_day_is_weekly_hours_divided_by_five_for_all_regimes():
-    for rg in (FIELD, {**FIXED_RG, "target": 35}):
-        r = {**rg, "target": 35}
-        ps = [P("a", "field", "2026-11-24", "10:00")]
-        assert day(r, ps)["net"] == 420, rg["type"]                                              # 35h ÷ 5 = 7h
-    assert day({**RG}, [P("a", "field", "2026-11-24", "10:00")])["net"] == 480                  # 일반 근무도 외근 기록이 있으면 1일분 인정
+def test_recognized_day_is_weekly_hours_divided_by_five_only_for_field_regime():
+    """v4.95 1일 근로시간(주간 ÷ 5) 자동 인정은 외근직만. 일반·시차·자율은 외근이 있어도 실제 출퇴근 시간."""
+    ps = [P("a", "field", "2026-11-24", "10:00")]
+    assert day({**FIELD, "target": 35}, ps)["net"] == 420                                       # 외근직: 35h ÷ 5 = 7h
+    for rg in (RG, FLEX, FREE):
+        assert day({**rg, "target": 35}, ps)["net"] == 0, rg["type"]                             # 출퇴근 없이 외근만 → 0
+        d = day({**rg, "target": 35}, [P("i", "in", "2026-11-24", "09:00"), *ps, P("o", "out", "2026-11-24", "13:00")])
+        assert d["field"] is True and 0 < d["net"] <= 240, rg["type"]                            # 09~13시 실제 시간(휴게 차감)
 
 
 FIXED_RG = RG
@@ -211,8 +213,10 @@ def fday(ps, d="2026-11-24", leaves=None, otreqs=None, ot=None):
 def test_field_daily_hours_follow_base_regime_and_leave():
     d = fday([P("a", "field", "2026-11-24", "10:00")])
     assert d["net"] == 420 and d["segs"] == [[480, 900]] and d["xsegs"] == []              # 일반직 7h → 외근 7h (08:00~15:00)
-    am = {"2026-11-24": {"hours": 4, "am": True, "pm": False}}                            # 오전 보상휴가·반차 4h → 3h
-    assert fday([P("a", "field", "2026-11-24", "08:30")], leaves=am)["net"] == 180
+    am = {"2026-11-24": {"hours": 3.5, "frac": 0.5, "am": True, "pm": False}}             # v4.98 반차 = 1일(7h)의 절반 → 3.5h 근무
+    assert fday([P("a", "field", "2026-11-24", "08:30")], leaves=am)["net"] == 210
+    h2 = {"2026-11-24": {"hours": 2, "frac": 2 / 7, "am": False, "pm": False, "back": 120}}  # 시간 단위 보상휴가 2h(일찍 퇴근) → 5h
+    assert fday([P("a", "field", "2026-11-24", "08:30")], leaves=h2)["net"] == 300
     w = week_calc({**CFG, "regimes": [BASE, FW]}, {**HR, "regime": "F"}, "2026-11-23", [], [], set())
     assert w["sched"] == 35 * 60                                                          # 주 소정시간도 기준 직군(35h)
 
@@ -255,3 +259,14 @@ def test_free_regime_week_is_sum_of_out_minus_in_minus_break_vs_weekly_target():
     assert w["worked"] == 3 * 420 and w["sched"] == 35 * 60 and w["worked"] < w["sched"]   # 21h / 35h → 부족 14h
     ps += [P("i9", "in", "2026-11-26", "09:00"), P("o9", "out", "2026-11-26", "11:00")]     # 짧은 날도 휴게 차감(2h-1h)
     assert week_calc(cfg_of(free), HR, "2026-11-23", ps, [], set())["rows"][3]["net"] == 60
+
+
+def test_free_regime_field_day_counts_actual_time_not_daily_amount():
+    """v4.95 자율 근로제도: 외근 기록이 있어도 1일 근로시간(35h÷5=7h)을 자동 적산하지 않고 실제 출퇴근 시간만 센다."""
+    free = {**FREE, "brk": 60, "target": 35}
+    ps = [P("i", "in", "2026-11-24", "07:50"), P("f1", "field", "2026-11-24", "08:05"),
+          P("f2", "field", "2026-11-24", "08:34"), P("o", "out", "2026-11-24", "18:01")]
+    d = day_info(cfg_of(free), HR, "2026-11-24", ps, [], set())
+    assert d["field"] is True and d["net"] == (18 * 60 + 1 - (7 * 60 + 50)) - 60              # 10h11m - 휴게 1h = 9h11m
+    fo = day_info(cfg_of(free), HR, "2026-11-25", [P("f", "field", "2026-11-25", "10:00")], [], set())
+    assert fo["net"] == 0                                                                    # 외근만 있고 출퇴근이 없으면 0

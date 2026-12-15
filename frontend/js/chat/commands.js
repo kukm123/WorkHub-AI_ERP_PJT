@@ -11,6 +11,7 @@ import * as punch from './punch.js';
 import * as auto from './auto.js';
 import { CMDS, PLANNED_NOTE } from './cmddefs.js';
 import * as M from './messages.js';
+import * as EN from './entry.js';
 import { play as playExamples } from './demo.js';
 import { snapshot as localInfo } from './localInfo.js';
 
@@ -178,6 +179,8 @@ async function askBot(text, history, forceSearch) {
     if (direct && m) { M.remove(m.id); M.save(); proposal = null; }         // AI 없이 직접 처리할 입력이면 일반 챗봇 답을 지우고 명령으로 실행
     if (proposal && PUNCH_CMDS.includes(proposal.command)) { const cmd = proposal.command; proposal = null; redraw(); await run(cmd); }   // 출퇴근은 곧바로 위치 확인(예/아니오)으로
     else if (proposal && proposal.command === '/자동출퇴근' && !proposal.args) { proposal = null; redraw(); await run('/자동출퇴근'); }   // 설정 보기는 바꾸는 것이 없어 바로
+    else if (proposal?.entry) EN.show(proposal.entry);                     // v4.96 일정·투두 등록 양식 카드
+    else if (proposal && LEAVE_CMDS.includes(proposal.command)) M.card({ type: 'proposal', ...proposal, detail: await leaveDetail(proposal), state: '' });
     else if (proposal) M.card({ type: 'proposal', ...proposal, state: '' });
     redraw();
     if (direct) await run(direct);
@@ -209,24 +212,73 @@ export async function run(raw) {
   if (cmd === '/자동출퇴근') {
     try { return arg ? await auto.apply(arg) : await auto.show(); } catch (e) { if (e.status === 401) throw e; return M.bot('⚠ ' + e.message); }
   }
-  if (cmd === '/연차' || cmd === '/반차' || cmd === '/오전반차' || cmd === '/오후반차') return leave(cmd, arg);
+  if (LEAVE_CMDS.includes(cmd)) return leave(cmd, arg);
   if (cmd === '/연장') return overtime(arg);
 }
 
+export const LEAVE_CMDS = ['/연차', '/반차', '/오전반차', '/오후반차', '/보상휴가'];
+const partOf = toks => (toks.some(t => t.startsWith('오전')) ? 'am' : toks.some(t => t.startsWith('오후')) ? 'pm' : null);
+/** v4.98 휴가 명령 → POST /leaves 본문. 못 읽으면 { err }.
+ *  /연차 12/24 [보상] · /연차 12/24 오전 · /오전반차 12/28 · /연차 12/23 오후 ~ 12/26 오전 [보상](여러 날, 첫날 오후반차·끝날 오전반차는 선택)
+ *  /보상휴가 12/24 [종일|오전|오후] · /보상휴가 12/24 1.5시간 [늦게출근|일찍퇴근](30분 단위, 기본 일찍 퇴근) */
+export function parseLeave(cmd, arg, base = today()) {
+  let s = String(arg || '').replace(/부터/g, ' ~ ').replace(/까지/g, ' ').replace(/[–—]/g, '~').replace(/(\d{1,2})월\s+(\d{1,2})/g, '$1월$2');
+  const type = cmd === '/보상휴가' || /보상/.test(s) ? '보상휴가' : '연차';
+  let hours = null;
+  const hh = s.match(/(\d+(?:\.\d+)?)\s*(?:시간|h)(?:\s*(30)\s*분|\s*(반))?/i);
+  if (hh) { hours = +hh[1] + (hh[2] || hh[3] ? 0.5 : 0); s = s.replace(hh[0], ' '); }
+  else { const mm = s.match(/(^|\s)30\s*분/); if (mm) { hours = 0.5; s = s.replace(mm[0], ' '); } }
+  const [L, R] = s.split('~').map(x => x.trim().split(/\s+/).filter(Boolean));
+  const d1 = parseDate((L || []).find(t => parseDate(t, base)), base);
+  const d2 = R ? parseDate(R.find(t => parseDate(t, base)), base) : null;
+  const ex = cmd === '/보상휴가' ? '/보상휴가 12/24 2시간 늦게출근' : `${cmd} 12/28`;
+  if (!d1) return { err: `언제 쓰실지 날짜를 알려 주세요. 예: ${cmd} 내일 , ${ex}${cmd === '/연차' ? ' , /연차 12/23 오후 ~ 12/26 오전' : ''}` };
+  if (R && !d2) return { err: '끝 날짜를 알려 주세요. 예: /연차 12/23 오후 ~ 12/26 오전' };
+  const body = { type, date: d1 };
+  if (hours != null) {
+    if (type !== '보상휴가') return { err: '시간 단위는 보상휴가만 쓸 수 있어요. 예: /보상휴가 12/24 1.5시간 늦게출근' };
+    if (d2 && d2 !== d1) return { err: '시간 단위 보상휴가는 하루씩 신청해 주세요.' };
+    return { body: { ...body, unit: 'hours', hours, pos: /늦|출근/.test(s) ? 'start' : 'end' } };
+  }
+  if (d2 && d2 !== d1) {
+    if (cmd === '/오전반차' || cmd === '/오후반차' || cmd === '/반차') return { err: '여러 날 휴가는 /연차 12/23 오후 ~ 12/26 오전 처럼 입력해 주세요(첫날 오후반차·끝날 오전반차는 선택).' };
+    if (d2 < d1) return { err: '끝 날짜가 시작 날짜보다 앞입니다.' };
+    const p1 = partOf(L), p2 = partOf(R);
+    if (p1 === 'am' || p2 === 'pm') return { err: '여러 날 휴가의 첫날은 종일 또는 오후반차, 마지막 날은 종일 또는 오전반차입니다. 예: /연차 12/23 오후 ~ 12/26 오전' };
+    return { body: { ...body, end: d2, part: p1 || 'day', end_part: p2 || 'day' } };
+  }
+  const part = cmd === '/오전반차' ? 'am' : cmd === '/오후반차' ? 'pm' : partOf(L);
+  if (cmd === '/반차' && !part) return { err: '반차는 오전·오후를 알려 주세요. 예: /오전반차 12/28 , /오후반차 내일' };
+  return { body: { ...body, part: part || 'day' } };
+}
+
 async function leave(cmd, arg) {
-  const toks = arg.split(/\s+/).filter(Boolean);
-  const type = toks.some(t => t.startsWith('보상')) ? '보상휴가' : '연차';
-  let half = null;
-  if (cmd === '/오전반차') half = 'am';
-  else if (cmd === '/오후반차') half = 'pm';
-  else if (cmd === '/반차') half = toks.some(t => t.startsWith('오전')) ? 'am' : toks.some(t => t.startsWith('오후')) ? 'pm' : null;
-  if (cmd !== '/연차' && !half) return M.bot('반차는 오전·오후를 알려 주세요. 예: /오전반차 12/28 , /오후반차 내일');
-  const date = parseDate(toks.find(t => parseDate(t)), today()) || addDays(today(), 1);
+  const p = parseLeave(cmd, arg);
+  if (p.err) return M.bot(p.err);
   try {
-    await post('/leaves', { date, type, hours: half ? 4 : 8, half });
-    const b = await get('/leaves/balance');
-    M.card({ type: 'leave', kind: type, date, hours: half ? 4 : 8, half, annual_left: b.annual_left, annual_debt: b.annual_debt, comp_balance: b.comp_balance });
+    const r = await post('/leaves', p.body);
+    M.card({ type: 'leave', kind: p.body.type, id: r.id, date: r.date, summary: r.summary, items: r.items, balance: r.balance, state: '' });
   } catch (e) { if (e.status === 401) throw e; M.bot('⚠ ' + e.message); }
+}
+
+/** v4.98 휴가 카드의 [신청 취소]: 같은 신청(여러 날 묶음)을 취소한다. 승인된 건은 잔여가 돌아온다. */
+export async function cancelLeave(mid) {
+  const m = M.find(mid);
+  if (!m || m.card?.type !== 'leave' || !m.card.id || m.card.state) return;
+  try {
+    const r = await post(`/leaves/${m.card.id}/cancel`);
+    m.card.state = 'cancel'; m.card.cancelNote = r.kept ? `${r.cancelled}일 취소 · 지난 ${r.kept}일은 그대로(관리자에게 요청)` : ''; M.save();
+  } catch (e) { if (e.status === 401) throw e; M.bot('⚠ ' + e.message); }
+}
+
+/** v4.98 AI 의 휴가 제안 카드: 실행 전에 서버 미리 보기로 날짜별 내역과 '지금 잔여 → 승인 뒤 잔여'를 붙인다. */
+async function leaveDetail(proposal) {
+  const p = parseLeave(proposal.command, proposal.args || '');
+  if (p.err) return null;
+  try {
+    const v = await post('/leaves/preview', p.body), b = v.balance, u = b.unit;
+    return { changed: true, before: [`${b.type} 잔여 ${b.now}${u}${b.pending ? ` (대기 중 다른 신청 ${b.pending}${u})` : ''}`], after: [`${v.summary}`, `모두 승인되면 ${b.type} 잔여 ${b.after}${u}`], leave: true };
+  } catch (e) { return e.status === 401 ? null : { changed: false, after: ['⚠ ' + e.message], leave: true }; }
 }
 
 /** /연장 [날짜] 시간  |  /연장 [날짜] HH:MM~HH:MM   (날짜: 오늘·내일·모레·M/D·11월29일·YYYY-MM-DD, 없으면 오늘)

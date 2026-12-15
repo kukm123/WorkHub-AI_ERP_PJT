@@ -10,7 +10,8 @@ from app.services import project_service as P
 from app.services.settings_service import load_cfg
 
 DOW = "일월화수목금토"
-LEAVE_NAME = {"annual": "연차", "comp": "보상휴가"}
+# 저장값은 "연차"·"보상휴가"(leave_ot_service). 예전 키(annual·comp)도 받는다(v4.97: 키가 안 맞아 모두 "휴가"로 나오던 것)
+LEAVE_NAME = {"연차": "연차", "보상휴가": "보상휴가", "annual": "연차", "comp": "보상휴가"}
 
 
 def _hm(t: str, plus_min: int) -> str:
@@ -21,25 +22,38 @@ def _hm(t: str, plus_min: int) -> str:
 
 def _leave_line(l: dict, rg: dict | None) -> dict:
     """오늘 휴가 한 건 → {kind, text, time}. 반차 시각은 근로제도(휴게 끝·시작 기준)로 계산."""
+    from app.services.leave_request import unit_of
     name = LEAVE_NAME.get(l.get("type"), "휴가")
     hours = float(l.get("hours") or 0)
-    half = l.get("half")
+    u = unit_of(l) if l.get("type") else ("day" if hours >= 8 else l.get("half") or "pm")
+    half = u if u in ("am", "pm") else None
     fixed = rg and rg.get("type") in ("fixed", "flex", "field") and rg.get("brkAt")
     time = ""
     if half == "am":
-        label = "오전 반차" if l.get("type") != "comp" else f"오전 {name}"
+        label = f"오전 {name}" if name == "보상휴가" else "오전 반차"
         if fixed:
             time = f"{rg['start']}~{_hm(rg['brkAt'], int(rg.get('brk') or 0))} 휴가 · {_hm(rg['brkAt'], int(rg.get('brk') or 0))} 출근"
     elif half == "pm":
-        label = "오후 반차" if l.get("type") != "comp" else f"오후 {name}"
+        label = f"오후 {name}" if name == "보상휴가" else "오후 반차"
         if fixed:
             time = f"{rg['brkAt']} 퇴근 · {rg['brkAt']}~{rg['end']} 휴가"
-    elif hours >= 8:
+    elif u == "day":
         label = f"{name}(종일)"
-    else:
-        label = f"{name} {hours:g}시간"
+    else:                                   # v4.98 시간 단위 보상휴가(30분 단위)
+        start = l.get("pos") == "start"
+        label = f"{name} {hours:g}시간({'출근 늦춤' if start else '일찍 퇴근'})"
+        if fixed and rg.get("start") and rg.get("end"):
+            mins, b0, b1 = int(round(hours * 60)), rg["brkAt"], _hm(rg["brkAt"], int(rg.get("brk") or 0))
+            if start:
+                at = _hm(rg["start"], mins)
+                at = _hm(at, int(rg.get("brk") or 0)) if at > b0 else at
+                time = f"{at} 출근"
+            else:
+                at = _hm(rg["end"], -mins)
+                at = _hm(at, -int(rg.get("brk") or 0)) if at < b1 else at
+                time = f"{at} 퇴근"
     status = l.get("status") or "승인"
-    return {"label": label, "time": time, "hours": hours, "pending": status == "대기", "status": status}
+    return {"label": label, "time": time, "hours": hours, "full": u == "day", "pending": status == "대기", "status": status}
 
 
 def _due_key(t: dict, today: str):
@@ -54,8 +68,8 @@ def build(ctx, user: dict, today: str | None = None) -> dict:
     hr = user.get("hr") or {}
 
     leaves = [_leave_line(l, rg) for l in ctx.repo.find("leaves", {"uid": user["id"]})
-              if l.get("date") == today and l.get("status") != "반려"]
-    full_off = any(x["hours"] >= 8 and not x["pending"] for x in leaves)
+              if l.get("date") == today and l.get("status") not in ("반려", "취소")]
+    full_off = any(x["full"] and not x["pending"] for x in leaves)
 
     events = MI.events(ctx, user, user["id"], today, today)
     sched = [{"time": "종일" if e.get("allDay") or not e.get("time") else e["time"] + (f"~{e['end']}" if e.get("end") else ""),

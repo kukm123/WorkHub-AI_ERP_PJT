@@ -59,7 +59,7 @@ def today_plan(ctx, user, cfg=None) -> dict:
         why = "오늘은 근무일이 아닙니다."
     else:
         lv = att.leave_map(ctx, user["id"]).get(day) or {}
-        if lv.get("hours", 0) >= 8:
+        if lv.get("frac", 1 if lv.get("hours", 0) >= 8 else 0) >= 1 or (lv.get("am") and lv.get("pm")):   # v4.98 근로제도 1일 기준(주 35h 종일 = 7h)
             why = "오늘은 휴가입니다."
         else:
             out["skip"] = [k for k, f in (("in", lv.get("am")), ("out", lv.get("pm"))) if f]
