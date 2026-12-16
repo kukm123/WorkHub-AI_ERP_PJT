@@ -1,13 +1,14 @@
 /**
  * 대화창에 올리는 근태·캘린더 내역.
  * 내역에서 종류를 고르면 그 달을 넘기며 필요한 건만 체크하고, 반영한 건만 카드로 고정된다.
- * 캘린더·투두·경비는 이 브라우저의 내 기록, 초과근무·휴가는 서버 기록이다.
+ * 캘린더·투두·경비·초과근무·휴가는 서버 기록이다.
  * 한 카드는 최대 10건이다. 띄우는 것만으로 AI 를 호출하지 않는다.
  * 반영된 문장은 1:1 요약 보관의 원문에 포함된다.
  */
 import { get } from '../core/api.js';
 import { S } from '../core/state.js';
 import { calendar, todos } from '../core/extApi.js';
+import { loadBag } from '../core/expenses.js';
 import { nowIso } from '../core/clock.js';
 import { addDays, dayOf, md } from '../core/dates.js';
 import { esc, leaveName, skel } from '../core/util.js';
@@ -93,9 +94,8 @@ async function rowsOf(kind, ym) {
     return { items: rows.map(r => ({ id: r.id, label: `${md(r.date)} ${r.from}~${r.to} ${r.reason || ''} · ${r.status || '대기'}`.replace(/\s+/g, ' ').trim() })) };
   }
   if (kind === 'exp') {
-    let bag = { items: [] };
-    try { bag = JSON.parse(localStorage.getItem('wh_my_exp_' + uid) || '{}'); } catch { bag = { items: [] }; }
-    const rows = (bag.items || []).filter(inMonth);
+    const bag = await loadBag();
+    const rows = bag.items.filter(inMonth);
     return { items: rows.map((it, i) => ({ id: it.id || `${it.date}-${i}`, amt: Number(it.amt || 0), label: `${md(it.date)} ${it.label || '내용 없음'} ${wonTxt(it.amt)}` })) };
   }
   const [rows, bal] = await Promise.all([get('/leaves'), get('/leaves/balance')]);

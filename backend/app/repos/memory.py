@@ -51,7 +51,7 @@ class MemoryRepository(Repository):
             self._mutated(coll)
             return copy.deepcopy(d)
 
-    # ---------- 문서 번호(v4.84): '<이메일>_<문서유형>_<YYMMDD>_<####>' — repos/doc_id.py ----------
+    # ---------- 문서 번호: '<YYMMDD>_<이메일아이디>_<####>' — repos/doc_id.py ----------
     clock = None            # main.build_context 가 앱 시계를 넣는다(개발 시계 날짜로 번호를 매기도록)
 
     def _email_of(self, uid):
@@ -68,7 +68,8 @@ class MemoryRepository(Repository):
 
     def new_id(self, coll, email=None, doc=None) -> str:
         """다음 문서 번호. email 을 주지 않으면 doc 의 주인(owner_email)으로 정한다."""
-        pre = f"{doc_id.clean_email(email) if email else self.owner_email(doc)}_{doc_id.doc_type(coll)}_{doc_id.day_part(self.clock)}_"
+        who = doc_id.email_id(email) if email else doc_id.email_id(self.owner_email(doc))
+        pre = f"{doc_id.day_part(self.clock)}_{who}_"
         with self._lock:
             seq = self.__dict__.setdefault("_seq", {})
             n = seq.get((coll, pre))

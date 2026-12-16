@@ -1,5 +1,5 @@
 """일정·투두 서버 저장(v4.82) — 예전엔 브라우저(localStorage)에만 있던 것을 서버(Firestore 컬렉션)로 옮긴다.
-- 컬렉션: cal_events(일정) · my_todos(투두). 문서 번호 = '<이메일>_<event|todo>_<YYMMDD>_<####>'(공통 규칙 repos/doc_id.py, v4.84).
+- 컬렉션: cal_events(일정) · my_todos(투두). 문서 번호 = '<YYMMDD>_<이메일아이디>_<####>'(repos/doc_id.py).
 - 일정: 내 것만 추가·삭제. 남의 캘린더는 활성 조직원이면 볼 수 있되 공개 범위(vis)로 거른다(개인 숨김 · 내본부 · 특정인 · 전사).
 - 투두: 'mine'(내가 기록) / 'assigned'(지시받음). 지시할 수 있는 사람(todo_assign)에게 to 를 지정하면 그 사람 목록에
   'assigned' 사본을 만들고, 완료 체크는 원본·사본이 함께 바뀐다. 지시받은 투두는 삭제할 수 없다.

@@ -10,8 +10,8 @@ def test_events_saved_on_server_with_doc_id(client, auth, ctx):
                                                          {"date": "2026-12-02", "title": "개인 병원", "vis": "개인"}]}, headers=me)
     assert r.status_code == 200, r.text
     ids = [e["id"] for e in r.json()]
-    assert ids == ["seoyeon.kim@company.kr_event_261127_0001", "seoyeon.kim@company.kr_event_261127_0002"]   # 이메일_문서유형_YYMMDD_####
-    assert all(re.fullmatch(r".+@.+_[a-z]+_\d{6}_\d{4}", i) for i in ids)
+    assert ids == ["261127_seoyeon.kim_0001", "261127_seoyeon.kim_0002"]   # YYMMDD_이메일아이디_####
+    assert all(re.fullmatch(r"\d{6}_[a-z0-9._-]+_\d{4}", i) for i in ids)
     got = client.get("/calendar/events?start=2026-12-01&end=2026-12-31", headers=me).json()
     assert [e["title"] for e in got] == ["고객 미팅", "개인 병원"] and "uid" not in got[0]
     other = client.get("/calendar/events?start=2026-12-01&end=2026-12-31&uid=u_me", headers=auth("u_jh")).json()
@@ -27,7 +27,7 @@ def test_todo_assign_copy_toggle_and_delete(client, auth, ctx):
     assert t["kind"] == "mine" and t["to"] == "u_jh" and t["copy"]
     got = client.get("/todos", headers=jh).json()
     cp = next(x for x in got if x["title"] == "API 문서 정리")
-    assert cp["kind"] == "assigned" and cp["from"] == "김서연 차장" and cp["id"].startswith("jihoon.park@company.kr_")
+    assert cp["kind"] == "assigned" and cp["from"] == "김서연 차장" and cp["id"].startswith("261127_jihoon.park_")
     assert client.delete(f"/todos/{cp['id']}", headers=jh).status_code == 403                             # 지시받은 투두는 삭제 불가
     assert client.patch(f"/todos/{cp['id']}", json={"title": "x"}, headers=jh).status_code == 403
     client.post(f"/todos/{cp['id']}/toggle", headers=jh)

@@ -29,7 +29,7 @@ from app.routers import monitor as monitor_router
 from app.routers import rag
 from app.routers import geo
 from app.routers import approvals, projects, tasks_orders
-from app.routers import dashboard, stock
+from app.routers import dashboard, expenses, stock
 from app.routers import ai_admin, auto_punch, events, my_chat
 from app.seed import demo_seed
 
@@ -144,7 +144,7 @@ def create_app(settings: Settings | None = None, repo=None, clock=None, seed: bo
                 time.sleep(0.5)
         return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    for r in (auth, admin_users, admin_settings, ai_admin, my_chat, events, auto_punch, attendance, attendance_admin, leave_ot, leave_admin, weeks, audit, agent, monitor_router, rag, geo, todo, calendar, my_items, projects, tasks_orders, approvals, dashboard, stock):
+    for r in (auth, admin_users, admin_settings, ai_admin, my_chat, events, auto_punch, attendance, attendance_admin, leave_ot, leave_admin, weeks, audit, agent, monitor_router, rag, geo, todo, calendar, my_items, projects, tasks_orders, approvals, dashboard, stock, expenses):
         app.include_router(r.router)
 
     fe = Path(settings.frontend_dir)

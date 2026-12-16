@@ -1,11 +1,10 @@
-"""문서 번호 규칙(v4.84): '<이메일>_<문서유형>_<YYMMDD>_<####>'.
-- 이메일: 그 기록의 주인. 문서의 uid(없으면 by_uid·by·asg 중 사용자 id 인 값) → 요청한 로그인 사용자 → 'system'.
-- 문서유형: 컬렉션별 짧은 이름(TYPES). 표에 없으면 컬렉션 이름에서 '_' 를 뺀 값.
-- YYMMDD: 만든 날(앱 시계 기준, 개발 시계 포함). ####: 같은 이메일·유형·날짜 안의 순번(9999 를 넘으면 자리가 늘어난다).
+"""문서 번호: '<YYMMDD>_<이메일아이디>_<####>'.
+- 이메일아이디: 기록 주인 이메일의 @ 앞. 문서의 uid(없으면 by_uid·by·asg) → 요청한 로그인 사용자 → 'system'.
+- YYMMDD: 만든 날(앱 시계, 개발 시계 포함). ####: 같은 컬렉션·같은 날·같은 이메일아이디 안의 순번(9999 를 넘으면 자리가 늘어난다).
 - 번호는 저장소가 한 곳(add / new_id)에서 매긴다. 조회용 고정 키(규칙·공휴일·일별 집계·1:1 방 등)는 이 규칙을 쓰지 않는다.
-- 예전 형식의 문서 번호(p_xxx 등)는 그대로 둔다. 코드는 문서 번호의 모양에 기대지 않는다.
-구현 시점: v4.84
+- 예전 형식('<이메일>_<문서유형>_<YYMMDD>_<####>', p_xxx 등)은 바꾸지 않는다. 새 번호만 이 형식이다.
 """
+import re
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
@@ -29,9 +28,16 @@ def doc_type(coll: str) -> str:
 
 
 def clean_email(email) -> str:
-    """Firestore 문서 id 에 쓸 수 없는 '/' 를 바꾸고 소문자로."""
+    """주인 이메일. Firestore 문서 id 에 쓸 수 없는 '/' 를 바꾸고 소문자로."""
     e = str(email or "").strip().lower().replace("/", "_")
     return e or "system"
+
+
+def email_id(email) -> str:
+    """문서 번호에 쓰는 이메일아이디. 'kim@corp.kr' → 'kim', 'seoyeon.kim@company.kr' → 'seoyeon.kim'."""
+    local = clean_email(email).split("@", 1)[0]
+    local = re.sub(r"[^a-z0-9._-]", "_", local).strip("._")
+    return local or "system"
 
 
 def day_part(clock=None) -> str:

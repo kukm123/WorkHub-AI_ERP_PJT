@@ -879,7 +879,7 @@ def test_my_info_lookup_server_data_and_missing_local_v476(client, auth, ctx):
     td = my_info.lookup(ctx, me, {"topic": "todo"}, {}, today)
     assert "items" in td and "open" in td                                                                 # 서버 투두
     exp = my_info.lookup(ctx, me, {"topic": "expense", "from": today, "to": today}, {}, today)
-    assert exp["items"] == [] and "이 기기" in exp["note"]                                              # 경비는 아직 이 기기에만
+    assert exp["items"] == [] and "서버" in exp["note"]
     assert "error" in my_info.lookup(ctx, me, {"topic": "salary"}, {}, today)
     assert "error" in my_info.lookup(ctx, me, {"topic": "week", "from": "어느날"}, {}, today)
     far = my_info.lookup(ctx, me, {"topic": "punches", "from": "2026-01-01", "to": "2027-12-31"}, {}, today)

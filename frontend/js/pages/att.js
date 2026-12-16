@@ -6,7 +6,7 @@
  * 출근·퇴근 기록은 GPS 때문에 모바일 my AI 대화창에서만 한다. 시각은 서버 시각만 쓴다.
  * 구현 시점: Phase 2~3 (캘린더·투두 화면: Phase 4)
  */
-import { get, post } from '../core/api.js';
+import { get, patch, post } from '../core/api.js';
 import { DOW, addDays, dow, hh, hm, md, mondayOf } from '../core/dates.js';
 import { chip, esc, leaveName, skel, val, won } from '../core/util.js';
 import { toast } from '../core/toast.js';
@@ -14,6 +14,7 @@ import { calendar, extName, isLocal, todos } from '../core/extApi.js';
 import { CLIENT_KINDS, KINDS, NO_ROOM, ROOMS, VIS, applyQuick, blankForm, checkForm, daySlices, roomClash } from './calForm.js';
 import { sync } from '../core/clock.js';
 import { S } from '../core/state.js';
+import { loadBag as loadExp } from '../core/expenses.js';
 
 const A = { day: null, week: null, mon: null, ot: [], lv: [], bal: null, clock: null,
   cal: { view: 'month', anchor: null, sel: null, events: [], who: '' }, calForm: null, todos: [], people: [], members: [], division: '', mention: null, todoQ: '', todoDue: '', todoTab: 'open', otMonth: null, q: null,
@@ -99,7 +100,7 @@ async function loadCal() {
 export async function load() {
   // 두 번째부터는(주·달력 기준일을 이미 앎) 모든 요청을 한 번에 보낸다(왕복 3번 → 1번, v4.52)
   const known = !!(A.mon && A.cal.anchor);
-  const rest = () => Promise.all([get('/attendance/week?mon=' + A.mon), get('/ot-requests'), get('/leaves'), get('/leaves/balance'), loadCal()]);
+  const rest = () => Promise.all([get('/attendance/week?mon=' + A.mon), get('/ot-requests'), get('/leaves'), get('/leaves/balance'), loadCal(), loadExp()]);
   const first = Promise.all([get('/attendance/day'), get('/dev/clock')]);
   const both = known ? Promise.all([first, rest()]) : null;
   const [day, clock] = known ? (await both)[0] : await first;
@@ -107,9 +108,9 @@ export async function load() {
   if (!A.mon) A.mon = mondayOf(day.date);
   if (!A.cal.anchor) { A.cal.anchor = day.date; A.cal.sel = day.date; }
   A.otMonth ||= monthOf(day.date); A.expMonth ||= monthOf(day.date); A.q ||= quarterOf(day.date);
-  A.exp = expRead(S.user.id);
-  const [week, ot, lv, bal] = known ? (await both)[1] : await rest();
-  Object.assign(A, { week, ot, lv, bal });
+  // loadCal()은 다섯 번째이고 반환값이 없다. 경비는 그 다음이다.
+  const [week, ot, lv, bal, , exp] = known ? (await both)[1] : await rest();
+  Object.assign(A, { week, ot, lv, bal, exp });
 }
 
 // ---------- 캘린더 ----------
@@ -319,19 +320,12 @@ function weekHtml() {
     <div class="small bold mt">${otTxt}</div></section>`;
 }
 
-// ---------- my 경비(월 기준, 이 브라우저) ----------
-const expKey = uid => 'wh_my_exp_' + uid;
-function expRead(uid) {
-  try {
-    const x = JSON.parse(localStorage.getItem(expKey(uid)) || '{}');
-    return { items: Array.isArray(x.items) ? x.items : [], months: x.months || {} };
-  } catch { return { items: [], months: {} }; }
-}
-function expWrite(uid) { try { localStorage.setItem(expKey(uid), JSON.stringify(A.exp)); } catch { /* 용량 초과 등은 무시 */ } }
+// ---------- my 경비(월 기준, 서버 컬렉션) ----------
 const wonTxt = n => Number(n || 0).toLocaleString('ko-KR') + '원';
 
 function expHtml() {
-  const m = A.expMonth, bag = A.exp, list = bag.items.filter(it => monthOf(it.date) === m).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const m = A.expMonth, bag = A.exp || { items: [], months: {} }, months = bag.months || {};
+  const list = (bag.items || []).filter(it => monthOf(it.date) === m).sort((a, b) => (a.date < b.date ? -1 : 1));
   const total = list.reduce((s, it) => s + it.amt, 0);
   const picked = list.filter(it => it.on);
   const pickedSum = picked.reduce((s, it) => s + it.amt, 0);
@@ -339,7 +333,7 @@ function expHtml() {
   const rows = list.map(it => `<tr><td class="nw">${md(it.date)}</td><td>${esc(it.label)}</td><td class="tabular nw">${wonTxt(it.amt)}</td><td class="nw">${it.receipt ? esc(it.receipt) : '<span class="muted">없음</span>'}</td><td><input type="checkbox" data-act="exp-check" data-id="${it.id}" ${it.on ? 'checked' : ''} aria-label="${esc(it.label)} 체크"></td></tr>`).join('')
     || '<tr><td colspan="5" class="muted">이 달 모아 둔 내역이 없습니다.</td></tr>';
   const docRows = picked.map((it, i) => `<tr><td>${i + 1}</td><td>${md(it.date)}</td><td>${esc(it.label)}</td><td class="num tabular">${wonTxt(it.amt)}</td></tr>`).join('');
-  const doc = bag.months[m] ? `<div class="exp-doc"><div class="exp-doc-k">EXPENSE STATEMENT</div><h3>이달의 경비 내역서</h3><div class="exp-doc-meta">${m.slice(0, 4)}년 ${+m.slice(5)}월${who ? ' · ' + esc(who) : ''}</div>
+  const doc = months[m] ? `<div class="exp-doc"><div class="exp-doc-k">EXPENSE STATEMENT</div><h3>이달의 경비 내역서</h3><div class="exp-doc-meta">${m.slice(0, 4)}년 ${+m.slice(5)}월${who ? ' · ' + esc(who) : ''}</div>
       ${picked.length ? `<table class="exp-doc-tbl"><thead><tr><th>번호</th><th>일자</th><th>내용</th><th class="num">금액</th></tr></thead><tbody>${docRows}</tbody></table>` : '<div class="small">체크된 내역이 없습니다.</div>'}
       <div class="exp-doc-sum"><span>체크 ${picked.length}건</span><b class="tabular">${wonTxt(pickedSum)}</b></div>
       <div class="exp-doc-foot">위 내역을 이달 경비로 확정합니다. 체크를 바꾸면 이 내역서가 수정됩니다.</div></div>` : '';
@@ -349,7 +343,7 @@ function expHtml() {
     <table class="dtbl"><thead><tr><th>날짜</th><th>내용</th><th>금액</th><th>증빙</th><th>체크</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="small tabular mt">총 ${list.length}건의 금액 ${wonTxt(total)} 입니다.</div>
     <div class="small tabular mb">체크된 ${picked.length}건의 금액은 ${wonTxt(pickedSum)} 입니다.</div>
-    ${bag.months[m] ? '<div class="small">체크된 건을 경비 내역으로 확정했습니다. 체크를 바꾸면 이 내역이 수정됩니다.</div>' : `<div class="row mt"><button class="btn btn-p" data-act="exp-ok">경비 내역으로 확정</button></div>`}
+    ${months[m] ? '<div class="small">체크된 건을 경비 내역으로 확정했습니다. 체크를 바꾸면 이 내역이 수정됩니다.</div>' : `<div class="row mt"><button class="btn btn-p" data-act="exp-ok">경비 내역으로 확정</button></div>`}
     ${doc}
     <div class="pane-form mt"><div><label class="lbl" for="xp-d">날짜</label><input id="xp-d" type="date" class="fld" value="${A.day.date}"></div>
      <div><label class="lbl" for="xp-n">내용</label><input id="xp-n" class="fld" maxlength="80" placeholder="가맹점·내용" data-enter="exp-add"></div>
@@ -491,14 +485,20 @@ export async function act(a, el) {
   else if (a === 'exp-add') {
     const date = val('xp-d'), label = val('xp-n').trim(), amt = Number(String(val('xp-a')).replace(/[^0-9]/g, ''));
     if (!date || !label || !amt) return toast('날짜, 내용, 금액을 입력하세요.'), false;
-    A.exp.items.push({ id: 'e' + Date.now().toString(36), date, label, amt, on: false, receipt: val('xp-r').trim() });
-    expWrite(uid); A.expMonth = monthOf(date); toast('경비 내역에 담았습니다.');
+    await post('/expenses', { date, label, amt, receipt: val('xp-r').trim() });
+    A.exp = await loadExp(); A.expMonth = monthOf(date); toast('경비 내역에 담았습니다.');
   } else if (a === 'exp-check') {
     const it = A.exp.items.find(x => x.id === el.dataset.id);
-    if (it) { it.on = !it.on; expWrite(uid); }
+    if (it) {
+      it.on = !it.on;
+      try { await patch('/expenses/' + encodeURIComponent(it.id), { on: it.on }); }
+      catch (e) { it.on = !it.on; toast(e.message || '체크를 저장하지 못했습니다.'); }
+    }
     return false;
   } else if (a === 'exp-ok') {
-    A.exp.months[A.expMonth] = true; expWrite(uid); toast('체크한 건을 이달 경비 내역으로 확정했습니다.'); return false;
+    await post('/expenses/months', { month: A.expMonth });
+    A.exp = await loadExp();
+    toast('체크한 건을 이달 경비 내역으로 확정했습니다.'); return false;
   }
   else if (a === 'lvq') { A.q = addQuarters(A.q, +el.dataset.d); return false; }
   else if (a === 'clock-set') {

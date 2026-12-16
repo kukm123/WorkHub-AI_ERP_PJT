@@ -52,11 +52,20 @@ SUM_SYSTEM = (f"너는 프로젝트 증빙 문서 요약기다. 마크다운 문
               "머리말 없이 요약문만 출력한다.")
 
 
-def _coll(fid: str) -> str:
-    """문서 번호로 컬렉션 구분: '<이메일>_myfile_…'(v4.84) 또는 예전 mf_ = my AI 개인 문서(my_files), 나머지 = PJT 증빙(pjt_files)."""
+def _coll(ctx, fid: str) -> str:
+    """개인 문서(my_files)와 PJT 증빙(pjt_files)을 가른다.
+    예전 번호는 mf_ 또는 '_myfile_' 로 구분하고, 새 번호(YYMMDD_이메일아이디_####)는 어느 컬렉션에 있는지 본다."""
     s = str(fid)
-    parts = s.rsplit("_", 3)                     # [이메일, 문서유형, YYMMDD, ####] — 이메일에 '_' 가 있어도 뒤에서 자른다
-    return "my_files" if s.startswith("mf_") or (len(parts) == 4 and parts[1] == "myfile") else "pjt_files"
+    if s.startswith("mf_"):
+        return "my_files"
+    parts = s.rsplit("_", 3)
+    if len(parts) == 4 and parts[1] == "myfile":
+        return "my_files"
+    if len(parts) == 4 and parts[1] == "pjtfile":
+        return "pjt_files"
+    if ctx.repo.get("my_files", fid):
+        return "my_files"
+    return "pjt_files"
 
 
 def _fpath(ctx, f, ext) -> Path:
@@ -128,7 +137,7 @@ def upload(ctx, pid, user, name: str, title: str, data: bytes, th: str = "main",
 
 
 def _update(ctx, fid, **kw):
-    return ctx.repo.update(_coll(fid), fid, kw)
+    return ctx.repo.update(_coll(ctx, fid), fid, kw)
 
 
 def _text(data: bytes) -> str:
@@ -236,7 +245,7 @@ def process(ctx, fid: str) -> dict:
     """처리 1회 = 시도 1번. 일시 오류면 MAX_TRIES 번까지 다시 시도하고, 그래도 안 되면 '실패'(v4.71).
     암호 걸린 파일은 다시 해도 같으므로 바로 '실패(암호)'."""
     while True:
-        f = ctx.repo.get(_coll(fid), fid)
+        f = ctx.repo.get(_coll(ctx, fid), fid)
         if not f:
             return f
         tries = int(f.get("tries") or 0) + 1
@@ -246,7 +255,7 @@ def process(ctx, fid: str) -> dict:
         except _Again as e:
             if tries >= MAX_TRIES:
                 return _fail(ctx, f, f"{MAX_TRIES}번 시도했지만 처리하지 못해 실패로 끝냈습니다({str(e)[:120]}). 원본은 저장되어 있습니다.",
-                             "tries", _coll(fid) == "pjt_files")
+                             "tries", _coll(ctx, fid) == "pjt_files")
             _update(ctx, fid, status="대기", note=f"다시 시도하는 중({tries}/{MAX_TRIES})")
             time.sleep(RETRY_WAIT)
 
@@ -255,8 +264,8 @@ def _process_once(ctx, fid: str) -> dict:
     """① 텍스트화(md, 서버 안에서만, AI OCR 없음) → ② md 앞부분으로 300자 요약(AI 처리일 때).
     글자를 못 뽑으면(스캔 PDF·사진) 상태 '텍스트 없음' 으로 두고 요약도 하지 않는다. 원본은 항상 남는다."""
     from app.agent.client import AIError
-    f = ctx.repo.get(_coll(fid), fid)
-    room = _coll(fid) == "pjt_files"          # PJT 방이면 결과를 방에 안내(my AI 는 화면이 카드 상태를 다시 읽음)
+    f = ctx.repo.get(_coll(ctx, fid), fid)
+    room = _coll(ctx, fid) == "pjt_files"          # PJT 방이면 결과를 방에 안내(my AI 는 화면이 카드 상태를 다시 읽음)
     try:
         data = _fpath(ctx, f, f["ext"]).read_bytes()
     except FileNotFoundError:
@@ -322,7 +331,7 @@ def heal(ctx, f) -> dict:
     if ctx.clock.now() - since < timedelta(minutes=STALE_MIN):
         return f
     if int(f.get("tries") or 0) >= MAX_TRIES:
-        return _fail(ctx, f, f"{MAX_TRIES}번 시도했지만 처리가 끝나지 않아 실패로 끝냈습니다. 원본은 저장되어 있습니다.", "tries", _coll(f["id"]) == "pjt_files")
+        return _fail(ctx, f, f"{MAX_TRIES}번 시도했지만 처리가 끝나지 않아 실패로 끝냈습니다. 원본은 저장되어 있습니다.", "tries", _coll(ctx, f["id"]) == "pjt_files")
     f = _update(ctx, f["id"], status="대기", started=ctx.clock.now().isoformat(), note="멈춘 처리를 다시 시작했습니다.")
     threading.Thread(target=_safe_process, args=(ctx, f["id"]), daemon=True).start()
     return f
@@ -336,10 +345,10 @@ def _safe_process(ctx, fid):
 
 
 def _get(ctx, fid, user):
-    f = ctx.repo.get(_coll(fid), fid)
+    f = ctx.repo.get(_coll(ctx, fid), fid)
     if not f:
         raise not_found("문서를 찾을 수 없습니다.")
-    if _coll(fid) == "my_files":
+    if _coll(ctx, fid) == "my_files":
         if f["by"] != user["id"]:
             raise not_found("문서를 찾을 수 없습니다.")      # 개인 문서는 본인만(존재도 숨김)
     else:
@@ -349,7 +358,7 @@ def _get(ctx, fid, user):
 
 def reprocess(ctx, fid, user) -> dict:
     f = _get(ctx, fid, user)
-    if _coll(fid) == "pjt_files":
+    if _coll(ctx, fid) == "pjt_files":
         p = P.guard_write(ctx, f["pid"], user)
         if f["by"] != user["id"] and P.acting_role(p, user) != "PM":
             raise forbidden("올린 사람이나 PM만 다시 처리할 수 있습니다.")
@@ -414,7 +423,7 @@ def my_get(ctx, fid, user) -> dict:
 def my_delete(ctx, fid, user) -> dict:
     """내 문서 영구 삭제(v4.72): 올린 본인만. 원본·md 파일을 지우고 기록도 지운다(되돌릴 수 없음). 감사 기록엔 제목·파일명만 남긴다."""
     f = _get(ctx, fid, user)
-    if _coll(fid) != "my_files":
+    if _coll(ctx, fid) != "my_files":
         raise forbidden("내 문서만 여기서 삭제할 수 있습니다.")
     for ext in (f["ext"], ".md"):
         try:

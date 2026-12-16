@@ -3,7 +3,7 @@
 - '설정 › 내 계정 › my AI 서버 조회 허용'(user.ai_share)을 켠 사람: 서버 기록을 조회한다(출퇴근·주간 근무·휴가·연장·일정·투두).
   켜지 않은 사람: 화면에 불러온 자료(local, 질문과 함께 온 요약)만 보고 답한다.
 - 다른 사람(person): 두 사람 모두 허용 + 같은 팀(대표·수퍼관리자는 전체)일 때만(domain/lookup_scope). 조회 사실은 감사 로그.
-- 경비는 아직 이 기기(브라우저)에만 있어 본인 것만, 화면 요약에서 찾는다.
+- 경비는 서버 컬렉션 expenses 의 본인 항목만 조회한다. 다른 사람 경비는 조회하지 않는다.
 구현 시점: v4.76 · v4.82
 """
 from app.audit import record
@@ -11,6 +11,7 @@ from app.domain import lookup_scope as LS
 from app.domain.dates import add_days, dow_of, monday_of
 from app.services import attendance_service as att
 from app.services import leave_ot_service as lv
+from app.services import expense_service as EX
 from app.services import my_items as MI
 from app.services.settings_service import load_cfg
 
@@ -22,7 +23,7 @@ LEAVE_NAME = {"연차": "연차", "보상휴가": "보상휴가", "annual": "연
 DOW = "일월화수목금토"
 SHARE_HINT = "설정 › 내 계정 › 'my AI 서버 조회 허용'을 켜면 서버 기록(지난달·다음 달 포함)을 조회할 수 있습니다."
 LOCAL_NOTE = "서버 조회를 허용하지 않아 이 기기 화면에 불러온 자료만 보고 답합니다. " + SHARE_HINT
-EXP_NOTE = "경비는 이 기기(브라우저)에만 저장되어 있어 이 기기 화면에 있는 것만 볼 수 있습니다."
+EXP_NOTE = "서버에 저장된 본인 경비입니다."
 DENY = {
     "viewer_off": "다른 사람 조회는 본인이 먼저 설정 › 내 계정 › 'my AI 서버 조회 허용'을 켜야 합니다(같은 팀·대표만, 상대도 허용한 경우).",
     "scope": "같은 팀원만 조회할 수 있습니다(대표·수퍼관리자는 전체).",
@@ -198,7 +199,7 @@ def lookup(ctx, user, inp: dict, local: dict | None, today: str) -> dict:
     who = {"person": f"{target['name']} {(target.get('hr') or {}).get('rank') or ''}".strip()} if other else {}
     try:
         if topic == "expense":
-            data = _local(local, "expense", a, b, EXP_NOTE)
+            data = {"items": EX.lookup_items(ctx, target, a, b), "note": EXP_NOTE}
         elif not shared and not other:                     # 허용 안 함: 화면에 불러온 자료만
             data = _local(local, "week" if topic in ("punches", "week") else topic, a, b, LOCAL_NOTE)
             if topic == "leave" and isinstance((local or {}).get("leave_bal"), dict):
