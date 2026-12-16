@@ -217,11 +217,93 @@ def test_bot_requires_active_user_and_text(client, auth):
 
 
 # ---------- 단위: guard / fallback / client ----------
+def test_leave_date_followup_skips_classifier_and_shows_calendar(client, auth, ai, ctx):
+    ctx.clock.set("2026-12-16T09:00:00+09:00")
+    ai.text = ("어느 날의 금요일인지 알려 주세요. 오늘(12/16) 이후 금요일은 12/18, 1/1(공휴일), 1/8, 1/15, 1/22입니다. "
+               "반차인지 종일 연차인지도 함께 알려 주세요.")
+    asked = say(client, auth("u_me"), "/연차 금요일")
+    assert asked["date_pick"]["month"] == 12 and "2026-12-18" in asked["date_pick"]["marks"] and asked["proposal"] is None
+    hist = [{"role": "user", "text": "/연차 금요일"}, {"role": "assistant", "text": ai.text, "route": "system"}]
+    j = say(client, auth("u_me"), "12월 18일", hist)
+    assert j["proposal"]["command"] == "/연차" and j["proposal"]["args"] == "2026-12-18" and "무엇을" not in j["reply"]
+    assert ai.route_calls == [] and [c["kind"] for c in ai.calls] == ["system"]
+
+
+def test_schedule_chat_registers_and_looks_up_without_classifier(client, auth, ai):
+    """내일 일정 등록·타인 일정 조회는 분류기(웹 검색)로 빠지지 않고, 거절 문장 없이 도구를 탄다."""
+    from app.services.bot_service import _rule_route
+    for t in ("내일 일정 등록", "내일 일정 등록하자", "타인 일정 조회", "김서연 내일 일정", "다른 사람 내일 일정 보여줘", "내 일정"):
+        assert _rule_route(t) == "system", t
+    for t in ("퇴근할게요", "오늘 날씨 어때?", "안녕"):
+        assert _rule_route(t) != "system", t
+
+    ai.tool = {"name": "propose_entry", "input": {"type": "schedule", "date": "내일"}}
+    ai.text = "제목과 시간을 알려 주세요."
+    j = say(client, auth("u_me"), "내일 일정 등록")
+    assert j["route"] == "system" and j["proposal"] is None and ai.route_calls == []
+    assert ai.calls and all(c["kind"] == "system" for c in ai.calls)
+    system = ai.calls[0]["system"]
+    assert "person=" in system and "lookup_my_info" in system
+    assert "다른 직원·팀의 기록과 일정은 이 대화에서 볼 수 없습니다" not in system
+    assert "다른 직원의 정보는 모른다고" not in system
+    sent = ai.calls[-1]["messages"][-1]["content"]
+    assert any(isinstance(b, dict) and b.get("type") == "tool_result" and "missing" in b.get("content", "") for b in sent)
+
+    ai.calls.clear()
+    ai.tool = {"name": "lookup_my_info", "input": {"topic": "schedule", "person": "박지훈", "from": "내일", "to": "내일"}}
+    ai.text = "조회했습니다."
+    j = say(client, auth("u_me"), "박지훈 내일 일정")
+    assert j["route"] == "system" and ai.route_calls == [] and ai.calls[0]["kind"] == "system"
+    sent = ai.calls[-1]["messages"][-1]["content"]
+    blob = " ".join(b.get("content", "") for b in sent if isinstance(b, dict))
+    assert any(isinstance(b, dict) and b.get("type") == "tool_result" for b in sent)
+    assert "error" in blob or "items" in blob
+
+
+def test_todo_chat_registers_assigns_and_looks_up(client, auth, ai, ctx):
+    """투두 등록·타인 지시·타인 조회는 시스템으로 가고, 저장은 [입력] 전이다."""
+    from app.services import my_items
+    from app.services.bot_service import _rule_route
+    for t in ("투두 등록", "내 투두 뭐 남았어", "김서연에게 투두 시켜 줘", "박지훈 투두", "내가 지시한 투두", "할 일 목록"):
+        assert _rule_route(t) == "system", t
+    assert _rule_route("오늘 날씨 어때?") is None
+
+    ai.tool = {"name": "propose_entry", "input": {"type": "todo"}}
+    ai.text = "무엇을 남길까요?"
+    j = say(client, auth("u_me"), "투두 등록")
+    assert j["route"] == "system" and j["proposal"] is None and ai.route_calls == []
+    assert "topic=todo" in ai.calls[0]["system"] and "assignee" in ai.calls[0]["system"]
+    sent = ai.calls[-1]["messages"][-1]["content"]
+    assert any(isinstance(b, dict) and b.get("type") == "tool_result" and "제목" in b.get("content", "") for b in sent)
+
+    ai.calls.clear()
+    ai.tool = {"name": "propose_entry", "input": {"type": "todo", "title": "견적 비교", "assignee": "박지훈", "wbs_hours": 2}}
+    ai.text = "아래 양식을 확인하고 [입력]을 눌러 주세요."
+    j = say(client, auth("u_me"), "박지훈에게 견적 비교 투두 시켜 줘")
+    assert j["proposal"]["entry"]["title"] == "견적 비교" and j["proposal"]["entry"]["toName"].startswith("박지훈")
+    assert all(t["title"] != "견적 비교" for t in client.get("/todos", headers=auth("u_me")).json())
+
+    ctx.repo.update("users", "u_me", {"ai_share": "2026-11-27T09:00:00+09:00"})
+    ctx.repo.update("users", "u_jh", {"ai_share": "2026-11-27T09:00:00+09:00"})
+    jh = {**ctx.repo.get("users", "u_jh"), "id": "u_jh"}
+    my_items.add_todo(ctx, jh, {"title": "샘플 점검"})
+    ai.calls.clear()
+    ai.tool = {"name": "lookup_my_info", "input": {"topic": "todo", "person": "박지훈"}}
+    ai.text = "조회했습니다."
+    j = say(client, auth("u_me"), "박지훈 투두")
+    assert j["route"] == "system" and ai.route_calls == []
+    sent = ai.calls[-1]["messages"][-1]["content"]
+    blob = " ".join(b.get("content", "") for b in sent if isinstance(b, dict))
+    assert "샘플 점검" in blob
+
+
 def test_build_messages_merges_roles_and_starts_with_user():
     h = [{"role": "assistant", "text": "인사"}, {"role": "user", "text": "a"}, {"role": "user", "text": "b"}, {"role": "assistant", "text": "c"}]
     m = guard.build_messages(h, "d", 10, 1000)
     assert m == [{"role": "user", "content": "a\nb"}, {"role": "assistant", "content": "c"}, {"role": "user", "content": "d"}]
     assert guard.build_messages(None, "hi", 10, 1000) == [{"role": "user", "content": "hi"}]
+    kept = guard.build_messages([{"role": "assistant", "text": "어느 날의 금요일인지 알려 주세요."}], "12월 18일", 10, 1000)
+    assert kept == [{"role": "user", "content": "[직전 답변]\n어느 날의 금요일인지 알려 주세요.\n12월 18일"}]
 
 
 @pytest.mark.parametrize("text,cmd,args", [

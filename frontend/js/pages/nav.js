@@ -8,7 +8,7 @@ import { chip, esc } from '../core/util.js';
 
 export const TABS = [['my', 'my AI'], ['att', '캘린더근태'], ['pjt', 'PJT수행'], ['reg', 'PJT등록'], ['close', 'PJT완료'], ['dash', '대시보드', false, 'admin'], ['set', '설정']];
 /** 휴대폰(좁은 화면)에서 한 줄에 다 들어가도록 쓰는 짧은 이름 */
-const SHORT = { my: 'my AI', att: '근태', pjt: '수행', reg: '등록', close: '완료', dash: '대시보드', set: '설정' };
+const SHORT = { my: 'my AI', att: '업무', pjt: '수행', reg: '등록', close: '완료', dash: '대시보드', set: '설정' };
 /** 대시보드는 전사 관리자·소유자에게만 보인다(서버도 403) */
 export const visibleTabs = u => TABS.filter(t => t[3] !== 'admin' || isGlobalAdmin(u));
 

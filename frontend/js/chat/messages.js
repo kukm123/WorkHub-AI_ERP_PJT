@@ -174,8 +174,34 @@ const extras = m => {
     : `<div class="row mt"><button class="btn btn-p" data-act="chat-search" data-mid="${m.id}" ${m.streaming ? 'disabled' : ''}>구글 검색을 해드릴까요?</button></div>`;
   const src = (m.sources || []).filter(s => safeUrl(s.url)).slice(0, 8);
   if (src.length) h += `<div class="small src">출처 ${src.map((s, i) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" title="${esc(s.title || s.url)}">${i + 1}. ${esc(host(s.url))}</a>`).join(' ')}</div>`;
+  if (m.datePick) h += calHtml(m);
   return h;
 };
+const isoOf = (y, mo, d) => `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+const dowSun = iso => { const [y, mo, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, d)).getUTCDay(); };
+const daysIn = (y, mo) => new Date(Date.UTC(y, mo, 0)).getUTCDate();
+/** 날짜를 다시 물을 때 그달 달력. 고른 날은 'M월 D일'로 이어서 보낸다. */
+function calHtml(m) {
+  const p = m.datePick;
+  const y = p.year, mo = p.month;
+  const minM = String(p.min || '').slice(0, 7), maxM = String(p.max || '').slice(0, 7);
+  const key = isoOf(y, mo, 1).slice(0, 7);
+  const marks = new Set(p.marks || []), hols = new Set(p.holidays || []);
+  const head = ['일', '월', '화', '수', '목', '금', '토'].map((w, i) => `<span class="cal-w${i === 0 ? ' sun' : ''}">${w}</span>`).join('');
+  const cells = Array(dowSun(isoOf(y, mo, 1))).fill('<span></span>');
+  for (let d = 1; d <= daysIn(y, mo); d++) {
+    const iso = isoOf(y, mo, d);
+    const sun = dowSun(iso) === 0, sat = dowSun(iso) === 6;
+    const off = p.off && (sun || sat || hols.has(iso));
+    const past = p.min && iso < p.min;
+    const dis = past || off;
+    const cls = [sun ? 'sun' : '', marks.has(iso) ? 'mark' : '', iso === p.min ? 'today' : ''].filter(Boolean).join(' ');
+    const say = `${mo}월 ${d}일`;
+    cells.push(`<button type="button" class="cal-d${cls ? ' ' + cls : ''}" data-act="chat-day" data-say="${esc(say)}" ${dis ? 'disabled' : ''} aria-label="${esc(say)}${off ? ' 휴일' : ''}">${d}</button>`);
+  }
+  const nav = (dir, label, stop) => `<button type="button" data-act="chat-cal" data-mid="${esc(m.id)}" data-dir="${dir}" aria-label="${label}" ${stop ? 'disabled' : ''}>${dir < 0 ? '‹' : '›'}</button>`;
+  return `<div class="cal-pick" role="group" aria-label="${y}년 ${mo}월 날짜 선택"><div class="cal-h">${nav(-1, '이전 달', minM && key <= minM)}<b>${y}년 ${mo}월</b>${nav(1, '다음 달', maxM && key >= maxM)}</div><div class="cal-g">${head}${cells.join('')}</div></div>`;
+}
 
 export function rowHtml(m) {
   if (m.kind === 'system') return `<div class="row" style="justify-content:center;padding:.5rem 1rem"><div class="sys">${esc(m.text)}</div></div>`;

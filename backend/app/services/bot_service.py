@@ -10,7 +10,7 @@
 import json
 import re
 
-from app.agent import fallback, guard, hub, prompts, usage
+from app.agent import fallback, followup, guard, hub, prompts, usage
 from app.agent.client import AIError
 from app.agent.tools import ANALYZE_TOOL, SYSTEM_TOOLS, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
 from app.services import auto_punch_service
@@ -169,7 +169,8 @@ SHORT_NOTE = "질문이 짧아 답변이 제한적일 수 있습니다."
 
 
 # v4.61: 경로는 단어 목록이 아니라 LLM 분류기가 문장 뜻으로 정한다(사람마다 말투·줄임말이 달라 단어 목록은 빠뜨린다).
-# 규칙으로 정하는 것은 형식이 분명한 두 가지뿐: 슬래시 명령(/출근) → 시스템, 인사·감사만 있는 말 → 기타.
+# 규칙으로 정하는 것: 슬래시 명령(/출근) → 시스템, 인사·감사만 있는 말 → 기타,
+# 일정·투두 등록·조회, 다른 사람 일정·투두 → 시스템(분류기가 웹 검색으로 보내지 않게).
 # SYSTEM_WORDS 는 경로를 바꾸지 않고, 일반 질문 답에 '질문이 짧아' 안내를 붙일지만 정한다.
 
 
@@ -199,12 +200,27 @@ def _web_plan(text: str, history, force: bool = False) -> str | None:
 DEEP_WORDS = re.compile(r"자세히|자세하게|깊게|꼼꼼히|상세히|더\s*(찾아|검색|알아)|출처.{0,4}(더|많이)|여러\s*(출처|자료)")
 
 
+# 일정·투두 등록·조회는 분류 호출 없이 시스템으로 보낸다. 그 단어가 없는 말(날씨·출퇴근만)은 그대로 둔다.
+SCHEDULE_CHAT = re.compile(
+    r"내일\s*일정"
+    r"|일정\s*(등록|잡아|넣|추가|만들)"
+    r"|(오늘|모레|이번\s*주|다음\s*주|내)\s*일정"
+    r"|타인\s*일정"
+    r"|다른\s*(사람|직원|동료).{0,12}일정"
+    r"|남의\s*일정"
+    r"|투두|할\s*일|할일"
+    r"|에게.{0,30}(시켜|지시해|요청)"
+)
+
+
 def _rule_route(text: str) -> str | None:
     t = text.strip()
     if t.startswith("/"):
         return "system"
     if SMALL_TALK.match(t):
         return "other"
+    if SCHEDULE_CHAT.search(t):
+        return "system"
     return None
 
 
@@ -347,6 +363,8 @@ def _fallback_events(ctx, user, text, today, reason):
     yield {"type": "text", "text": r["reply"]}
     if r["proposal"]:
         yield {"type": "proposal", "proposal": r["proposal"]}
+    elif followup.asks_date(r["reply"]):
+        yield {"type": "date_pick", "pick": followup.picker_for(r["reply"], today, _holidays(ctx))}
 
 
 def external_notice(ai) -> str:
@@ -408,6 +426,13 @@ def _internal_events(ctx, user, text, history, today, ai):
         yield {"type": "proposal", "proposal": proposal}
 
 
+def _holidays(ctx) -> set:
+    try:
+        return {h["d"] for h in ctx.repo.find("holidays") if h.get("d")}
+    except Exception:
+        return set()
+
+
 def _events(ctx, user, text, history, truncated, force_search=False, local=None):
     st, today = ctx.settings, ctx.clock.today()
     uid = user["id"]
@@ -415,6 +440,19 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
     def done(route):
         by = next((hub.label(c) for a in reversed(used) if (c := hub.used_conn(a))), None)
         return {"type": "done", "usage": usage.get(ctx, uid), "truncated": truncated, "route": route, "by": by}
+
+    # '12월 18일'·'연차'처럼 직전 휴가 되묻기의 답은 모델이 새 질문으로 끊지 않게 규칙으로 잇는다.
+    hit = None if force_search else followup.resolve(text, history, today, _holidays(ctx))
+    if hit:
+        yield {"type": "meta", "mode": "claude", "reason": None, "usage": usage.get(ctx, uid), "notice": None}
+        yield {"type": "route", "route": "system"}
+        yield {"type": "text", "text": hit["reply"]}
+        if hit.get("pick"):
+            yield {"type": "date_pick", "pick": hit["pick"]}
+        if hit.get("proposal"):
+            yield {"type": "proposal", "proposal": hit["proposal"]}
+        yield done("system")
+        return
 
     ai = hub.client(ctx, "chat")
     if ai is None:
@@ -444,13 +482,14 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
         yield from _internal_events(ctx, user, text, history, today, an)
         yield done("internal")
         return
-    emitted, proposal = False, None
+    emitted, proposal, spoken = False, None, ""
     try:
         for ev in ([] if general else ai.stream(prompts.OTHER, msgs, None, 600) if route == "other"
                    else _system_rounds(ctx, user, ai, _system(ctx, user, today), msgs, local, today)):   # 2단계(시스템): 답·조회 후 답·명령 제안 / (기타): 가벼운 답
             if ev["type"] == "usage":
                 usage.add_tokens(ctx, uid, route, ev["in"], ev["out"])
             elif ev["type"] == "text":
+                spoken += ev["text"]
                 emitted = True
                 yield ev
             elif ev["type"] == "tool" and ev["name"] == "propose_command":
@@ -548,6 +587,8 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
         emitted = True
     if not emitted:
         yield {"type": "text", "text": (f"{proposal['summary']} — 아래 [{'입력' if proposal.get('entry') else '실행'}]을 눌러 주세요." if proposal else "응답을 만들지 못했어요. 다시 말씀해 주세요.")}
+    if route == "system" and not proposal and followup.asks_date(spoken):
+        yield {"type": "date_pick", "pick": followup.picker_for(spoken, today, _holidays(ctx))}
     if proposal:
         yield {"type": "proposal", "proposal": proposal}
     yield done(route)
@@ -556,7 +597,7 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
 def handle(ctx, user, text, history, force_search=False, local=None) -> dict:
     """스트리밍 이벤트를 모아 한 번에 돌려주는 형태(테스트·비스트리밍 클라이언트용)."""
     out = {"mode": "claude", "reason": None, "reply": "", "proposal": None, "usage": None, "notice": None, "truncated": False,
-           "route": "system", "sources": [], "searches": [], "notes": [], "search_offer": None, "by": None}
+           "route": "system", "sources": [], "searches": [], "notes": [], "search_offer": None, "by": None, "date_pick": None}
     for ev in stream(ctx, user, text, history, force_search, local):
         t = ev["type"]
         if t == "meta":
@@ -571,6 +612,8 @@ def handle(ctx, user, text, history, force_search=False, local=None) -> dict:
             out["route"] = ev["route"]
         elif t == "proposal":
             out["proposal"] = ev["proposal"]
+        elif t == "date_pick":
+            out["date_pick"] = ev["pick"]
         elif t == "sources":
             out["sources"] += [s for s in ev["items"] if s not in out["sources"]]
         elif t == "search":

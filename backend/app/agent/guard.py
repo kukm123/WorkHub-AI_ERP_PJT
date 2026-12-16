@@ -36,8 +36,13 @@ def build_messages(history, text: str, max_history: int, max_chars: int) -> list
             msgs[-1]["content"] += "\n" + t
         else:
             msgs.append({"role": role, "content": t})
-    while msgs and msgs[0]["role"] != "user":
-        msgs.pop(0)
+    # 사용자 말이 이력에 없으면(슬래시 질문이 빠지면 직전 되묻기만 남음) 그 답을 지우지 않고 이번 말에 붙인다.
+    if msgs and all(m["role"] != "user" for m in msgs):
+        text = "[직전 답변]\n" + "\n".join(m["content"] for m in msgs) + "\n" + text
+        msgs = []
+    else:
+        while msgs and msgs[0]["role"] != "user":
+            msgs.pop(0)
     if msgs and msgs[-1]["role"] == "user":
         msgs[-1]["content"] += "\n" + text
     else:

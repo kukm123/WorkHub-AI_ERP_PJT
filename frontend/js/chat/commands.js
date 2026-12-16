@@ -160,6 +160,7 @@ async function askBot(text, history, forceSearch) {
       else if (ev.type === 'search_offer') { m.searchOffer = true; m.searchFor = ev.query || text; M.refresh(m); }
       else if (ev.type === 'sources') { for (const s of ev.items) if (!m.sources.some(x => x.url === s.url)) m.sources.push(s); M.refresh(m); }
       else if (ev.type === 'proposal') proposal = ev.proposal;
+      else if (ev.type === 'date_pick') { m.datePick = ev.pick; M.refresh(m); }
       else if (ev.type === 'note') M.sys(ev.text);
       else if (ev.type === 'error') { m.text += (m.text ? '\n\n' : '') + '⚠ ' + ev.message; M.refresh(m); }
       else if (ev.type === 'done') {
@@ -205,6 +206,8 @@ export async function run(raw) {
   if (cmd === '/도움말') return M.card({ type: 'help' });
   if (cmd === '/경비') return playExamples('exp');
   if (cmd === '/PJT') return M.bot('PJT는 상단 [PJT수행] 탭의 프로젝트 방에서 처리합니다: 대화·스레드, /할일, /발주(PM 승인 시 예산 차감), 단계 전환 또는 정량 실적 입력, @에이전트(조회·제안). 방 안의 [사용 방법]에서 기능별 예시와 내 역할로 가능한 일을 볼 수 있어요. 새 프로젝트는 [PJT등록]에서 예산 결의서를 상신하고, 끝난 프로젝트는 [PJT완료]에서 정산·완료 보고를 올립니다.');
+  if (cmd === '/캘린더' || cmd === '/일정') return askBot(arg ? `일정 ${arg}` : '내일 일정 등록', [], false);
+  if (cmd === '/투두') return askBot(arg ? `투두 ${arg}` : '내 투두 뭐 남았어', [], false);
   if (!def[2]) return M.card({ type: 'planned', name: PLANNED_NOTE[cmd] });
   if (KIND_OF[cmd]) return punch.start(KIND_OF[cmd]);
   if (cmd === '/퇴근정정') return punch.fixStart();

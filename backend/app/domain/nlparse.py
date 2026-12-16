@@ -11,7 +11,7 @@ _DOW = "월화수목금토일"
 
 
 def parse_due(s: str, today: str) -> str | None:
-    """'12/20', '12-20', '2026-12-20', '오늘', '내일', '모레', '금요일'(다가오는) → YYYY-MM-DD. 못 읽으면 None."""
+    """'12/20', '12월 18일', '2026-12-20', '오늘', '내일', '모레', '금요일'(다가오는) → YYYY-MM-DD. 못 읽으면 None."""
     s = (s or "").strip()
     if not s:
         return None
@@ -23,7 +23,7 @@ def parse_due(s: str, today: str) -> str | None:
         return add_days(today, 1)
     if s == "모레":
         return add_days(today, 2)
-    m = re.fullmatch(r"(\d{1,2})[/.\-](\d{1,2})", s)
+    m = re.fullmatch(r"(\d{1,2})(?:[/.\-]|월\s*)(\d{1,2})일?", s)
     if m:
         mo, d = int(m.group(1)), int(m.group(2))
         if not (1 <= mo <= 12 and 1 <= d <= 31):

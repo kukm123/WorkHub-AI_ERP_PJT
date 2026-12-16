@@ -26,7 +26,7 @@ import { isPhone, isStandalone } from '../core/positions.js';
 import * as pwa from '../core/pwa.js';
 
 export const fill = true;   // 페이지 영역이 화면 높이를 꽉 채우고 내부에서 스크롤
-let draft = '', drawer = null, showPast = false, chipOpen = null, focusInput = false;
+let draft = '', drawer = null, showPast = false, chipOpen = null, focusInput = false, caretAt = null;
 
 export function reset() { draft = ''; drawer = null; showPast = false; chipOpen = null; focusInput = false; mydocs.docs.reset(); closeDemo(); }
 
@@ -152,7 +152,9 @@ export function afterRender() {
   if (focusInput && inp) {
     focusInput = false;
     inp.focus();
-    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch { /* 선택 불가 */ }
+    const n = caretAt == null ? inp.value.length : caretAt;
+    caretAt = null;
+    try { inp.setSelectionRange(n, n); } catch { /* 선택 불가 */ }
   }
 }
 
@@ -177,9 +179,11 @@ function task(fn) {
   return false;
 }
 
-/** AI 에 보내는 오늘 대화 이력(최근 10개). v4.96 입력 전인 일정·투두 등록 양식도 한 줄로 넣어 '3시로 바꿔'처럼 말로 고칠 수 있게 한다. */
+/** AI 에 보내는 오늘 대화 이력(최근 10개). 슬래시로 시작한 말도 넣는다.
+ *  빼면 '/연차 금요일' 다음의 '12월 18일'이 앞 질문을 잃는다.
+ *  v4.96 입력 전인 일정·투두 등록 양식도 한 줄로 넣어 '3시로 바꿔'처럼 말로 고칠 수 있게 한다. */
 function chatHistory() {
-  return M.todayList().filter(m => (m.kind === 'text' && !m.demo && !m.streaming && !(m.who === 'me' && m.text.startsWith('/')))
+  return M.todayList().filter(m => (m.kind === 'text' && !m.demo && !m.streaming)
     || (m.kind === 'card' && m.card?.type === 'entry' && !['done', 'cancel', 'replaced'].includes(m.card.state))).slice(-10)
     .map(m => (m.kind === 'card' ? { role: 'assistant', text: entry.historyText(m.card), route: 'system' }
       : { role: m.who === 'me' ? 'user' : 'assistant', text: m.text, route: m.route }));
@@ -237,10 +241,43 @@ export async function act(a, el) {
     if (el.dataset.menu) { chipOpen = chipOpen === el.dataset.menu ? null : el.dataset.menu; return false; }
     chipOpen = null;
     if (el.dataset.example) { cmd.examples(el.dataset.example); return false; }
+    if (el.dataset.say) {
+      const t = el.dataset.say.trim();
+      if (!t) return false;
+      const history = chatHistory();
+      M.me(t);
+      return task(() => cmd.runText(t, history));
+    }
+    if ('fill' in el.dataset) {
+      draft = el.dataset.fill;
+      caretAt = el.dataset.caret == null ? null : Number(el.dataset.caret);
+      focusInput = true;
+      return false;
+    }
     if (el.dataset.send) { M.me(el.dataset.cmd); return task(() => cmd.run(el.dataset.cmd)); }
     else { draft = el.dataset.cmd; focusInput = true; return false; }
   } else if (a === 'chat-pick') { draft = el.dataset.cmd + ' '; focusInput = true; return false; }
-  else if (a === 'chat-ask') return task(() => punch.answer(el.dataset.mid, el.dataset.do === 'yes'));
+  else if (a === 'chat-cal') {
+    const msg = M.find(el.dataset.mid);
+    const p = msg?.datePick;
+    if (!p) return false;
+    let y = p.year, mo = p.month + Number(el.dataset.dir || 0);
+    if (mo < 1) { mo = 12; y -= 1; }
+    if (mo > 12) { mo = 1; y += 1; }
+    const key = `${y}-${String(mo).padStart(2, '0')}`;
+    const min = String(p.min || '').slice(0, 7), max = String(p.max || '').slice(0, 7);
+    if ((min && key < min) || (max && key > max)) return false;
+    p.year = y; p.month = mo;
+    M.refresh(msg); M.save();
+    return false;
+  } else if (a === 'chat-day') {
+    const t = (el.dataset.say || '').trim();
+    if (!t) return false;
+    drawer = null; chipOpen = null;
+    const history = chatHistory();
+    M.me(t);
+    return task(() => cmd.runText(t, history));
+  } else if (a === 'chat-ask') return task(() => punch.answer(el.dataset.mid, el.dataset.do === 'yes'));
   else if (a === 'chat-consent') return task(() => punch.consent(el.dataset.mid, el.dataset.do === 'yes'));
   else if (a === 'chat-miss') return task(() => punch.missAnswer(el.dataset.mid, el.dataset.do));
   else if (a === 'chat-fix') return task(() => punch.fixAnswer(el.dataset.mid, el.dataset.do));

@@ -16,7 +16,8 @@ export function autosize(el) {
   el.style.overflowY = el.scrollHeight + 2 > max ? 'auto' : 'hidden';
 }
 
-/** 하위 메뉴: [표시, 입력할 명령, 바로 실행]. 휴가는 날짜가 필요해서 입력창에만 채운다. */
+/** 하위 메뉴: [표시, 넣을 문장, 모드]. true 는 슬래시 명령을 바로 실행, false 는 입력창에만 채운다.
+ *  say 는 그 문장을 챗봇에 보내고, fill 은 입력창에 넣고 커서를 앞에 둔다(이름을 먼저 쓰게). */
 export const CHIP_MENUS = {
   punch: [
     ['출근', '/출근', true], ['퇴근', '/퇴근', true], ['직출근', '/직출근', true], ['직퇴근', '/직퇴근', true], ['외근', '/외근', true],
@@ -24,6 +25,16 @@ export const CHIP_MENUS = {
   ],
   leave: [
     ['연차', '/연차 ', false], ['오전반차', '/오전반차 ', false], ['오후반차', '/오후반차 ', false], ['보상휴가', '/연차 보상 ', false],
+  ],
+  cal: [
+    ['내일 등록', '내일 일정 등록', 'say'],
+    ['타인 일정', ' 내일 일정', 'fill', '앞에 이름을 적으세요. 예: 김서연 내일 일정'],
+  ],
+  todo: [
+    ['등록', '투두 등록', 'say'],
+    ['조회', '내 투두 뭐 남았어', 'say'],
+    ['타인 지시', '에게 투두 시켜 줘', 'fill', '앞에 이름을 적으세요. 예: 김서연에게 투두 시켜 줘'],
+    ['타인 조회', ' 투두', 'fill', '앞에 이름을 적으세요. 예: 김서연 투두'],
   ],
 };
 
@@ -34,27 +45,33 @@ export const EXAMPLE_ITEMS = [
   ['캘린더', 'cal'], ['투두', 'todo'], ['PJT', 'pjt'], ['경비', 'exp'],
 ];
 
-const chipBtn = (label, attrs, cls = '', disabled = false) => `<button class="btn${cls ? ' ' + cls : ''}" style="flex:none" data-act="chat-chip" ${disabled ? 'disabled' : ''} ${attrs}>${esc(label)}</button>`;
-const MENU_LABEL = { punch: '출퇴근', leave: '휴가', examples: '사용 방법 예시' };
+const caret = '<span class="qcaret" aria-hidden="true"></span>';
+const chipBtn = (label, attrs, cls = '', disabled = false) => `<button class="qbtn${cls ? ' ' + cls : ''}" data-act="chat-chip" ${disabled ? 'disabled' : ''} ${attrs}><span class="qlab">${esc(label)}</span>${cls.includes('qbtn-parent') ? caret : ''}</button>`;
+const SUB_LABEL = { punch: '출퇴근', leave: '휴가', cal: '캘린더', todo: '투두', examples: '사용 예시' };
+const subAttrs = (cmd, mode, title) => {
+  if (mode === 'say') return `data-say="${esc(cmd)}"`;
+  if (mode === 'fill') return `data-fill="${esc(cmd)}" data-caret="0" title="${esc(title || '앞에 이름을 적으세요')}"`;
+  return `data-cmd="${esc(cmd)}"${mode ? ' data-send="1"' : ''}`;
+};
 
-/** open: 'punch' | 'leave' | 'examples' | null. 출퇴근·휴가·사용 예시는 한 버튼이 하위 동작을 연다. */
+/** open: 'punch' | 'leave' | 'cal' | 'todo' | 'examples' | null. 출퇴근·휴가·캘린더·투두·사용 예시는 한 버튼이 하위 동작을 연다. */
 export function chipsHtml(open) {
   const lock = open === 'examples';
   const main = [
-    chipBtn('출퇴근', `data-menu="punch" aria-expanded="${open === 'punch'}"`, '', lock),
-    chipBtn('휴가', `data-menu="leave" aria-expanded="${open === 'leave'}"`, '', lock),
+    chipBtn('출퇴근', `data-menu="punch" aria-expanded="${open === 'punch'}"`, 'qbtn-parent', lock),
+    chipBtn('휴가', `data-menu="leave" aria-expanded="${open === 'leave'}"`, 'qbtn-parent', lock),
     chipBtn('연장', `data-cmd="/연장 " title="시간을 이어서 입력하세요. 예: /연장 2"`, '', lock),
     chipBtn('경비', `data-example="exp" title="모아 둔 리스트에서 체크한 항목만 경비로 전환합니다. 영수증은 선택입니다"`, '', lock),
-    chipBtn('캘린더', `data-cmd="/캘린더" data-send="1" title="캘린더는 준비 중입니다"`, '', lock),
-    chipBtn('투두', `data-cmd="/투두" data-send="1" title="투두는 준비 중입니다"`, '', lock),
+    chipBtn('캘린더', `data-menu="cal" aria-expanded="${open === 'cal'}" title="내일 일정 등록, 다른 사람 일정 조회"`, 'qbtn-parent', lock),
+    chipBtn('투두', `data-menu="todo" aria-expanded="${open === 'todo'}" title="투두 등록·조회, 다른 사람에게 지시"`, 'qbtn-parent', lock),
     chipBtn('PJT', `data-cmd="/PJT" data-send="1" title="PJT수행·등록·완료 탭 안내"`, '', lock),
-    chipBtn('사용 예시', `title="사용 방법 예시" data-menu="examples" aria-expanded="${open === 'examples'}"`, 'chip-end'),
+    chipBtn('사용 예시', `title="사용 방법 예시" data-menu="examples" aria-expanded="${open === 'examples'}"`, 'qbtn-parent chip-end'),
   ].join('');
   const items = open === 'examples'
-    ? EXAMPLE_ITEMS.map(([label, id]) => chipBtn(label, `data-example="${esc(id)}"`)).join('')
-    : (CHIP_MENUS[open] || []).map(([label, cmd, send]) => chipBtn(label, `data-cmd="${esc(cmd)}"${send ? ' data-send="1"' : ''}`)).join('');
+    ? EXAMPLE_ITEMS.map(([label, id]) => chipBtn(label, `data-example="${esc(id)}"`, 'qsub')).join('')
+    : (CHIP_MENUS[open] || []).map(([label, cmd, mode, title]) => chipBtn(label, subAttrs(cmd, mode, title), 'qsub')).join('');
   const sub = items
-    ? `<div class="m-chip-sub" role="group" aria-label="${MENU_LABEL[open] || ''}">${items}</div>`
+    ? `<div class="m-chip-sub" role="group" aria-label="${SUB_LABEL[open] || ''}"><span class="qsub-k">${esc(SUB_LABEL[open] || '')}</span>${items}</div>`
     : '';
   return `<div class="m-chips">${main}</div>${sub}`;
 }

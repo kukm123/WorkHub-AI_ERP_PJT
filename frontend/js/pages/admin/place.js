@@ -21,9 +21,9 @@ const coord = x => `${x.lat.toFixed(5)}, ${x.lng.toFixed(5)}`;
 
 export function html() {
   const s = SET.data, own = isOwner(S.user), ro = own ? '' : 'disabled';
-  const siteRows = s.sites.map(x => `<tr><td><b>${esc(x.name)}</b></td><td class="small">${esc(x.addr || '-')}</td><td class="small tabular nw">${coord(x)}</td><td class="tabular nw">${x.r}m</td><td class="small muted nw">${x.assigned}명</td>
+  const siteRows = s.sites.map(x => `<tr><td class="nw"><b>${esc(x.name)}</b></td><td class="small addr">${esc(x.addr || '-')}</td><td class="small tabular nw">${coord(x)}</td><td class="tabular nw">${x.r}m</td><td class="small muted nw">${x.assigned}명</td>
     <td class="nw"><button class="btn" data-act="site-edit" data-modal="1" data-id="${x.id}" ${ro}>지도에서 수정</button> <button class="btn btn-d" data-act="site-del" data-id="${x.id}" ${ro || x.assigned || s.sites.length < 2 ? 'disabled' : ''} data-confirm="사업장 '${esc(x.name)}'을(를) 삭제할까요?">삭제</button></td></tr>`).join('');
-  const clientRows = s.clients.map(x => `<tr><td><b>${esc(x.name)}</b></td><td class="small">${esc(x.addr || '-')}</td><td class="small tabular nw">${coord(x)}</td><td class="tabular nw">${x.r}m</td>
+  const clientRows = s.clients.map(x => `<tr><td class="nw"><b>${esc(x.name)}</b></td><td class="small addr">${esc(x.addr || '-')}</td><td class="small tabular nw">${coord(x)}</td><td class="tabular nw">${x.r}m</td>
     <td>${x.active === false ? chip('사용 안 함', 'bad') : chip('사용', 'ok')}</td>
     <td class="nw"><button class="btn" data-act="client-edit" data-modal="1" data-id="${x.id}">지도에서 수정</button> <button class="btn" data-act="client-toggle" data-id="${x.id}" data-on="${x.active === false ? 1 : 0}">${x.active === false ? '사용' : '중지'}</button>
     <button class="btn btn-d" data-act="client-del" data-id="${x.id}" data-confirm="거래처 '${esc(x.name)}'을(를) 삭제할까요? 이미 기록된 외근은 그대로 남습니다.">삭제</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">등록된 거래처가 없습니다.</td></tr>';
