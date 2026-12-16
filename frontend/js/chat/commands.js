@@ -11,6 +11,8 @@ import * as punch from './punch.js';
 import * as auto from './auto.js';
 import { CMDS, PLANNED_NOTE } from './cmddefs.js';
 import * as M from './messages.js';
+import * as expense from './expense.js';
+import * as pjt from './pjt.js';
 import * as EN from './entry.js';
 import { play as playExamples } from './demo.js';
 import { snapshot as localInfo } from './localInfo.js';
@@ -58,6 +60,10 @@ export async function runText(raw, history = []) {
   if (raw === '/' || raw === '/도움말') return run('/도움말');
   const ws = workScope(raw);
   if (ws) return workReport(ws);              // v4.91 내 근무 기록 질문은 AI 를 거치지 않고 바로 카드로
+  if (/^\/경비(?:\s|$)/.test(raw)) return run(raw);
+  if (expense.take(raw)) return;
+  if (/이번\s*달\s*경비|이달\s*경비|경비\s*(리스트|내역)/.test(raw)) return expense.openList();
+  if (await pjt.fromText(raw)) return;
   return askBot(raw, history, false);
 }
 
@@ -204,8 +210,12 @@ export async function run(raw) {
   const def = CMDS.find(c => c[0] === cmd);
   if (!def) return M.bot(`'${cmd}' 은(는) 없는 명령어입니다. /도움말 로 목록을 확인하세요.`);
   if (cmd === '/도움말') return M.card({ type: 'help' });
-  if (cmd === '/경비') return playExamples('exp');
-  if (cmd === '/PJT') return M.bot('PJT는 상단 [PJT수행] 탭의 프로젝트 방에서 처리합니다: 대화·스레드, /할일, /발주(PM 승인 시 예산 차감), 단계 전환 또는 정량 실적 입력, @에이전트(조회·제안). 방 안의 [사용 방법]에서 기능별 예시와 내 역할로 가능한 일을 볼 수 있어요. 새 프로젝트는 [PJT등록]에서 예산 결의서를 상신하고, 끝난 프로젝트는 [PJT완료]에서 정산·완료 보고를 올립니다.');
+  if (cmd === '/경비') return arg ? (expense.take(arg) || expense.armAdd()) : expense.openList();
+  if (cmd === '/PJT') {
+    if (/등록/.test(arg)) return pjt.openReg();
+    if (/수행|연결|방/.test(arg)) return pjt.openRun();
+    return pjt.lookup();
+  }
   if (cmd === '/캘린더' || cmd === '/일정') return askBot(arg ? `일정 ${arg}` : '내일 일정 등록', [], false);
   if (cmd === '/투두') return askBot(arg ? `투두 ${arg}` : '내 투두 뭐 남았어', [], false);
   if (!def[2]) return M.card({ type: 'planned', name: PLANNED_NOTE[cmd] });

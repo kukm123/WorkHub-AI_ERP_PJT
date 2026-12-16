@@ -173,17 +173,6 @@ const slipText = r => r.state === 'cancel' ? '취소했습니다. 등록하지 �
   : r.state === 'edit' ? '수정을 선택했습니다. 바꿀 내용을 이어서 말해 주세요.'
   : r.how === 'auto' ? '5초가 지나 확인으로 등록했습니다.' : '확인되어 등록했습니다.';
 
-/** 캘린더·투두·PJT: 말로 요청 → 입력·처리 방법 카드. 저장하지 않는다. */
-async function howScene(s) {
-  await beat(STEP);
-  await me(s.utter);
-  await beat(STEP);
-  await ai(s.reply);
-  await beat(STEP);
-  card({ type: 'how', title: s.title, lead: s.lead, steps: s.steps, sample: s.sample });
-  await beat(STEP);
-}
-
 /** 휴가·연장: 안내 → 확정 양식. 확인·수정·취소, 5초가 지나면 확인으로 등록한다. */
 async function proposalScene(s) {
   await beat(STEP);
@@ -305,25 +294,46 @@ const scenesOf = (who, today, when) => ({
     }
   },
   pjt: async () => {
-    await howScene({
-      utter: '이 프로젝트 할일로 견적 검토 올려줘',
-      reply: 'PJT수행의 프로젝트 방에서 할일·발주·에이전트를 처리합니다. 에이전트 제안은 PM이 승인해야 실행됩니다. 등록 내용은 아래 양식에서 확인, 수정, 취소를 고릅니다.',
-      title: 'PJT수행 · 처리 방법',
-      lead: '견적 검토를 할일로 등록',
-      steps: [
-        '1. PJT수행 탭에서 프로젝트 대화방을 엽니다.',
-        '2. /할일 또는 말풍선을 할일로 등록하면 칸반(할일·진행중·완료)에 올라갑니다.',
-        '3. 발주는 /발주 후 PM이 승인해야 예산이 차감됩니다. 80%가 넘으면 경고가 납니다.',
-        '4. @에이전트는 읽기와 제안만 하고, PM이 승인해야 실행됩니다.',
-      ],
-      sample: '/할일 견적 검토',
-    });
-    const st = await offerSlip({
-      title: '할일 등록', kicker: 'PROJECT TASK', meta: 'PJT수행',
-      rows: [['할일', '견적 검토'], ['위치', '프로젝트 대화방'], ['칸반', '할일'], ['실행', 'PM 승인 후']],
-    });
-    await ai(slipText(st));
-    await beat(STEP);
+    const examples = [
+      { label: '조회', lines: [
+        ['PJT 현황 알려줘',
+          '예시입니다. 실제 조회는 참여 중인 프로젝트를 서버에서 읽어 안내합니다.\n\n현재 PJT 2건입니다. 진행 2건, 완료 0건.\n\n진행 · 통합 ERP 고도화 (PJT-2026-014)\n고객사 한빛유통 · 2026-09-01 ~ 2027-02-28 · 내 역할 PM · 단계 테스트 · 예산 소진 71%\n예산 480,000,000원 중 340,000,000원 사용 · 투입 3명 · 인건비 M/M 10.2\n할일 5건(할일 3 · 진행 2 · 완료 0) — 배포 체크리스트 작성(할일)\n발주 2건 · 승인완료 2'],
+      ], card: {
+        type: 'pjtgo', title: 'PJT수행 연결',
+        lead: '조회 뒤에 진행 중인 방 링크가 붙습니다.',
+        links: [{ page: 'pjt', label: 'PJT수행 열기', primary: true }, { page: 'pjt', label: '통합 ERP 고도화 방 열기' }],
+      } },
+      { label: '신규 등록', lines: [
+        ['PJT 등록', '새 프로젝트는 PJT등록에서 예산 결의로 시작합니다. 정보·인력·매입·외주·기타비용을 넣으면 총액이 계산되고, 결재가 끝나면 프로젝트 방이 열립니다.'],
+      ], card: {
+        type: 'pjtgo', title: 'PJT 신규 등록',
+        lead: '아래 버튼이 PJT등록 화면으로 이동합니다.',
+        links: [{ page: 'reg', label: 'PJT등록으로 이동', primary: true }],
+      } },
+      { label: '연결', lines: [
+        ['PJT 수행으로 연결해 줘', '수행(할일·발주·단계·예산)은 PJT수행의 프로젝트 방에서 처리합니다. 방에 들어간 뒤 /할일, /발주, @에이전트로 이어서 하면 됩니다.'],
+      ], card: {
+        type: 'pjtgo', title: 'PJT수행 연결',
+        lead: 'PJT수행과 진행 중인 프로젝트 방으로 연결합니다.',
+        links: [
+          { page: 'pjt', label: 'PJT수행 열기', primary: true },
+          { page: 'pjt', label: '통합 ERP 고도화 방 열기' },
+          { page: 'pjt', label: '현장점검 모바일앱 방 열기' },
+        ],
+      } },
+    ];
+    for (const ex of examples) {
+      sys('예시 · ' + ex.label);
+      for (const [ask, answer] of ex.lines) {
+        await beat(STEP);
+        await me(ask);
+        await beat(STEP);
+        await ai(answer);
+        await beat(STEP);
+      }
+      card(ex.card);
+      await beat(STEP);
+    }
   },
   exp: async () => {
     const sms = '[Web발신]\n우리(3440)승인\n김*희님\n3,990원 일시불\n12/01 10:12\n배민클럽_우아한형제\n누적706,462원';
@@ -366,7 +376,7 @@ const CLOSER = {
   ot: '연장근무는 확정 양식에서 확인하면 신청됩니다. 5초 안에 고르지 않으면 확인으로 등록됩니다.',
   cal: '말로 정리한 일정은 확정 양식에서 확인·수정·취소를 고릅니다. 5초 안에 누르지 않으면 확인으로 등록됩니다.',
   todo: '날짜를 말하지 않으면 오늘, 기간을 말하지 않으면 당일입니다. 며칠짜리로 보이면 기간을 물어보고, 제목과 표준 업무 시간(WBS)을 채웁니다. WBS는 임의로 바꾸지 못합니다. 등록과 수정의 마지막은 확정 양식이고, 5초 안에 고르지 않으면 확인으로 등록됩니다.',
-  pjt: 'PJT는 PJT수행의 프로젝트 방에서 할일·발주·에이전트 순서로 처리합니다. 할일 등록도 확정 양식에서 확인하고, 5초 안에 고르지 않으면 확인으로 등록됩니다. 실행은 PM 승인 후입니다.',
+  pjt: 'PJT 버튼은 조회, 신규 등록, 연결입니다. 조회는 현재 참여 현황을 상세히 안내하고, 신규 등록은 PJT등록, 연결은 PJT수행으로 이어집니다. 말로 PJT 현황, PJT 등록, PJT 수행이라고 해도 같습니다. 예산 결의와 할일·발주는 그 화면에서 처리합니다.',
   exp: '영수증 증빙은 선택입니다. 체크한 뒤 확정하면 내역서가 나옵니다. 내역서에서 확인·수정·취소를 고르고, 5초 안에 누르지 않으면 확인으로 등록됩니다.',
 };
 

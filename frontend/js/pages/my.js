@@ -14,10 +14,13 @@ import * as auto from '../chat/auto.js';
 import * as channels from '../chat/channels.js';
 import * as cmd from '../chat/commands.js';
 import { close as closeDemo, confirmExp, modalHtml as demoModal, replay as replayDemo, scrollDemo, slipAct, toggleExp } from '../chat/demo.js';
+import * as expense from '../chat/expense.js';
+import * as pjt from '../chat/pjt.js';
 import * as input from '../chat/input.js';
 import * as M from '../chat/messages.js';
 import * as entry from '../chat/entry.js';
 import * as panel from '../chat/panel.js';
+import * as weekboard from '../chat/weekboard.js';
 import * as dm from '../chat/dm.js';
 import * as records from '../chat/records.js';
 import * as mydocs from '../chat/mydocs.js';
@@ -27,11 +30,15 @@ import * as pwa from '../core/pwa.js';
 
 export const fill = true;   // 페이지 영역이 화면 높이를 꽉 채우고 내부에서 스크롤
 let draft = '', drawer = null, showPast = false, chipOpen = null, focusInput = false, caretAt = null;
+const SIDE_KEY = 'wh-my-side';
+let sideOpen = true;
+try { sideOpen = localStorage.getItem(SIDE_KEY) !== '0'; } catch { /* 저장소를 못 쓰면 펼친 채로 */ }
 
 export function reset() { draft = ''; drawer = null; showPast = false; chipOpen = null; focusInput = false; mydocs.docs.reset(); closeDemo(); }
 
 export async function load() {
   await panel.load();                                  // 서버 시각 동기화 후 '오늘'을 정한다
+  await weekboard.load(panel.state.day?.date).catch(() => { });
   M.open(S.user.id, dayOf(nowIso()));
   pendingSync = false;
   await Promise.all([
@@ -105,10 +112,11 @@ export function html() {
        <div class="row" style="justify-content:center"><span class="chip ok">오늘</span></div>` : '';
   const pop = dm.isOpen() ? '' : input.popHtml(draft);
   const dmView = dm.view();
-  return `<div class="msgr">${drawer ? '<div class="m-scrim" data-act="chat-close"></div>' : ''}
+  return `<div class="msgr${sideOpen ? '' : ' side-off'}">${drawer ? '<div class="m-scrim" data-act="chat-close"></div>' : ''}
     ${channels.html(S.user, panel.state, drawer === 'left', { ...dmView, inviteHtml: dm.inviteHtml() })}
     ${dm.isOpen() ? dm.center() : `<section class="m-center" aria-label="my AI 대화">
       <header class="m-head"><button class="btn m-narrow" data-act="chat-drawer" data-side="left" aria-label="채널 목록">≡</button>
+        <button class="btn m-side-tog" data-act="side-fold" aria-expanded="false" aria-label="사이드바 펼치기" title="사이드바 펼치기">›</button>
         <div class="grow row m-title" style="min-width:0;flex-wrap:nowrap;gap:.4rem"><div class="bold nw">my AI</div>${panel.aiBadge()}</div>
         <button class="btn" data-act="mf-list" aria-label="내 문서" title="올린 문서 목록(원본·md 보기)"><span class="t-long">내 문서</span><span class="t-short" aria-hidden="true">📂</span></button>
         <button class="btn" data-act="chat-past" ${past.length ? '' : 'disabled'} aria-pressed="${showPast}" aria-label="${showPast ? '과거 대화 접기' : '과거 대화' + (past.length ? ` ${past.length}일` : '')}" title="${past.length ? '최근 10일 이내 지난 대화' : '불러올 과거 대화가 없습니다'}"><span class="t-long">${showPast ? '과거 대화 접기' : '과거 대화' + (past.length ? ` (${past.length}일)` : '')}</span><span class="t-short" aria-hidden="true">${showPast ? '접기' : '🕘' + (past.length ? ` ${past.length}일` : '')}</span></button>
@@ -126,6 +134,7 @@ export function html() {
           <button class="btn m-icon" data-act="fd-pick" title="문서 올리기 · 텍스트(md) 변환 → 300자 요약 (대화창에 끌어다 놓아도 됩니다)" aria-label="문서 올리기">📎</button><input type="file" id="fd-file" accept="${ACCEPT}" hidden>
           <button class="btn btn-p m-send" data-act="chat-send" aria-label="전송"><span class="t-long">전송</span><span class="t-short" aria-hidden="true">➤</span></button></div></footer>
     </section>`}
+    ${weekboard.html()}
     ${panel.html(drawer === 'right')}</div>${demoModal()}`;
 }
 
@@ -172,7 +181,10 @@ function task(fn) {
       running--;
       globalThis.dispatchEvent(new CustomEvent('wh:busy', { detail: false }));
       globalThis.dispatchEvent(new Event('wh:render'));          // 결과 말풍선을 먼저 그린다
-      if (S.user) await panel.load().catch(() => { });           // 오른쪽 정보는 이어서 채운다
+      if (S.user) {
+        await panel.load().catch(() => { });           // 오른쪽 정보는 이어서 채운다
+        await weekboard.load(panel.state.day?.date).catch(() => { });
+      }
       if (!running && pendingSync) await syncNow();
       globalThis.dispatchEvent(new Event('wh:render'));
     });
@@ -240,6 +252,11 @@ export async function act(a, el) {
     drawer = null;
     if (el.dataset.menu) { chipOpen = chipOpen === el.dataset.menu ? null : el.dataset.menu; return false; }
     chipOpen = null;
+    if (el.dataset.pjt === 'lookup') return task(() => pjt.lookup());
+    if (el.dataset.pjt === 'reg') { pjt.openReg(); return false; }
+    if (el.dataset.pjt === 'run') return task(() => pjt.openRun());
+    if (el.dataset.exp === 'add') { expense.armAdd(); return false; }
+    if (el.dataset.exp === 'list') { expense.openList(); return false; }
     if (el.dataset.example) { cmd.examples(el.dataset.example); return false; }
     if (el.dataset.say) {
       const t = el.dataset.say.trim();
@@ -289,12 +306,26 @@ export async function act(a, el) {
   else if (a === 'chat-lvcancel') { drawer = null; return task(() => cmd.cancelLeave(el.dataset.mid)); }
   else if (a === 'auto-cancel') { drawer = null; return task(() => auto.cancel(el.dataset.id, el.dataset.mid)); }
   else if (a === 'auto-push') return task(() => auto.togglePush(el.dataset.mid, el.dataset.do === 'on'));
-  else if (a === 'exp-check') { toggleExp(el.dataset.mid, Number(el.dataset.i)); return false; }
-  else if (a === 'exp-ok') { confirmExp(el.dataset.mid); return false; }
+  else if (a === 'exp-check') {
+    if (M.find(el.dataset.mid)?.card?.live) expense.toggle(el.dataset.mid, Number(el.dataset.i));
+    else toggleExp(el.dataset.mid, Number(el.dataset.i));
+    return false;
+  } else if (a === 'exp-ok') {
+    if (M.find(el.dataset.mid)?.card?.live) expense.confirm(el.dataset.mid);
+    else confirmExp(el.dataset.mid);
+    return false;
+  }
   else if (a === 'slip-act') { slipAct(el.dataset.mid, el.dataset.do); return false; }
   else if (a === 'demo-close') { closeDemo(); return false; }
   else if (a === 'demo-replay') { replayDemo(); return false; }
-  else if (a === 'chat-drawer') { drawer = el.dataset.side; return false; }
+  else if (a === 'side-fold') {
+    sideOpen = !sideOpen;
+    try { localStorage.setItem(SIDE_KEY, sideOpen ? '1' : '0'); } catch { /* 저장 실패는 이번 화면만 */ }
+    return false;
+  } else if (a === 'wb-nav' || a === 'wb-toggle') {
+    await weekboard.act(a, el);
+    return false;
+  } else if (a === 'chat-drawer') { drawer = el.dataset.side; return false; }
   else if (a === 'chat-close') { drawer = null; return false; }
   else if (a === 'chat-past') { showPast = !showPast; return false; }
   else if (a === 'chat-clear') { M.clear(); showPast = false; await cmd.greetToday(); return false; }

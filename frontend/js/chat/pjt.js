@@ -1,0 +1,99 @@
+/**
+ * my AI 의 PJT. 조회는 서버 프로젝트 현황을 안내하고,
+ * 신규 등록은 PJT등록, 연결은 PJT수행 화면으로 잇는다.
+ */
+import { get } from '../core/api.js';
+import * as M from './messages.js';
+
+const won = n => Number(n || 0).toLocaleString('ko-KR') + '원';
+const TASK = { todo: '할일', doing: '진행중', done: '완료' };
+
+export function openReg() {
+  M.card({
+    type: 'pjtgo',
+    title: 'PJT 신규 등록',
+    lead: '새 프로젝트는 PJT등록에서 예산 결의로 시작합니다. 정보·인력·매입·외주·기타비용을 넣으면 총액이 계산되고, 결재가 끝나면 프로젝트 방이 열립니다.',
+    links: [{ page: 'reg', label: 'PJT등록으로 이동', primary: true }],
+  });
+}
+
+export async function openRun(list) {
+  let rows = list;
+  if (!rows) {
+    try { rows = await get('/projects'); } catch { rows = []; }
+    if (!Array.isArray(rows)) rows = [];
+  }
+  const links = [{ page: 'pjt', label: 'PJT수행 열기', primary: true }];
+  for (const p of rows.filter(x => !x.closed).slice(0, 8)) {
+    links.push({ page: 'pjt', pid: p.id, label: `${p.name} 방 열기` });
+  }
+  M.card({
+    type: 'pjtgo',
+    title: 'PJT수행 연결',
+    lead: '수행(할일·발주·단계·예산)은 PJT수행의 프로젝트 방에서 처리합니다. 아래 링크로 들어가거나, 방에서 말로 이어서 하면 됩니다.',
+    links,
+  });
+}
+
+function lineOf(p, d) {
+  const period = p.period ? `${p.period.start} ~ ${p.period.end}` : '';
+  const head = `${p.closed ? '완료' : '진행'} · ${p.name} (${p.code || p.id})`;
+  const bits = [
+    p.client ? `고객사 ${p.client}` : '',
+    p.kind ? `구분 ${p.kind}` : '',
+    period,
+    p.my_role ? `내 역할 ${p.my_role}` : '역할 없음',
+    p.phase ? `단계 ${p.phase}` : '',
+    `예산 소진 ${p.pct || 0}%`,
+  ].filter(Boolean);
+  if (!d) return `${head}\n${bits.join(' · ')}`;
+  const alloc = d.total?.alloc || 0, spent = d.total?.spent || 0;
+  const tasks = d.tasks || [];
+  const openTasks = tasks.filter(t => t.status !== 'done');
+  const taskTxt = tasks.length
+    ? `할일 ${tasks.length}건(할일 ${tasks.filter(t => t.status === 'todo').length} · 진행 ${tasks.filter(t => t.status === 'doing').length} · 완료 ${tasks.filter(t => t.status === 'done').length})`
+    : '할일 없음';
+  const titles = openTasks.slice(0, 5).map(t => `${t.title}${t.status && TASK[t.status] ? `(${TASK[t.status]})` : ''}`).join(', ');
+  const orders = d.orders || [];
+  const ordBits = ['요청', '승인완료', '입고완료', '반려'].filter(s => orders.some(o => o.status === s))
+    .map(s => `${s} ${orders.filter(o => o.status === s).length}`);
+  const ord = orders.length ? `발주 ${orders.length}건${ordBits.length ? ' · ' + ordBits.join(' · ') : ''}` : '발주 없음';
+  const people = (d.roster || []).length;
+  return [
+    head,
+    bits.join(' · '),
+    `예산 ${won(alloc)} 중 ${won(spent)} 사용 · 투입 ${people}명 · 인건비 M/M ${d.mm ?? '-'}`,
+    taskTxt + (titles ? ` — ${titles}` : ''),
+    ord,
+    d.closing ? '완료 보고가 결재 중입니다.' : '',
+    d.project?.closed ? '방이 닫혀 있습니다.' : '',
+  ].filter(Boolean).join('\n');
+}
+
+export async function lookup() {
+  let list = [];
+  try { list = await get('/projects'); } catch (e) { return M.bot('프로젝트 목록을 불러오지 못했습니다. ' + (e.message || '')); }
+  if (!Array.isArray(list) || !list.length) {
+    M.bot('참여 중인 프로젝트가 없습니다. 새 프로젝트는 PJT등록에서 예산 결의로 시작합니다.');
+    return openReg();
+  }
+  const open = list.filter(p => !p.closed);
+  const details = await Promise.all(open.slice(0, 8).map(p => get('/projects/' + encodeURIComponent(p.id)).catch(() => null)));
+  const byId = new Map(open.slice(0, 8).map((p, i) => [p.id, details[i]]));
+  const body = list.map(p => lineOf(p, byId.get(p.id))).join('\n\n');
+  M.bot(`현재 PJT ${list.length}건입니다. 진행 ${open.length}건, 완료 ${list.length - open.length}건.\n\n${body}`);
+  openRun(open);
+}
+
+/** 채팅 문장이 PJT 조회·등록·연결이면 처리하고 true. */
+export async function fromText(raw) {
+  const t = String(raw || '').replace(/\s+/g, '');
+  if (!t || t.length > 80) return false;
+  if (/^(PJT|프로젝트)(현황|조회|보여|알려|뭐)/i.test(t) || /내(PJT|프로젝트)/i.test(t) || /진행중(인)?(PJT|프로젝트)/.test(t)) {
+    await lookup();
+    return true;
+  }
+  if (/(PJT|프로젝트).*(등록|신규)|신규(PJT|프로젝트)|PJT등록|프로젝트등록/.test(t)) { openReg(); return true; }
+  if (/(PJT|프로젝트).*(수행|연결)|PJT수행|프로젝트방|프로젝트연결/.test(t)) { await openRun(); return true; }
+  return false;
+}

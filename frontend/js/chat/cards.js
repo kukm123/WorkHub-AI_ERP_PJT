@@ -132,11 +132,12 @@ export function html(m) {
       const total = items.reduce((s, it) => s + it.amt, 0);
       const picked = items.filter(it => it.on);
       const pickedSum = picked.reduce((s, it) => s + it.amt, 0);
-      const lock = !!c.confirmed;
-      const done = lock
-        ? `<div class="small mt">체크된 ${picked.length}건으로 확정 양식을 만들었습니다. 양식에서 확인, 수정, 취소를 고릅니다.</div>`
+      const lock = !!c.confirmed && !c.live;
+      const done = c.confirmed
+        ? `<div class="small mt">${c.live ? `체크된 ${picked.length}건을 이달 경비 내역으로 확정했습니다. 체크를 바꾸면 내역이 수정됩니다.` : `체크된 ${picked.length}건으로 확정 양식을 만들었습니다. 양식에서 확인, 수정, 취소를 고릅니다.`}</div>`
         : `<div class="row mt"><button type="button" class="btn btn-p" data-act="exp-ok" data-mid="${m.id}">경비 내역으로 확정</button></div>`;
-      const checks = items.map((it, i) => `<div class="row" style="justify-content:space-between;gap:.75rem"><span class="tabular">${i + 1}. ${esc(it.label)} ${won(it.amt)}</span><button type="button" class="btn" data-act="exp-check" data-mid="${m.id}" data-i="${i}" aria-pressed="${it.on ? 'true' : 'false'}" aria-label="${i + 1}번 ${it.on ? '체크 해제' : '체크'}" ${lock ? 'disabled' : ''}>${it.on ? 'V' : '□'}</button></div>`).join('');
+      const checks = items.map((it, i) => `<div class="row" style="justify-content:space-between;gap:.75rem"><span class="tabular">${i + 1}. ${it.date ? esc(md(it.date)) + ' ' : ''}${esc(it.label)} ${won(it.amt)}</span><button type="button" class="btn" data-act="exp-check" data-mid="${m.id}" data-i="${i}" aria-pressed="${it.on ? 'true' : 'false'}" aria-label="${i + 1}번 ${it.on ? '체크 해제' : '체크'}" ${lock ? 'disabled' : ''}>${it.on ? 'V' : '□'}</button></div>`).join('')
+        || '<div class="muted">이 달 모아 둔 내역이 없습니다.</div>';
       return `<div class="card" style="width:min(32rem,100%)"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:.75rem"><div class="bold">${esc(c.lead || '모아 둔 내역입니다. 결산으로 넘길 건만 체크해 주세요.')}</div><span class="small muted">체크</span></div>
         <div class="col small mt">${checks}</div>
         <div class="small tabular mt">총 ${items.length}건의 금액 ${won(total)} 입니다.</div>
@@ -161,6 +162,15 @@ export function html(m) {
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">${esc(c.title)}</div><div class="bold">${esc(c.lead)}</div>
         <div class="col small mt">${(c.steps || []).map(s => `<div>${esc(s)}</div>`).join('')}</div>
         ${c.sample ? `<div class="small muted tabular mt" style="white-space:pre-wrap">${esc(c.sample)}</div>` : ''}</div>`;
+    case 'pjtgo': {
+      const links = (c.links || []).map(l => {
+        const cls = `btn${l.primary ? ' btn-p' : ''}`;
+        if (m.demo) return `<button type="button" class="${cls}" disabled title="시연입니다. 실제 대화에서는 이 버튼이 화면을 엽니다.">${esc(l.label)}</button>`;
+        return `<button type="button" class="${cls}" data-act="page" data-id="${esc(l.page)}" ${l.pid ? `data-pid="${esc(l.pid)}"` : ''}>${esc(l.label)}</button>`;
+      }).join('');
+      return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">PJT</div><div class="bold">${esc(c.title || '')}</div>
+        <div class="small mt">${esc(c.lead || '')}</div><div class="row mt" style="flex-wrap:wrap">${links}</div></div>`;
+    }
     case 'planned':
       return `<div class="card"><div class="card-k">${chip('예정', 'warn')} ${esc(c.name)}</div><div class="small">이 기능은 서버 연동 전입니다. 입력하신 내용은 저장되지 않았습니다.</div>
         <div class="small muted mt">${esc(c.name)}은(는) 해당 서버 API가 만들어지면 이 대화창에서 바로 사용할 수 있습니다.</div></div>`;
@@ -179,7 +189,7 @@ export function html(m) {
         <div class="mt"><b>휴가</b> <span class="muted">/연차 12/24 · /오전반차 12/28 · /오후반차 내일 · 여러 날 /연차 12/23 오후 ~ 12/26 오전</span></div>
         <div class="muted">보상휴가는 뒤에 보상(예: /연차 12/24 보상), 30분 단위는 /보상휴가 12/24 1.5시간 늦게출근. 신청 카드의 [신청 취소]로 취소</div>
         <div class="mt"><b>연장</b> <span class="muted">/연장 2 · /연장 12/2 4시간 · /연장 18:00~21:00</span></div>
-        <div class="mt"><b>경비</b> ${chip('예정', 'warn')} <span class="muted">결재 문자를 모아 두고, 리스트에서 체크한 항목만 최종 경비로 전환. 영수증은 선택</span></div>
+        <div class="mt"><b>경비</b> <span class="muted">결재 문자를 붙여 넣거나 12/16 택시 12800. 체크한 건만 이달 경비로 확정. 영수증은 선택</span></div>
       </div>
         <div class="muted small mt">출퇴근 버튼은 바로 기록합니다. 휴가·연장은 입력창에 예시가 채워지면 날짜와 시간을 바꾼 뒤 전송하세요. 말로 요청해도 됩니다. 전체 명령은 /도움말</div></div>`;
   }
