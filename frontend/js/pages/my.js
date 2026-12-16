@@ -16,6 +16,7 @@ import * as cmd from '../chat/commands.js';
 import { close as closeDemo, confirmExp, modalHtml as demoModal, replay as replayDemo, scrollDemo, slipAct, toggleExp } from '../chat/demo.js';
 import * as expense from '../chat/expense.js';
 import * as pjt from '../chat/pjt.js';
+import * as stock from '../chat/stock.js';
 import * as input from '../chat/input.js';
 import * as M from '../chat/messages.js';
 import * as entry from '../chat/entry.js';
@@ -156,6 +157,7 @@ export function afterRender() {
   const c = document.getElementById('m-chat');
   if (c) c.scrollTop = c.scrollHeight;
   punch.mountMaps();
+  stock.mountScan();
   const inp = document.getElementById('inp');
   input.autosize(inp);
   if (focusInput && inp) {
@@ -233,6 +235,7 @@ export async function act(a, el) {
     else M.push({ who: 'me', kind: 'sheet', sheet, text: records.plain(sheet) });
     return false;
   }
+  if (a === 'stk-do') { task(() => stock.act(el.dataset.mid, el.dataset.do, el.dataset.id)); return false; }
   if (a === 'chat-send') {
     if (dm.isOpen()) return false;
     const t = draft.trim();
@@ -252,6 +255,10 @@ export async function act(a, el) {
     drawer = null;
     if (el.dataset.menu) { chipOpen = chipOpen === el.dataset.menu ? null : el.dataset.menu; return false; }
     chipOpen = null;
+    if (el.dataset.stk === 'lookup') return task(() => stock.lookup());
+    if (el.dataset.stk === 'in') { stock.openMove('in'); return false; }
+    if (el.dataset.stk === 'out') { stock.openMove('out'); return false; }
+    if (el.dataset.stk === 'reg') { stock.openReg(); return false; }
     if (el.dataset.pjt === 'lookup') return task(() => pjt.lookup());
     if (el.dataset.pjt === 'reg') { pjt.openReg(); return false; }
     if (el.dataset.pjt === 'run') return task(() => pjt.openRun());

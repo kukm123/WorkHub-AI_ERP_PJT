@@ -1,14 +1,14 @@
 """
 관리자 대시보드(전사 관리자·소유자 전용): 근태 · 매출/수주 · PJT · 재고 한 화면 요약.
 - 근태·PJT: 실제 데이터 집계(오늘 출근 현황, 확인 대기, 최근 7일 출근 추이 / 진행·완료 PJT, 예산 소진, 승인 대기).
-- 매출/수주·재고: 아직 연동 시스템이 없어 **더미 데이터**(demo: true). ERP·재고 시스템 연동 시 이 함수만 바꾼다.
+- 매출/수주: 아직 연동 시스템이 없어 더미(demo: true). 재고는 stock_service 수량이다.
 구현 시점: 계획 외(관리 대시보드 1차)
 """
 from fastapi import APIRouter, Depends
 
 from app.auth.roles import admin_or_owner, get_ctx
 from app.domain.dates import add_days, dow_of
-from app.services import project_service as P
+from app.services import dash_attendance, project_service as P, stock_service
 
 router = APIRouter(prefix="/admin")
 IN_KINDS = ("in", "dirIn", "field")
@@ -69,17 +69,18 @@ def _sales_dummy(today: str) -> dict:
             "top": [{"client": "한빛유통", "amount": 480}, {"client": "대성건설", "amount": 350}, {"client": "대한물류", "amount": 200}]}
 
 
-def _stock_dummy() -> dict:
-    """더미: 주요 품목 재고(현재·안전재고), 최근 입출고."""
-    items = [("개발 서버 (R760)", "대", 3, 2), ("현장 점검 태블릿", "대", 4, 10), ("네트워크 스위치 48P", "대", 6, 4),
-             ("UTP 케이블 CAT6", "롤", 12, 10), ("SSD 2TB", "개", 1, 5), ("노트북 (개발용)", "대", 5, 3)]
-    rows = [{"item": n, "unit": u, "qty": q, "safety": s, "low": q < s} for n, u, q, s in items]
-    return {"demo": True, "rows": rows, "low": sum(1 for r in rows if r["low"]),
-            "moves": [{"date": "11/26", "item": "개발 서버 (R760)", "kind": "입고", "qty": 2}, {"date": "11/25", "item": "SSD 2TB", "kind": "출고", "qty": 3},
-                      {"date": "11/24", "item": "현장 점검 태블릿", "kind": "출고", "qty": 6}]}
+def _stock(ctx) -> dict:
+    """재고 탭: 바코드로 등록한 품목의 현재 수량과 이번 달 입고·불출."""
+    return stock_service.board(ctx)
+
+
+@router.get("/dashboard/attendance")
+def attendance_month(month: str, day: str, ctx=Depends(get_ctx), _=Depends(admin_or_owner)):
+    """근태 탭: 그 달의 실제 근무시간·초과·보상휴가와 그날 GPS."""
+    return dash_attendance.board(ctx, month, day)
 
 
 @router.get("/dashboard")
 def dashboard(ctx=Depends(get_ctx), _=Depends(admin_or_owner)):
     return {"now": ctx.clock.now().isoformat(), "attendance": _attendance(ctx), "pjt": _pjt(ctx),
-            "sales": _sales_dummy(ctx.clock.today()), "stock": _stock_dummy()}
+            "sales": _sales_dummy(ctx.clock.today()), "stock": _stock(ctx)}

@@ -13,6 +13,7 @@ import { CMDS, PLANNED_NOTE } from './cmddefs.js';
 import * as M from './messages.js';
 import * as expense from './expense.js';
 import * as pjt from './pjt.js';
+import * as stock from './stock.js';
 import * as EN from './entry.js';
 import { play as playExamples } from './demo.js';
 import { snapshot as localInfo } from './localInfo.js';
@@ -63,6 +64,8 @@ export async function runText(raw, history = []) {
   if (/^\/경비(?:\s|$)/.test(raw)) return run(raw);
   if (expense.take(raw)) return;
   if (/이번\s*달\s*경비|이달\s*경비|경비\s*(리스트|내역)/.test(raw)) return expense.openList();
+  if (/^\/재고(?:\s|$)/.test(raw)) return run(raw);
+  if (await stock.fromText(raw)) return;
   if (await pjt.fromText(raw)) return;
   return askBot(raw, history, false);
 }
@@ -215,6 +218,12 @@ export async function run(raw) {
     if (/등록/.test(arg)) return pjt.openReg();
     if (/수행|연결|방/.test(arg)) return pjt.openRun();
     return pjt.lookup();
+  }
+  if (cmd === '/재고') {
+    if (/입고/.test(arg)) return stock.openMove('in');
+    if (/불출|출고/.test(arg)) return stock.openMove('out');
+    if (/등록/.test(arg)) return stock.openReg();
+    return stock.lookup(arg);
   }
   if (cmd === '/캘린더' || cmd === '/일정') return askBot(arg ? `일정 ${arg}` : '내일 일정 등록', [], false);
   if (cmd === '/투두') return askBot(arg ? `투두 ${arg}` : '내 투두 뭐 남았어', [], false);

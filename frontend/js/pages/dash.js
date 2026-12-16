@@ -1,6 +1,6 @@
 /**
  * 관리자 대시보드(전사 관리자·소유자만, 상단 '설정' 앞): 탭 [근태] [매출/수주] [PJT] [재고]. 탭 옆 숫자는 확인이 필요한 건수.
- * 근태·PJT 는 실제 데이터, 매출/수주·재고는 연동 전 더미(화면에 '더미' 표시). 숫자는 서버 GET /admin/dashboard.
+ * 근태·PJT·재고는 실제 데이터, 매출/수주는 연동 전 더미(화면에 '더미' 표시). 숫자는 서버 GET /admin/dashboard.
  * 구현 시점: 계획 외(관리 대시보드 1차)
  */
 import { esc, skel } from '../core/util.js';
@@ -55,29 +55,21 @@ function pjt(p) {
     </tbody></table></div>`}</section>`;
 }
 
-function stock(s) {
-  return `<section class="pane dash-card"><div class="row" style="justify-content:space-between"><h2>재고 ${demo}</h2>${s.low ? `<span class="chip bad">안전재고 미달 ${s.low}</span>` : ''}</div>
-    <table class="dtbl"><thead><tr><th>품목</th><th>현재</th><th>안전재고</th><th></th></tr></thead><tbody>
-    ${s.rows.map(r => `<tr class="${r.low ? 'low' : ''}"><td>${esc(r.item)}</td><td class="num">${r.qty}${esc(r.unit)}</td><td class="num">${r.safety}${esc(r.unit)}</td><td>${r.low ? '<span class="chip bad">부족</span>' : '<span class="chip ok">정상</span>'}</td></tr>`).join('')}
-    </tbody></table>
-    <div class="small bold mt">최근 입출고</div>
-    ${s.moves.map(m => `<div class="small"><span class="muted num">${esc(m.date)}</span> ${esc(m.item)} <span class="chip ${m.kind === '입고' ? 'ok' : ''}">${esc(m.kind)} ${m.qty}</span></div>`).join('')}</section>`;
-}
-
 export function html() {
   if (!D) return `<div class="wrap">${skel(6, 'card')}</div>`;
   return `<div class="wrap"><div class="row mb2" style="justify-content:space-between"><div><div class="small muted">관리자 전용</div><h1>대시보드</h1></div>
-      <div class="row"><span class="small muted">${esc(D.now.slice(0, 16).replace('T', ' '))} 기준 · 근태·PJT 실데이터, 매출/수주·재고는 연동 전 더미</span><button class="btn" data-act="dash-refresh">새로고침</button></div></div>
+      <div class="row"><span class="small muted">${esc(D.now.slice(0, 16).replace('T', ' '))} 기준 · 근태·PJT·재고 실데이터, 매출/수주는 연동 전 더미</span><button class="btn" data-act="dash-refresh">새로고침</button></div></div>
     <div class="tabs-l1 dash-tabs" role="tablist" aria-label="대시보드 영역">${TABS.map(([k, n]) => `<button class="tab ${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}" data-act="dash-tab" data-id="${k}">${n}${badge(k)}</button>`).join('')}</div>
-    <div class="dash">${{ att: () => att.html(D.now), sales: () => salesUi.html(D.now), pjt: () => pjt(D.pjt), stock: () => stockUi.html(D.now) }[tab]()}</div></div>`;
+    <div class="dash">${{ att: () => att.html(D.now), sales: () => salesUi.html(D.now), pjt: () => pjt(D.pjt), stock: () => stockUi.html(D.stock) }[tab]()}</div></div>`;
 }
 
 /** 탭 옆 숫자: 확인이 필요한 건수(근태 대기·PJT 승인 대기·재고 미달). 더미 영역은 '더미' 표시 */
 function badge(k) {
   const n = k === 'att' ? D.attendance.wait + D.attendance.flags + D.attendance.ot_wait
     : k === 'pjt' ? D.pjt.approvals + D.pjt.rows.reduce((a, r) => a + (r.closed ? 0 : r.pending), 0)
-      : 0;
-  return (n ? `<span class="badge">${n}</span>` : '') + (k === 'sales' || k === 'stock' ? ' <span class="small muted">(더미)</span>' : '');
+      : k === 'stock' ? (D.stock?.low || 0)
+        : 0;
+  return (n ? `<span class="badge">${n}</span>` : '') + (k === 'sales' ? ' <span class="small muted">(더미)</span>' : '');
 }
 
 export async function act(a, el) {

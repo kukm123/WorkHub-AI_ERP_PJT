@@ -45,18 +45,24 @@ export const CHIP_MENUS = {
     ['신규 등록', 'reg'],
     ['연결', 'run'],
   ],
+  stock: [
+    ['조회', 'lookup'],
+    ['입고', 'in'],
+    ['불출', 'out'],
+    ['등록', 'reg'],
+  ],
 };
 
 /** 사용 방법 예시에서 고르는 시연. 값은 demo.play 의 키. */
 export const EXAMPLE_ITEMS = [
   ['출근', 'in'], ['퇴근', 'out'], ['직출근', 'dirIn'], ['직퇴근', 'dirOut'],
   ['연차', 'annual'], ['오전반차', 'am'], ['오후반차', 'pm'], ['보상휴가', 'comp'], ['연장', 'ot'],
-  ['캘린더', 'cal'], ['투두', 'todo'], ['PJT', 'pjt'], ['경비', 'exp'],
+  ['캘린더', 'cal'], ['투두', 'todo'], ['PJT', 'pjt'], ['재고', 'stock'], ['경비', 'exp'],
 ];
 
 const caret = '<span class="qcaret" aria-hidden="true"></span>';
 const chipBtn = (label, attrs, cls = '', disabled = false) => `<button class="qbtn${cls ? ' ' + cls : ''}" data-act="chat-chip" ${disabled ? 'disabled' : ''} ${attrs}><span class="qlab">${esc(label)}</span>${cls.includes('qbtn-parent') ? caret : ''}</button>`;
-const SUB_LABEL = { punch: '출퇴근', leave: '휴가', cal: '캘린더', todo: '투두', exp: '경비', pjt: 'PJT', examples: '사용 예시' };
+const SUB_LABEL = { punch: '출퇴근', leave: '휴가', cal: '캘린더', todo: '투두', exp: '경비', pjt: 'PJT', stock: '재고', examples: '사용 예시' };
 const subAttrs = (cmd, mode, title) => {
   if (mode === 'say') return `data-say="${esc(cmd)}"`;
   if (mode === 'fill') return `data-fill="${esc(cmd)}" data-caret="0" title="${esc(title || '앞에 이름을 적으세요')}"`;
@@ -74,6 +80,7 @@ export function chipsHtml(open) {
     chipBtn('캘린더', `data-menu="cal" aria-expanded="${open === 'cal'}" title="내일 일정 등록, 다른 사람 일정 조회"`, 'qbtn-parent', lock),
     chipBtn('투두', `data-menu="todo" aria-expanded="${open === 'todo'}" title="투두 등록·조회, 다른 사람에게 지시"`, 'qbtn-parent', lock),
     chipBtn('PJT', `data-menu="pjt" aria-expanded="${open === 'pjt'}" title="현황 조회, PJT등록, PJT수행 연결"`, 'qbtn-parent', lock),
+    chipBtn('재고', `data-menu="stock" aria-expanded="${open === 'stock'}" title="재고 조회, 바코드 입고·불출·등록"`, 'qbtn-parent', lock),
     chipBtn('사용 예시', `title="사용 방법 예시" data-menu="examples" aria-expanded="${open === 'examples'}"`, 'qbtn-parent chip-end'),
   ].join('');
   const items = open === 'examples'
@@ -82,7 +89,9 @@ export function chipsHtml(open) {
       ? CHIP_MENUS.exp.map(([label, id]) => chipBtn(label, `data-exp="${esc(id)}"`, 'qsub')).join('')
       : open === 'pjt'
         ? CHIP_MENUS.pjt.map(([label, id]) => chipBtn(label, `data-pjt="${esc(id)}"`, 'qsub')).join('')
-        : (CHIP_MENUS[open] || []).map(([label, cmd, mode, title]) => chipBtn(label, subAttrs(cmd, mode, title), 'qsub')).join('');
+        : open === 'stock'
+          ? CHIP_MENUS.stock.map(([label, id]) => chipBtn(label, `data-stk="${esc(id)}"`, 'qsub')).join('')
+          : (CHIP_MENUS[open] || []).map(([label, cmd, mode, title]) => chipBtn(label, subAttrs(cmd, mode, title), 'qsub')).join('');
   const sub = items
     ? `<div class="m-chip-sub" role="group" aria-label="${SUB_LABEL[open] || ''}"><span class="qsub-k">${esc(SUB_LABEL[open] || '')}</span>${items}</div>`
     : '';

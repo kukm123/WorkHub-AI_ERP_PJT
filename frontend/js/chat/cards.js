@@ -9,6 +9,7 @@ import { chip, esc, meters } from '../core/util.js';
 import { CMDS } from './cmddefs.js';
 import { fileCard, selCard } from './mydocs.js';
 import { cardHtml as entryCard } from './entry.js';
+import { cardHtml as stockCard } from './stock.js';
 
 export const KIND = { in: '출근', out: '퇴근', field: '외근', dirIn: '직출근', dirOut: '직퇴근' };
 
@@ -162,6 +163,7 @@ export function html(m) {
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">${esc(c.title)}</div><div class="bold">${esc(c.lead)}</div>
         <div class="col small mt">${(c.steps || []).map(s => `<div>${esc(s)}</div>`).join('')}</div>
         ${c.sample ? `<div class="small muted tabular mt" style="white-space:pre-wrap">${esc(c.sample)}</div>` : ''}</div>`;
+    case 'stock': return stockCard(m);
     case 'pjtgo': {
       const links = (c.links || []).map(l => {
         const cls = `btn${l.primary ? ' btn-p' : ''}`;
