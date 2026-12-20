@@ -94,7 +94,9 @@ export async function start(cmd) {
     let day = null;
     if (cmd === 'in' || cmd === 'dirIn' || !canPunch()) {
       day = await get('/attendance/day');
-      if ((cmd === 'in' || cmd === 'dirIn') && day.open) {
+      // 외근직은 출근·퇴근이 없어 모든 기록이 외근이 된다: 열린 출근을 물으면 닫을 수 없어 같은 질문이 되풀이되므로 묻지 않는다.
+      // 지난 열린 출근은 관리자가 정정한다.
+      if ((cmd === 'in' || cmd === 'dirIn') && day.open && day.regime?.type !== 'field') {
         drop();
         if (day.fix && day.open.id === day.fix.in.id) {           // 지난 날 출근이 열린 채: 철야인지 퇴근 누락인지 묻는다(v4.51)
           return M.card({ type: 'missout', cmd, in: day.fix.in, end: day.fix.end, state: '' });

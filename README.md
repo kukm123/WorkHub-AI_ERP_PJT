@@ -240,7 +240,7 @@ frontend/     index.html · css/app.css · js/{core,chat,pages,pages/admin}   (�
 ## 테스트
 
 - 백엔드 `backend/tests` **461개**(AI 연결·OpenAI 호환 변환·대체 순서 포함, 배포 프로필·운영 부트스트랩·Firebase 로그인 교환·Firestore 재기동·GPS 앱 판정·위치 동의 포함): 골든 값, 의심 태그, 근무시간·휴게·자정, 외근 규칙(기준 직군·앞뒤 GPS·신청 필수 시간대·휴일·휴가), 자율 주간 합계, 52시간 규칙, 보상휴가·연차 원장, 주간 마감 멱등, 권한 표(전사·조직 관리자), 관리 탭 연결성(가입 → … → 초과 규칙), my AI(분류·스트리밍·한도·토큰), 모니터링, RAG 업로드, 주소 검색, 저장소 계약, 경비 서버 저장, PJT(조회 권한·명령·발주 원장·80% 경고·게이트·에이전트 제안·권한표·읽기 전용)와 결재(결재선·차례·반려·회수·결의 → 개설·완료 → 정산).
-- 브라우저 E2E(실제 Edge) **172개**: `ANTHROPIC_API_KEY=` (빈 값), 새 데이터, `DEV_CLOCK=2026-11-27T09:00:00+09:00` 으로 서버를 띄운 뒤 `node frontend/tests/e2e_browser.mjs http://localhost:8000/` (브라우저 경로 `EDGE_PATH`). 서버 데이터를 바꾸므로 끝나면 `-Reset`.
+- 브라우저 E2E(실제 Edge) **177개**: `ANTHROPIC_API_KEY=` (빈 값), 새 데이터, `DEV_CLOCK=2026-11-27T09:00:00+09:00` 으로 서버를 띄운 뒤 `node frontend/tests/e2e_browser.mjs http://localhost:8000/` (브라우저 경로 `EDGE_PATH`). 서버 데이터를 바꾸므로 끝나면 `-Reset`.
   - 사용성 **14개**: `node frontend/tests/e2e_ux52.mjs http://localhost:8000/` (새로 접속 = my AI·느린 로딩 중 탭 이동·느린 요청 스피너·탭 캐시(즉시 표시·뒤에서 새로 받기)·입력창 확대·터치 Enter 줄바꿈)
   - 사용 예시 시연 모달 **17개**: `node frontend/tests/e2e_demo.mjs http://localhost:8000/` (타이핑 연출·생각 중·답·카드, 내 대화창 무변경, 다시 보기·Esc 중단, 확정 양식, 모바일 전체 화면)
   - 퇴근 정정 **20개**: `node frontend/tests/e2e_fix_out.mjs http://localhost:8000/` (철야/퇴근 누락 질문·시각 입력·관리자 확정·요약 카드·말로 요청, 키를 비운 서버에서)

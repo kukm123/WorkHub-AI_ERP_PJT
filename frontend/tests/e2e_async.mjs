@@ -67,7 +67,7 @@ try {
   ok(await ev(`document.querySelector('[data-act="chat-chip"][data-menu="punch"]').getAttribute('aria-expanded')==='true'`), '답을 기다리는 동안 [출퇴근] 메뉴도 열림');
   await click('[data-act="chat-chip"][data-menu="punch"]', 300);
   await click('[data-act="page"][data-id="att"]', 700);
-  ok((await ev(`localStorage.getItem('wh_page')`)) === 'att' && !(await ev(`!!document.getElementById('m-chat')`)), '답을 기다리는 동안 다른 탭(근태)으로 이동 가능');
+  ok((await ev(`sessionStorage.getItem('wh_page')`)) === 'att' && !(await ev(`!!document.getElementById('m-chat')`)), '답을 기다리는 동안 다른 탭(근태)으로 이동 가능');
   await click('[data-act="page"][data-id="my"]', 700);
 
   // 2) 한글 조합 중 화면 갱신이 와도 입력이 깨지지 않는다

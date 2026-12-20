@@ -62,7 +62,17 @@ export const EXAMPLE_ITEMS = [
 
 const caret = '<span class="qcaret" aria-hidden="true"></span>';
 const chipBtn = (label, attrs, cls = '', disabled = false) => `<button class="qbtn${cls ? ' ' + cls : ''}" data-act="chat-chip" ${disabled ? 'disabled' : ''} ${attrs}><span class="qlab">${esc(label)}</span>${cls.includes('qbtn-parent') ? caret : ''}</button>`;
-const SUB_LABEL = { punch: '출퇴근', leave: '휴가', cal: '캘린더', todo: '투두', exp: '경비', pjt: 'PJT', stock: '재고', examples: '사용 예시' };
+const SUB_LABEL = { punch: '출퇴근', leave: '휴가', cal: '캘린더', todo: '투두', exp: '경비', pjt: 'PJT', stock: '재고', examples: '사용 예시', more: '더보기' };
+/** 모바일 한 줄 배치:자주 쓰는 출퇴근·휴가·캘린더·투두만 줄에 두고, 나머지는 [더보기] 팝업에서 연다(데스크톱은 그대로 한 줄). */
+export const MORE_MENUS = ['exp', 'pjt', 'stock', 'examples'];
+const moreOpen = open => open === 'more' || MORE_MENUS.includes(open);
+const MORE_ITEMS = () => [
+  chipBtn('연장', `data-cmd="/연장 " title="시간을 이어서 입력하세요. 예: /연장 2"`, 'qsub'),
+  chipBtn('경비 ›', `data-menu="exp" title="이달 경비 내역, 결재 문자나 한 줄로 담기"`, 'qsub'),
+  chipBtn('PJT ›', `data-menu="pjt" title="현황 조회, PJT등록, PJT수행 연결"`, 'qsub'),
+  chipBtn('재고 ›', `data-menu="stock" title="재고 조회, 바코드 입고·불출·등록"`, 'qsub'),
+  chipBtn('사용 예시 ›', `data-menu="examples" title="사용 방법 예시"`, 'qsub'),
+].join('');
 const subAttrs = (cmd, mode, title) => {
   if (mode === 'say') return `data-say="${esc(cmd)}"`;
   if (mode === 'fill') return `data-fill="${esc(cmd)}" data-caret="0" title="${esc(title || '앞에 이름을 적으세요')}"`;
@@ -75,15 +85,16 @@ export function chipsHtml(open) {
   const main = [
     chipBtn('출퇴근', `data-menu="punch" aria-expanded="${open === 'punch'}"`, 'qbtn-parent', lock),
     chipBtn('휴가', `data-menu="leave" aria-expanded="${open === 'leave'}"`, 'qbtn-parent', lock),
-    chipBtn('연장', `data-cmd="/연장 " title="시간을 이어서 입력하세요. 예: /연장 2"`, '', lock),
-    chipBtn('경비', `data-menu="exp" aria-expanded="${open === 'exp'}" title="이달 경비 내역, 결재 문자나 한 줄로 담기"`, 'qbtn-parent', lock),
+    chipBtn('연장', `data-cmd="/연장 " title="시간을 이어서 입력하세요. 예: /연장 2"`, 'chip-sec', lock),
+    chipBtn('경비', `data-menu="exp" aria-expanded="${open === 'exp'}" title="이달 경비 내역, 결재 문자나 한 줄로 담기"`, 'qbtn-parent chip-sec', lock),
     chipBtn('캘린더', `data-menu="cal" aria-expanded="${open === 'cal'}" title="내일 일정 등록, 다른 사람 일정 조회"`, 'qbtn-parent', lock),
     chipBtn('투두', `data-menu="todo" aria-expanded="${open === 'todo'}" title="투두 등록·조회, 다른 사람에게 지시"`, 'qbtn-parent', lock),
-    chipBtn('PJT', `data-menu="pjt" aria-expanded="${open === 'pjt'}" title="현황 조회, PJT등록, PJT수행 연결"`, 'qbtn-parent', lock),
-    chipBtn('재고', `data-menu="stock" aria-expanded="${open === 'stock'}" title="재고 조회, 바코드 입고·불출·등록"`, 'qbtn-parent', lock),
-    chipBtn('사용 예시', `title="사용 방법 예시" data-menu="examples" aria-expanded="${open === 'examples'}"`, 'qbtn-parent chip-end'),
+    chipBtn('PJT', `data-menu="pjt" aria-expanded="${open === 'pjt'}" title="현황 조회, PJT등록, PJT수행 연결"`, 'qbtn-parent chip-sec', lock),
+    chipBtn('재고', `data-menu="stock" aria-expanded="${open === 'stock'}" title="재고 조회, 바코드 입고·불출·등록"`, 'qbtn-parent chip-sec', lock),
+    chipBtn('사용 예시', `title="사용 방법 예시" data-menu="examples" aria-expanded="${open === 'examples'}"`, 'qbtn-parent chip-end chip-sec'),
+    chipBtn('더보기', `title="연장·경비·PJT·재고·사용 예시" data-menu="more" aria-expanded="${moreOpen(open)}"`, 'qbtn-parent chip-more'),
   ].join('');
-  const items = open === 'examples'
+  const items = open === 'more' ? MORE_ITEMS() : open === 'examples'
     ? EXAMPLE_ITEMS.map(([label, id]) => chipBtn(label, `data-example="${esc(id)}"`, 'qsub')).join('')
     : open === 'exp'
       ? CHIP_MENUS.exp.map(([label, id]) => chipBtn(label, `data-exp="${esc(id)}"`, 'qsub')).join('')

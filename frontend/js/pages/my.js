@@ -253,7 +253,12 @@ export async function act(a, el) {
     return task(() => cmd.askSearch(src.searchFor, history));
   } else if (a === 'chat-chip') {
     drawer = null;
-    if (el.dataset.menu) { chipOpen = chipOpen === el.dataset.menu ? null : el.dataset.menu; return false; }
+    if (el.dataset.menu) {
+      const m = el.dataset.menu;
+      const sameMore = m === 'more' && input.MORE_MENUS.includes(chipOpen);    // 더보기에서 연 하위 메뉴도 [더보기]로 닫는다
+      chipOpen = chipOpen === m || sameMore ? null : m;
+      return false;
+    }
     chipOpen = null;
     if (el.dataset.stk === 'lookup') return task(() => stock.lookup());
     if (el.dataset.stk === 'in') { stock.openMove('in'); return false; }

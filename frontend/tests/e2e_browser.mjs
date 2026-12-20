@@ -33,7 +33,11 @@ const clickIf = async sel => { if (await ev(`!!document.querySelector(${JSON.str
 const admTab = async id => { await click(`[data-act="adm-grp"][data-leaves~="${id}"]`); await clickIf(`[data-act="adm-tab"][data-id="${id}"]`); };
 const type = async (v) => { await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true}));})()`); };
 const enter = async () => { await ev(`document.getElementById('inp').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))`); await sleep(900); };
-const tabs = () => ev(`[...document.querySelectorAll('#nav .tab')].map(b=>b.textContent.replace(/\\d+$/,'').trim())`);
+// 탭에는 긴 이름(.t-long)과 휴대폰용 짧은 이름(.t-short)이 함께 들어 있어 긴 이름만 읽는다
+const tabs = () => ev(`[...document.querySelectorAll('#nav .tab')].map(b=>(b.querySelector('.t-long')?.textContent || b.textContent).trim())`);
+// 채팅 헤더 버튼은 글자 뒤에 아이콘이 붙으므로 이름표(aria-label)로 찾는다
+const headBtn = label => `[...document.querySelectorAll('.m-head .btn')].find(b=>(b.getAttribute('aria-label')||'').startsWith(${JSON.stringify(label)}))`;
+const GREET = '좋은 하루 시작하세요';   // 오늘 안내 카드(인사말)
 async function shot(name, w) {
   if (!SHOTS) return;
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 600 });
@@ -51,12 +55,12 @@ await ev('localStorage.clear()'); await send('Page.navigate', { url: URL_ + '?si
 // --- 직원: 새 상단 구조 ---
 await click('[data-act="login"][data-uid="u_me"]');
 let t = await text();
-ok(JSON.stringify(await tabs()) === JSON.stringify(['my AI', '캘린더근태', 'PJT수행', 'PJT등록', 'PJT완료', '설정']), '상단 탭: my AI · PJT수행 · PJT등록 · PJT완료 · 캘린더근태 · 설정 (숫자 없음)');
-ok(await ev(`document.querySelector('#nav .tab.on').textContent.trim()`) === 'my AI', '로그인 후 기본 화면은 my AI');
+ok(JSON.stringify(await tabs()) === JSON.stringify(['my AI', '캘린더근태', 'PJT수행', 'PJT등록', 'PJT완료', '설정']), '상단 탭: my AI · 캘린더근태 · PJT수행 · PJT등록 · PJT완료 · 설정 (숫자 없음)');
+ok(await ev(`document.querySelector('#nav .tab.on .t-long').textContent.trim()`) === 'my AI', '로그인 후 기본 화면은 my AI');
 const head = await ev(`document.querySelector('.m-head').innerText`);
 ok(!head.includes('하루 100회') && !head.includes('이 브라우저에 저장') && !head.includes('Claude Haiku') && head.includes('my AI') && head.includes('과거 대화') && head.includes('대화 지우기'), '채팅 헤더: 안내 문구 제거, [과거 대화] 버튼이 [대화 지우기] 앞에 있음');
-ok(await ev(`(()=>{const b=[...document.querySelectorAll('.m-head .btn')].map(x=>x.textContent.trim()); return b.indexOf(b.find(x=>x.startsWith('과거 대화'))) < b.indexOf('대화 지우기');})()`), '[과거 대화] 가 [대화 지우기] 바로 앞');
-ok(t.includes('안녕하세요, my AI입니다') && t.includes('개인 채널') && t.includes('오늘 근태') && !/[\u2460-\u2473]/.test(t), 'my AI: 채널·대화·우측 패널 구성, 원문자 번호 없음');
+ok(await ev(`(()=>{const b=[...document.querySelectorAll('.m-head .btn')].map(x=>x.getAttribute('aria-label')||''); return b.indexOf(b.find(x=>x.startsWith('과거 대화'))) === b.indexOf('대화 지우기') - 1;})()`), '[과거 대화] 가 [대화 지우기] 바로 앞');
+ok(t.includes(GREET) && t.includes('개인 채널') && t.includes('오늘 근태') && !/[\u2460-\u2473]/.test(t), 'my AI: 채널·대화·우측 패널 구성, 원문자 번호 없음');
 ok(!(await tabs()).includes('관리'), '직원에게 관리 탭 없음');
 await shot('01-my', 1280);
 
@@ -82,7 +86,7 @@ t = await text(); ok(t.includes('09:00에 출근한 상태입니다. 먼저 퇴�
 await click('[data-act="chat-clear"]');
 ok(await ev(`!!document.querySelector('.dlg')`), '대화 지우기는 디자인 확인창을 거침');
 await click('.dlg [data-dlg="yes"]');
-ok(!(await text()).includes('이미 출근 상태입니다') && (await text()).includes('안녕하세요, my AI입니다'), '확인 후 인사말만 남음');
+ok(!(await text()).includes('출근한 상태입니다') && (await text()).includes(GREET), '확인 후 인사말(오늘 안내)만 남음');
 await type('/퇴근'); await enter();
 await ev(`(()=>{const s=document.querySelector('[data-pos-msg]'); s.value='bs'; s.dispatchEvent(new Event('change',{bubbles:true}));})()`); await sleep(600);
 t = await text(); ok(t.includes('GPS 근태 · 직퇴근') && t.includes('등록되지 않은 위치') && t.includes('반경 300m 밖입니다') && t.includes('직퇴근으로 기록하시겠습니까?'), '반경 밖 퇴근 → 위치 카드가 직퇴근 질문으로 바뀜(미등록 위치)');
@@ -112,9 +116,9 @@ t = await text(); ok(t.includes('12/3(목) 18:00~21:00'), '/연장 12/3 18:00~21
 await type('/연장 2시간 밥'); await enter();
 t = await text(); ok(t.includes("'밥' 은(는) 이해하지 못했습니다") && t.includes('사용법: /연장'), '알 수 없는 말이 섞이면 추측하지 않고 사용법 안내');
 ok((await ev(`document.querySelector('.m-right').innerText`)).includes('연장 19:00~21:00'), '우측 패널 신청 내역 갱신');
-// 예정 명령
+// 경비: 날짜 없는 한 줄은 담지 않고 형식을 안내(다음 말이 형식에 안 맞으면 대기는 풀린다)
 await type('/경비 12500 식대'); await enter();
-t = await text(); ok(t.includes('예정') && t.includes('경비 청구') && t.includes('저장되지 않았습니다'), '/경비 는 예정 안내(저장 안 됨 명시)');
+t = await text(); ok(t.includes('담을 경비를 보내 주세요') && !t.includes('경비에 담았습니다'), '/경비 날짜 없는 금액 → 담지 않고 형식 안내');
 await type('안녕'); await enter();
 t = await text();
 ok(t.includes('my AI입니다') && (await ev(`!![...document.querySelectorAll('.chip')].find(c=>c.textContent==='일반 챗봇')`)), '자연어: Claude 키가 없으면 일반 챗봇이 답하고 [일반 챗봇] 표시');
@@ -158,13 +162,13 @@ await send('Page.navigate', { url: URL_ }); await sleep(1800);
 t = await text();
 ok(!t.includes('old1') && !t.includes('ancient'), '새로고침 직후에는 오늘 대화만 보임(과거는 숨김)');
 ok(!(await ev(`localStorage.getItem('wh_chat_u_me')`)).includes('ancient'), '10일이 지난 대화(11/10)는 자동 삭제');
-ok((await ev(`[...document.querySelectorAll('.m-head .btn')].find(b=>b.textContent.startsWith('과거 대화')).textContent.trim()`)) === '과거 대화 (2일)', '[과거 대화 (2일)] 버튼 활성(최근 10일 이내 2일치)');
+ok((await ev(`${headBtn('과거 대화')}.getAttribute('aria-label')`)) === '과거 대화 2일' && !(await ev(`${headBtn('과거 대화')}.disabled`)), '[과거 대화 2일] 버튼 활성(최근 10일 이내 2일치)');
 await click('[data-act="chat-past"]');
 t = await text();
 ok(t.includes('old1 어제의 어제 질문') && t.includes('old2 지난 질문') && t.includes('11/25(수)') && t.includes('11/26(목)') && t.includes('old1 답변'), '버튼을 누르면 과거 대화가 날짜 구분과 함께 로딩');
-ok(await ev(`!!document.querySelector('.past[inert]') && !!document.querySelector('.past [data-act="chat-ask"]')`), '과거 대화는 읽기 전용(inert): 지난 질문 카드 버튼은 눌러도 동작하지 않음');
+ok(await ev(`!!document.querySelector('.past [inert]') && !!document.querySelector('.past [inert] [data-act="chat-ask"]')`),'과거 대화는 읽기 전용(inert): 지난 질문 카드 버튼은 눌러도 동작하지 않음');
 ok(await ev(`(()=>{const o=document.querySelector('.past').getBoundingClientRect().top, n=[...document.querySelectorAll('.mrow')].filter(r=>!r.closest('.past'))[0].getBoundingClientRect().top; return o<n;})()`), '과거 대화는 오늘 대화 위에 표시');
-ok((await ev(`[...document.querySelectorAll('.m-head .btn')].find(b=>b.textContent.startsWith('과거 대화')).textContent.trim()`)) === '과거 대화 접기', '버튼이 [과거 대화 접기]로 바뀜');
+ok((await ev(`${headBtn('과거 대화')}.getAttribute('aria-label')`)) === '과거 대화 접기','버튼이 [과거 대화 접기]로 바뀜');
 await click('[data-act="chat-past"]');
 ok(!(await text()).includes('old1 어제의 어제 질문'), '접으면 다시 오늘 대화만');
 // 날짜가 바뀌면: 어제까지의 대화는 과거로, 화면은 새 인사말로 시작
@@ -172,8 +176,8 @@ await ev(`fetch(location.origin.replace('5500','8000')+'/dev/clock'.replace(/^/,
 await sleep(400);
 await send('Page.navigate', { url: URL_ }); await sleep(1800);
 t = await text();
-ok(t.includes('안녕하세요, my AI입니다') && !t.includes('연장근무 신청') && t.includes('2026-11-28'), '다음 날: 오늘 대화는 새 인사말로 시작(전날 대화는 숨김)');
-ok((await ev(`[...document.querySelectorAll('.m-head .btn')].find(b=>b.textContent.startsWith('과거 대화')).textContent.trim()`)) === '과거 대화 (3일)', '[과거 대화 (3일)]: 11/25·11/26 + 전날(11/27) 대화');
+ok(t.includes(GREET) && !t.includes('연장근무 신청') && t.includes('2026-11-28'), '다음 날: 오늘 대화는 새 인사말로 시작(전날 대화는 숨김)');
+ok((await ev(`${headBtn('과거 대화')}.getAttribute('aria-label')`)) === '과거 대화 3일', '[과거 대화 3일]: 11/25·11/26 + 전날(11/27) 대화');
 await click('[data-act="chat-past"]');
 t = await text();
 ok(t.includes('연장근무 신청') && t.includes('직퇴근하셨습니다') && t.includes('old2 지난 질문') && t.includes('11/27(금)'), '[과거 대화]로 전날(11/27) 대화까지 최근 10일치 로딩');
@@ -191,32 +195,36 @@ for (const [tab, word] of [['pjt', '통합 ERP 고도화'], ['reg', '프로젝�
 await shot('03-pjt', 1280);
 // --- 캘린더근태 ---
 await click('[data-act="page"][data-id="att"]');
-t = await text(); ok(t.includes('내 근태와 일정') && t.includes('캘린더') && t.includes('외부 시스템 연동 예정') && t.includes('주간 근무시간') && t.includes('초과근무 신청·승인') && t.includes('연차 · 보상휴가 사용 내역') && !(await ev(`!!document.querySelector('[data-act="punch"]')`)), '캘린더근태 탭(간단): 캘린더·투두·주간 근무시간·초과근무(월)·휴가 사용 내역(분기), 출근 버튼 없음(모바일 my AI 에서)');
+t = await text(); ok(t.includes('내 근태와 일정') && t.includes('캘린더') && t.includes('캘린더 서버 저장') &&t.includes('주간 근무시간') && t.includes('초과근무 신청·승인') && t.includes('연차 · 보상휴가 사용 내역') && !(await ev(`!!document.querySelector('[data-act="punch"]')`)), '캘린더근태 탭(간단): 캘린더·투두·주간 근무시간·초과근무(월)·휴가 사용 내역(분기), 출근 버튼 없음(모바일 my AI 에서)');
 // 캘린더 1달/2주
-ok((await ev(`document.getElementById('cal-title').textContent`)) === '2026년 11월' && (await ev(`document.querySelectorAll('.cal-g .cal-c').length`)) === 42 && await ev(`!!document.querySelector('.cal-c.today[data-d="2026-11-27"]')`), '캘린더 1달 보기: 2026년 11월(6주 42칸), 오늘(11/27) 표시');
+ok((await ev(`document.getElementById('cal-title').textContent`)) === '2026년 11월' && (await ev(`document.querySelectorAll('.cal-g .cal-c').length`)) === 35 && await ev(`!!document.querySelector('.cal-c.today[data-d="2026-11-27"]')`), '캘린더 1달 보기: 2026년 11월(필요한 주만, 5주 35칸), 오늘(11/27) 표시');
 await click('[data-act="cal-view"][data-v="2w"]');
-ok((await ev(`document.querySelectorAll('.cal-g .cal-c').length`)) === 14 && (await ev(`document.querySelector('.cal-g .cal-c').dataset.d`)) === '2026-11-23' && (await ev(`document.getElementById('cal-title').textContent`)).includes('11/23'), '2주 보기: 선택한 날이 속한 주(11/23 월)부터 14칸');
+ok((await ev(`document.querySelectorAll('.cal-g .cal-c').length`)) === 14 && (await ev(`document.querySelector('.cal-g .cal-c').dataset.d`)) === '2026-11-22' && (await ev(`document.getElementById('cal-title').textContent`)).includes('11/22'), '2주 보기: 선택한 날이 속한 주(11/22 일)부터 14칸');
 await click('[data-act="cal-nav"][data-d="1"]');
-ok((await ev(`document.querySelector('.cal-g .cal-c').dataset.d`)) === '2026-12-07', '2주 보기 [›] → 2주 뒤(12/7 월)부터');
+ok((await ev(`document.querySelector('.cal-g .cal-c').dataset.d`)) === '2026-12-06', '2주 보기 [›] → 2주 뒤(12/6 일)부터');
 await click('[data-act="cal-today"]'); await click('[data-act="cal-view"][data-v="month"]');
 // 일정 기록
 await click('[data-act="cal-sel"][data-d="2026-11-30"]');
-await ev(`document.getElementById('ev-n').value='고객사 미팅'; document.getElementById('ev-t').value='14:30'`);
-await click('[data-act="ev-add"]');
+await click('[data-act="ev-open"]');      // 일정 추가 창(선택한 날짜로 열림)
+await ev(`(()=>{const set=(id,v)=>{const e=document.getElementById(id); e.value=v; e.dispatchEvent(new Event('change',{bubbles:true}));}; set('cf-title','고객사 미팅'); set('cf-s-h','14'); set('cf-s-m','30'); set('cf-e-h','15'); set('cf-e-m','30');})()`);
+await click('[data-act="ev-save"]');
 ok(await ev(`document.querySelector('.cal-c[data-d="2026-11-30"]').textContent.includes('14:30 고객사 미팅')`) && (await text()).includes('11/30(월) 일정'), '일정 기록: 날짜 선택 → 제목·시간 입력 → 달력 칸에 표시');
 await send('Page.navigate', { url: URL_ }); await sleep(1500);
 await click('[data-act="page"][data-id="att"]');
-ok(await ev(`document.querySelector('.cal-c[data-d="2026-11-30"]').textContent.includes('고객사 미팅')`), '일정은 새로고침 후에도 유지(외부 연동 전 시연 저장소)');
-// 투두: 지시받은 투두 / 내가 기록하는 투두
-ok((await text()).includes('지시받은 투두') && (await text()).includes('내가 기록하는 투두') && (await text()).includes('오지원 과장 지시') && !(await ev(`!!document.querySelector('#td-assigned [data-act="todo-del"]')`)), '투두 2분할: 지시받은 투두(지시자 표시, 삭제 불가) / 내가 기록하는 투두');
+ok(await ev(`document.querySelector('.cal-c[data-d="2026-11-30"]').textContent.includes('고객사 미팅')`), '일정은 새로고침 후에도 유지(서버 저장)');
+// 투두: 지시받은 투두 / 내가 기록하는 투두 — 완료하면 [진행]에서 빠지고 [완료] 탭에 모인다
+ok((await text()).includes('지시받은 투두') && (await text()).includes('내가 기록하는 투두') && (await text()).includes('(오지원 과장)') &&!(await ev(`!!document.querySelector('#td-assigned [data-act="todo-del"]')`)), '투두 2분할: 지시받은 투두(지시자 표시, 삭제 불가) / 내가 기록하는 투두');
 await ev(`document.getElementById('td-n').value='보고서 제출'`); await click('[data-act="todo-add"]');
 ok(await ev(`document.getElementById('td-mine').textContent.includes('보고서 제출') && !document.getElementById('td-assigned').textContent.includes('보고서 제출')`) && (await ev(`document.getElementById('td-mine-h').textContent`)).includes('1개 남음'), '내 투두 추가(내가 기록하는 목록에만 들어감)');
 await click('#td-assigned [data-act="todo-toggle"]');
-ok((await ev(`document.getElementById('td-assigned-h').textContent`)).includes('1개 남음') && (await ev(`document.getElementById('td-assigned').textContent`)).includes('완료 1개'), '지시받은 투두는 완료 체크만 가능');
+ok((await ev(`document.getElementById('td-assigned-h').textContent`)).includes('1개 남음'), '지시받은 투두 완료 체크 → [진행]에서 빠짐(1개 남음)');
 await click('#td-mine [data-act="todo-toggle"]');
-ok((await ev(`document.getElementById('td-mine-h').textContent`)).includes('0개 남음') && (await ev(`document.getElementById('td-mine').textContent`)).includes('완료 1개'), '내 투두 완료 체크');
+ok((await ev(`document.getElementById('td-mine-h').textContent`)).includes('0개 남음') && !(await ev(`document.getElementById('td-mine').textContent`)).includes('보고서 제출'), '내 투두 완료 체크 → [진행]에서 빠짐');
+await click('[data-act="todo-tab"][data-v="done"]');
+ok((await ev(`document.getElementById('td-assigned-h').textContent`)).includes('1개') && (await ev(`document.getElementById('td-mine').textContent`)).includes('보고서 제출') && !(await ev(`!!document.querySelector('#td-assigned [data-act="todo-del"]')`)), '[완료] 탭: 완료한 지시 투두(삭제 불가)·내 투두가 모임');
 await click('#td-mine [data-act="todo-del"]');
 ok(!(await text()).includes('보고서 제출'), '내 투두 삭제');
+await click('[data-act="todo-tab"][data-v="open"]');
 await click('[data-act="cal-sel"][data-d="2026-11-30"]'); await click('[data-act="ev-del"]');
 ok(!(await text()).includes('고객사 미팅'), '일정 삭제');
 // 초과근무(월 기준)
@@ -234,7 +242,7 @@ await click('[data-act="leave-add"]');
 t = await text(); ok(t.includes('12/10(목)') && t.includes('연차 오전반차') && t.includes('승인'), '오전반차 등록 → 분기 사용 내역에 "연차 오전반차 · 승인"');
 await ev(`(()=>{document.getElementById('lv-d').value='2026-12-10'; document.getElementById('lv-h').value='am';})()`);
 await click('[data-act="leave-add"]');
-ok((await ev(`document.getElementById('toast').textContent`)).includes('오전에 휴가가 등록되어 있습니다'), '같은 날 오전 중복은 거절');
+ok((await ev(`document.getElementById('toast').textContent`)).includes('12/10(목)에 이미 휴가가 등록되어 있습니다'), '같은 날 오전 중복은 거절');
 await ev(`(()=>{document.getElementById('lv-d').value='2026-12-12'; document.getElementById('lv-h').value='full';})()`);
 await click('[data-act="leave-add"]');
 ok((await ev(`document.getElementById('toast').textContent`)).includes('휴일'), '토요일 휴가는 거절');
@@ -404,7 +412,7 @@ ok(['기본 사항','직군별 특성','내근직 · 시차직','외근직','자
 await admTab('staff');
 t = await text();
 ok(t.includes('개발본부 › 개발1팀 › 백엔드파트') && t.includes('경영지원본부 › 재무팀') && t.includes('경영지원본부'), '직원 목록: 본부›팀›파트 / 본부›팀 / 본부 경로 표시');
-ok(['사번·고용형태', '근로제도', '입사일·재직', '시급', '올해 배정 연차', '내년 배정 예정', '기초 이월'].every(h => t.includes(h)) && t.includes('재직 4년 9개월') && t.includes('차장 (현직급 체류 4년 9월)') && t.includes('잔여 16.0일') && t.includes('백엔드파트 설정') && t.includes('개별 지정') && /17일 02\/01/.test(t), '직원 목록: 입력값 전체 + 재직 기간·올해 배정·내년 배정 예정 연차');
+ok(['사번·고용형태', '근로제도', '입사일·재직', '시급', '올해 배정 연차', '내년 배정 예정', '기초 이월'].every(h => t.includes(h)) && t.includes('재직 4년 9개월') && t.includes('차장\n현직급 체류 4년 9월') && t.includes('잔여 16.0일') && t.includes('백엔드파트 설정') && t.includes('개별 지정') && /17일 02\/01/.test(t), '직원 목록: 입력값 전체 + 재직 기간·올해 배정·내년 배정 예정 연차');
 await ev(`document.querySelector('[data-act="staff-open"]').click()`); await sleep(700);
 const orgOpts = await ev(`[...document.getElementById('hr-org').options].map(o=>o.textContent.trim())`);
 ok(orgOpts.some(x => x.startsWith('개발본부 › 인프라파트')) && orgOpts.some(x => x.startsWith('경영지원본부 › QA파트')) && orgOpts.some(x => x.startsWith('개발본부 › 개발1팀 › 백엔드파트')) && orgOpts.some(x => x.startsWith('경영지원본부 (본부)') || x.startsWith('경영지원본부  (본부)')),
@@ -442,7 +450,8 @@ ok(t.includes('박지훈 과장님은 외근직이십니다') && t.includes('외
 await send('Page.navigate', { url: URL_ + '?sim=0' }); await sleep(1500);
 await type('/출근'); await enter(); await sleep(500);
 t = await text();
-ok(t.includes('모바일에서만 가능합니다') && !(await ev(`!!document.querySelector('[data-act="chat-ask"]')`)), 'PC(모바일 아님): 출근 명령은 "모바일에서만 가능" 안내, 기록 질문 없음');
+ok(t.includes('외근직은 출근·퇴근이 없습니다. 외근 기록은 모바일에서 GPS로 남겨 주세요.') && !(await ev(`!!document.querySelector('[data-act="chat-ask"]')`)), 'PC(모바일 아님): 외근직 출근 명령은 "모바일에서 GPS로" 안내, 기록 질문 없음');
+ok(!t.includes('퇴근 기록 없음'), '외근직: 지난 열린 출근(11/25 직출근)이 있어도 철야/퇴근 누락 질문을 되풀이하지 않음');
 await click('[data-act="page"][data-id="att"]'); await sleep(700);
 ok(!(await ev(`!!document.querySelector('[data-act="punch"]')`)) && (await text()).includes('출퇴근은 모바일 my AI'), '근태 화면: 출근·퇴근 버튼 없음 + 모바일 my AI 에서 기록한다는 안내');
 await send('Page.navigate', { url: URL_ + '?sim=1' }); await sleep(1500);
