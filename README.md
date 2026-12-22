@@ -250,6 +250,7 @@ frontend/     index.html · css/app.css · js/{core,chat,pages,pages/admin}   (�
   - PJT 발주 양식 **12개** `e2e_order.mjs` · 사용 방법 시연 모달 **18개** `e2e_pjtdemo.mjs` · 스레드 버블 **10개** `e2e_thread.mjs` · 마일스톤 **10개** `e2e_milestone.mjs` — 모두 새 데이터 + `DEV_CLOCK=2026-11-27T09:00:00+09:00` 개발 서버에서 `node frontend/tests/<파일> http://localhost:8000/`.
   - 시연 문서 캡처 `frontend/tests/demo_capture.mjs`(문서 자체는 저장소에 없음).
   - 1:1 실시간 **14개**: `node frontend/tests/e2e_dm_realtime.mjs http://localhost:8000/` (개발 서버) — Edge 3개(A=김서연 웹, B=박지훈 휴대폰, C=김서연 휴대폰): 초대·보내기·답장·내 다른 기기·my AI 가 누르지 않아도 실시간, 소유자도 남의 1:1 못 봄
+  - 답 말풍선 [실행] 버튼 **15개**: `node frontend/tests/e2e_quick_run.mjs http://localhost:8000/` (개발 서버, 새 데이터) — 가짜 LLM(포트 9461)이 명령을 글로만 안내하면 그 말풍선에 [외근 실행] 버튼, 누르거나 "실행"이라고만 답해도 실행(AI 재호출 없음), 한 번만 실행·새로 고침 유지, 명령 나열(셋 이상)에는 버튼 없음
   - my AI 비동기 처리 **12개**: `node frontend/tests/e2e_async.mjs http://localhost:8000/` (개발 서버) — 느린 가짜 LLM(5초) 답을 기다리는 동안 입력·다른 명령·메뉴·탭 이동, 답 도착, 한글 조합 입력 유지
   - my AI 대화 동기화 **11개**: `node frontend/tests/e2e_chat_sync.mjs http://localhost:8000/` (개발 서버) — Edge 2개(웹·휴대폰 크기)를 같은 사용자로: A→B·B→A 전달, 중복·인사말 중복 없음, 다른 사용자에겐 안 보임, [대화 지우기] 모든 기기
   - AI 연결 설정·관리 묶음 **22개**: 개발 서버(새 데이터, Claude 키 비움)를 띄운 뒤 `node frontend/tests/e2e_ai_settings.mjs http://localhost:8000/` — 스크립트가 가짜 OpenAI 호환 LLM(포트 9450)을 띄워 사내 연결로 씀: 소유자 전용 탭·키 끝 4자리만·[테스트]·고장 연결 → 사내 연결 대체·사내 데이터 작업 외부 연결 차단·답한 연결 이름·연결별 사용량. 서버 데이터를 바꾸므로 끝나면 서버를 다시 띄우세요.

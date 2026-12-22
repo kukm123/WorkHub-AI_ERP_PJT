@@ -285,7 +285,8 @@ export async function act(a, el) {
     }
     if (el.dataset.send) { M.me(el.dataset.cmd); return task(() => cmd.run(el.dataset.cmd)); }
     else { draft = el.dataset.cmd; focusInput = true; return false; }
-  } else if (a === 'chat-pick') { draft = el.dataset.cmd + ' '; focusInput = true; return false; }
+  } else if (a === 'chat-quick') { drawer = null; chipOpen = null; return task(() => cmd.quickRun(el.dataset.mid, el.dataset.cmd)); }
+  else if (a === 'chat-pick') { draft = el.dataset.cmd + ' '; focusInput = true; return false; }
   else if (a === 'chat-cal') {
     const msg = M.find(el.dataset.mid);
     const p = msg?.datePick;

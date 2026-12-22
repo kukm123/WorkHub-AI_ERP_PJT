@@ -175,8 +175,13 @@ const extras = m => {
   const src = (m.sources || []).filter(s => safeUrl(s.url)).slice(0, 8);
   if (src.length) h += `<div class="small src">출처 ${src.map((s, i) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" title="${esc(s.title || s.url)}">${i + 1}. ${esc(host(s.url))}</a>`).join(' ')}</div>`;
   if (m.datePick) h += calHtml(m);
+  if (m.quick?.length && !m.streaming) h += quickHtml(m);
   return h;
 };
+/** 답 글에 나온 명령의 [실행] 버튼(누르면 한 번 실행하고 '실행함'으로 바뀐다). "실행"이라고 답해도 같다. */
+const quickHtml = m => (m.quickUsed
+  ? `<div class="small muted mt">실행함 · ${esc(m.quickUsed)}</div>`
+  : `<div class="row mt" style="gap:.35rem;flex-wrap:wrap">${m.quick.map(c => `<button class="btn btn-p" data-act="chat-quick" data-mid="${esc(m.id)}" data-cmd="${esc(c)}" title="${esc(c)} 실행">${esc(c.slice(1))} 실행</button>`).join('')}</div>`);
 const isoOf = (y, mo, d) => `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 const dowSun = iso => { const [y, mo, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, d)).getUTCDay(); };
 const daysIn = (y, mo) => new Date(Date.UTC(y, mo, 0)).getUTCDate();

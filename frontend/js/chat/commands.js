@@ -53,12 +53,41 @@ export async function greetToday() {
 const PUNCH_CMDS = ['/출근', '/퇴근', '/직출근', '/직퇴근', '/외근', '/퇴근정정'];
 const SIMPLE_WORD = /^(출근|퇴근|직출근|직퇴근|외근)\s*(해줘|할게요?|합니다|등록(해줘)?|기록(해줘)?)?[.!]?$/;
 
+/** AI 답 글에 나온 인자 없는 명령(예: "/외근 명령을 제안드리고") → 말풍선의 [실행] 버튼. 긴 이름부터 찾는다(/퇴근정정 ≠ /퇴근). */
+const QUICK_RE = /\/(퇴근정정|자동출퇴근|직출근|직퇴근|출근|퇴근|외근)/g;
+export const quickCmds = text => {
+  const all = [...new Set([...String(text || '').matchAll(QUICK_RE)].map(x => '/' + x[1]))];
+  return all.length > 2 ? [] : all;            // 셋 이상이면 명령 목록 안내이지 권하는 말이 아니다
+};
+/** "실행"·"네"·"응"처럼 직전 답의 버튼·제안을 그대로 하겠다는 짧은 대답 */
+const GO_WORD = /^(실행|실행해(줘|요)?|진행(해줘|해요)?|해\s*줘|네|예|응|ㅇㅇ|ㅇ|ㄱ|ㄱㄱ|고|좋아요?|그래)[.!~]?$/;
+/** 짧은 대답이면 직전 my AI 답에서 실행할 것 하나를 찾는다: 말풍선 [실행] 버튼(하나일 때) 또는 아직 누르지 않은 제안 카드. */
+export function pendingGo(raw) {
+  if (!GO_WORD.test(String(raw || '').trim())) return null;
+  const last = [...M.todayList()].reverse().find(m => m.who === 'bot' && m.kind !== 'typing');
+  if (!last) return null;
+  if (last.quick?.length === 1 && !last.quickUsed) return { mid: last.id, quick: last.quick[0] };
+  if (last.kind === 'card' && last.card?.type === 'proposal' && !last.card.state) return { mid: last.id, proposal: true };
+  return null;
+}
+/** 말풍선 [실행] 버튼(또는 짧은 대답): 한 번만 실행하고 버튼은 '실행함'으로 바꾼다. */
+export async function quickRun(mid, cmd, echo = true) {
+  const m = M.find(mid);
+  if (!m || m.demo || m.quickUsed || !(m.quick || []).includes(cmd)) return;
+  m.quickUsed = cmd; M.save();
+  if (echo) M.me(cmd);
+  await run(cmd);
+}
+
 /** 입력 처리: 입력한 문장(슬래시 명령 포함)은 바로 시스템을 돌리지 않고 서버의 AI(설정 > AI·MCP 연결 > AI 연결)가 먼저 의도를 판단한다
  *  (내부 시스템 처리 / 외부 검색 / 기타). AI 를 쓸 수 없을 때(연결 없음·한도 초과·장애)만 아래 규칙으로 직접 처리한다.
  *  퀵버튼의 출근·퇴근은 입력 문장이 아니므로 run() 으로 바로 실행한다. */
 export async function runText(raw, history = []) {
   raw = raw.trim();
   if (raw === '/' || raw === '/도움말') return run('/도움말');
+  const go = pendingGo(raw);                  // "실행"·"네": 직전 답의 [실행] 버튼·제안 카드를 그대로 실행(같은 말을 다시 하지 않게)
+  if (go?.quick) return quickRun(go.mid, go.quick, false);
+  if (go?.proposal) return proposalAction(go.mid, 'run');
   const ws = workScope(raw);
   if (ws) return workReport(ws);              // v4.91 내 근무 기록 질문은 AI 를 거치지 않고 바로 카드로
   if (/^\/경비(?:\s|$)/.test(raw)) return run(raw);
@@ -184,7 +213,11 @@ async function askBot(text, history, forceSearch) {
     else { M.remove(typing.id); M.bot('⚠ ' + e.message); }
   } finally {
     M.remove(typing.id);
-    if (m) { m.streaming = false; M.save(); }
+    if (m) {
+      m.streaming = false;
+      if (!proposal && !fb && m.src === 'claude' && m.route !== 'general') { const qc = quickCmds(m.text); if (qc.length) m.quick = qc; }   // 글로만 안내한 명령에 [실행] 버튼
+      M.save();
+    }
     const direct = fb ? localOf(text) : null;
     if (direct && m) { M.remove(m.id); M.save(); proposal = null; }         // AI 없이 직접 처리할 입력이면 일반 챗봇 답을 지우고 명령으로 실행
     if (proposal && PUNCH_CMDS.includes(proposal.command)) { const cmd = proposal.command; proposal = null; redraw(); await run(cmd); }   // 출퇴근은 곧바로 위치 확인(예/아니오)으로
