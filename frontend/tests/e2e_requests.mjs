@@ -110,6 +110,23 @@ try {
   ok(await seen('승인취소 문자라 경비에 담지 않았습니다') && (await api('/expenses')).items.length === 2, '승인취소 문자는 담지 않고 [빼기] 안내'); await shot('cancel');
   await press('[data-act="exp-del"]');
   ok((await api('/expenses')).items.length === 1 && (await last()).includes('총 1건'), '[빼기] → 서버와 목록에서 빠짐');
+
+  // 6) PJT 수행·조회, 잔여, 휴일, 퇴근 정정, 퇴근 반복
+  const text = () => chatText();
+  await clear(); await say('PJT에 할일 등록해줘 로그 정리 ~12/10', 2500);
+  c = await text(); ok(c.includes('할일은 프로젝트 방에서 등록합니다') && c.includes('방 열기') && !c.includes('PJT 신규 등록'), 'PJT 할일 등록 → 신규 등록이 아니라 방으로 안내');
+  await clear(); await say('PJT 발주 올려줘', 2500); ok((await text()).includes('발주는 프로젝트 방에서 올립니다'), 'PJT 발주 → 방으로 안내');
+  await clear(); await say('PJT 예산 소진 현황 알려줘', 3000); ok((await text()).includes('예산 소진 62%'), 'PJT 예산 질문 → 현황');
+  await clear(); await say('PJT 등록하고 싶어', 2000); ok((await text()).includes('PJT 신규 등록'), 'PJT 등록 → 그대로 신규 등록');
+  await clear(); await say('연차 얼마나 남았어?', 2500); ok(/연차는 16일, 보상휴가는 10시간/.test(await text()), '잔여 질문 → 숫자로 답');
+  await clear(); await say('내일 연차 쓸게', 2500); c = await text(); ok(c.includes('휴일(주말·공휴일)이라') && !(await ev(`!!document.querySelector('#m-chat [data-act="chat-prop"]')`)), '휴일 연차 → [실행] 없이 안내');
+  await clear(); await say('12/9부터 12/10까지 보상휴가 쓸게', 2500); c = await last();
+  ok(c.includes('신청 불가') && !(await ev(`!!document.querySelector('#m-chat [data-act="chat-prop"]')`)), '신청할 수 없는 제안(잔여 부족)에는 [실행] 없음'); await shot('blocked');
+  await say('실행', 1500); ok((await text()).includes('이 내용으로는 신청할 수 없습니다'), '"실행"이라고 말해도 신청하지 않음');
+  await clear(); await say('어제 퇴근 못 찍었어', 2500); c = await text(); ok(c.includes('정정할 지난 퇴근이 없습니다') && !c.includes('[실행]'), '퇴근 정정 안내에 [실행] 문구 없음');
+  await clear(); await say('/퇴근', 2500); ok((await text()).includes('출근 기록이 없어 퇴근을 기록할 수 없습니다') && !(await ev(`!!document.querySelector('#m-chat [data-act="chat-ask"]')`)), '출근 전 /퇴근 → 묻지 않고 바로 안내');
+  await clear(); await say('/출근', 2500); await press('[data-act="chat-ask"][data-do="yes"]'); await say('/퇴근', 2500); await press('[data-act="chat-ask"][data-do="yes"]');
+  await clear(); await say('/퇴근', 2500); ok(/오늘 09:00에 이미 퇴근했습니다/.test(await text()), '퇴근 뒤 다시 /퇴근 → 이미 퇴근했다고 바로 안내');
   ok(!errors.length, '화면 예외 없음 ' + errors.join(' | '));
   console.log(`\n점검 ${n}건`);
 } finally { ws.close(); proc.kill(); }

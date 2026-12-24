@@ -117,3 +117,26 @@ def test_followup_half_day_and_hours():
     assert followup.resolve("오후", h, T, [])["proposal"]["command"] == "/오후반차"
     h = [{"role": "user", "text": "보상휴가 2시간 쓸래"}, {"role": "assistant", "text": "휴가 날짜를 알려 주세요."}]
     assert followup.resolve("12월 16일", h, T, []) is None                       # 종일로 바꾸지 않는다
+
+
+def _ask(client, h, text):
+    r = client.post("/bot/stream", headers=h, json={"text": text, "history": []})
+    assert r.status_code == 200, r.text
+    return r.text
+
+
+def test_fallback_answers_balance_and_refuses_holiday(client, auth):
+    h = auth("u_me")
+    a = _ask(client, h, "연차 얼마나 남았어?")
+    assert "연차는 16일, 보상휴가는 10시간 남았습니다" in a and '"proposal"' not in a
+    client.post("/leaves", headers=h, json={"date": "2026-12-02", "end": "2026-12-04", "type": "연차"})
+    assert "승인 대기 중인 휴가가 1건" in _ask(client, h, "보상휴가 몇 시간 남았어?")
+    w = _ask(client, h, "내일 연차 쓸게")                                    # 토요일
+    assert "11월 28일(토)은 휴일" in w and '"proposal"' not in w
+    assert '"proposal"' in _ask(client, h, "12/2 오후반차")
+
+
+def test_fallback_punch_texts_do_not_ask_to_press_run():
+    for t in ("어제 퇴근 못 찍었어", "출근할게", "외근 나갑니다"):
+        r = fallback.reply(t, T)
+        assert r["proposal"] and "[실행]" not in r["reply"]

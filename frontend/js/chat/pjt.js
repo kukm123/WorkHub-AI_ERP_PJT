@@ -17,7 +17,7 @@ export function openReg() {
   });
 }
 
-export async function openRun(list) {
+export async function openRun(list, lead = '') {
   let rows = list;
   if (!rows) {
     try { rows = await get('/projects'); } catch { rows = []; }
@@ -30,7 +30,7 @@ export async function openRun(list) {
   M.card({
     type: 'pjtgo',
     title: 'PJT수행 연결',
-    lead: '수행(할일·발주·단계·예산)은 PJT수행의 프로젝트 방에서 처리합니다. 아래 링크로 들어가거나, 방에서 말로 이어서 하면 됩니다.',
+    lead: lead || '수행(할일·발주·단계·예산)은 PJT수행의 프로젝트 방에서 처리합니다. 아래 링크로 들어가거나, 방에서 말로 이어서 하면 됩니다.',
     links,
   });
 }
@@ -92,6 +92,17 @@ export async function fromText(raw) {
   if (/^(PJT|프로젝트)(현황|조회|보여|알려|뭐)/i.test(t) || /내(PJT|프로젝트)/i.test(t) || /진행중(인)?(PJT|프로젝트)/.test(t)) {
     await lookup();
     return true;
+  }
+  if (/PJT|프로젝트/i.test(t)) {
+    // 'PJT에 할일 등록해줘'는 새 프로젝트가 아니라 방에서 하는 수행이다
+    const kind = /신규/.test(t) ? '' : /발주(?!처)/.test(t) ? 'order' : /할일|태스크|작업/.test(t) ? 'task' : '';
+    if (kind && /등록|추가|만들|올려|요청해|넣어/.test(t)) {
+      await openRun(null, (kind === 'order'
+        ? '발주는 프로젝트 방에서 올립니다. 방을 열고 이렇게 적어 주세요: @에이전트 개발 서버 2대 6500000원 발주 올려줘'
+        : '할일은 프로젝트 방에서 등록합니다. 방을 열고 이렇게 적어 주세요: @에이전트 로그 정리 할일 등록해줘 ~12/10') + ' — 제안 카드가 뜨고 PM이 승인하면 등록됩니다.');
+      return true;
+    }
+    if (/예산|소진|할일|태스크|발주|단계|진척|진행/.test(t) && /현황|상황|소진|조회|보여|알려|얼마|몇|뭐|어때|\?|(예산|할일|발주|단계|진척)$/.test(t)) { await lookup(); return true; }
   }
   if (/(PJT|프로젝트).*(등록|신규)|신규(PJT|프로젝트)|PJT등록|프로젝트등록/.test(t)) { openReg(); return true; }
   if (/(PJT|프로젝트).*(수행|연결)|PJT수행|프로젝트방|프로젝트연결/.test(t)) { await openRun(); return true; }

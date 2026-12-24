@@ -92,7 +92,7 @@ export async function start(cmd) {
   const drop = () => M.remove(wait.id);
   try {
     let day = null;
-    if (cmd === 'in' || cmd === 'dirIn' || !canPunch()) {
+    if (cmd !== 'field' || !canPunch()) {
       day = await get('/attendance/day');
       // 외근직은 출근·퇴근이 없어 모든 기록이 외근이 된다: 열린 출근을 물으면 닫을 수 없어 같은 질문이 되풀이되므로 묻지 않는다.
       // 지난 열린 출근은 관리자가 정정한다.
@@ -103,6 +103,13 @@ export async function start(cmd) {
         }
         return M.bot(`${openWhen(day)}에 ${day.open.kind_name}한 상태입니다. 먼저 퇴근해 주세요.`);
       }
+    }
+    // 닫을 출근이 없으면 [예]를 누르기 전에 알려 준다(외근직은 출근·퇴근이 없어 제외)
+    if ((cmd === 'out' || cmd === 'dirOut') && !day.open && day.regime?.type !== 'field') {
+      drop();
+      const last = (day.punches || []).filter(p => (p.kind === 'out' || p.kind === 'dirOut') && p.status !== '취소' && p.status !== '반려').pop();
+      return M.bot(last ? `오늘 ${hm(last.t)}에 이미 ${last.kind_name}했습니다. 다시 기록하지 않았습니다.`
+        : '출근 기록이 없어 퇴근을 기록할 수 없습니다. 먼저 출근해 주세요. 지난 퇴근을 못 찍었으면 /퇴근정정 을 입력하세요.');
     }
     if (!canPunch()) { drop(); return startTime(cmd, day); }
     if (S.cfg?.geo_consent && !S.user?.geo_consent?.at) {          // 운영: 첫 GPS 기록 전 위치정보 수집·이용 동의

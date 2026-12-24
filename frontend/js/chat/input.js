@@ -3,10 +3,24 @@
  * 구현 시점: Phase 2
  */
 import { esc } from '../core/util.js';
-import { CMDS } from './cmddefs.js';
+import { CMDS, GUIDES } from './cmddefs.js';
 
 export const popItems = v => (v.startsWith('/') && !/\s/.test(v) ? CMDS.filter(c => c[0].startsWith(v)) : []);
 export const popHtml = v => popItems(v).map((c, i) => `<button class="${i === 0 ? 'on' : ''}" data-act="chat-pick" data-cmd="${c[0]}"><b>${c[0]}</b><span class="muted">${esc(c[1])}${c[2] ? '' : ' (예정)'}</span></button>`).join('');
+
+/** 명령 뒤에 이어 쓸 내용(옅은 글씨). 이미 쓴 항목까지는 빼고 남은 것만. 쓰는 중인 말이 아직 어느 항목도 아니면 비운다. */
+export function guideOf(v) {
+  const m = String(v || '').match(/^(\/\S+)(\s*)([^\n]*)$/), slots = m && GUIDES[m[1]];
+  if (!slots) return '';
+  // 날짜로 읽은 부분은 지우고 다음 항목을 본다('12/2' 의 숫자를 시간으로 세지 않게)
+  let arg = m[3], last = -1;
+  slots.forEach(([re], i) => { const hit = arg.match(re); if (hit) { last = i; if (i === 0) arg = arg.replace(re, ' '); } });
+  if (m[3].trim() && last < 0) return '';
+  const rest = slots.slice(last + 1).map(s => s[1]).join(' ');
+  return rest && (/\s$/.test(v) ? '' : ' ') + rest;
+}
+export const guideHtml = v => { const g = guideOf(v); return g ? `<span class="gh-in">${esc(v)}</span><span class="gh">${esc(g)}</span>` : ''; };
+export function paintGuide(v) { const g = document.getElementById('inp-guide'); if (g) g.innerHTML = guideHtml(v); }
 
 export function autosize(el) {
   if (!el) return;

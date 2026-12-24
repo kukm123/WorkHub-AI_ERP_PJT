@@ -126,8 +126,8 @@ export function html(m) {
       const diff = d?.leave ? `<div class="small mt" style="line-height:1.6">${(d.before || []).map(x => `<div class="muted">${esc(x)}</div>`).join('')}${(d.after || []).map(x => `<div><b>${esc(x)}</b></div>`).join('')}</div>`
         : d ? `<div class="small mt" style="line-height:1.6">${d.scope === 'company' ? chip('회사 기본값', 'warn') + ' ' : ''}${d.changed ? '' : '<span class="muted">바뀌는 내용이 없습니다.</span>'}
         ${(d.after || []).map((a, i) => (d.before?.[i] && d.before[i] !== a ? `<div><span class="muted" style="text-decoration:line-through">${esc(d.before[i])}</span><br>→ <b>${esc(a)}</b></div>` : `<div class="muted">${esc(a)}</div>`)).join('')}</div>` : '';
-      return `<div class="card"><div class="card-k">my AI 제안 · 아직 실행되지 않았습니다</div><div class="bold">${esc(c.summary)}</div>${diff}<div class="small muted tabular mt">${line}</div>
-        <div class="row mt">${c.state === 'run' ? chip('실행함', 'ok') : c.state === 'cancel' ? chip('취소함') : m.demo ? `<button class="btn btn-p" disabled>실행</button><button class="btn" disabled>취소</button>` : `<button class="btn btn-p" data-act="chat-prop" data-do="run" data-mid="${m.id}">실행</button><button class="btn" data-act="chat-prop" data-do="cancel" data-mid="${m.id}">취소</button>`}</div></div>`;
+      return `<div class="card"><div class="card-k">my AI 제안 · ${d?.blocked ? '신청할 수 없습니다' : '아직 실행되지 않았습니다'}</div><div class="bold">${esc(c.summary)}</div>${diff}<div class="small muted tabular mt">${line}</div>
+        <div class="row mt">${c.state === 'run' ? chip('실행함', 'ok') : c.state === 'cancel' ? chip('취소함') : d?.blocked ? chip('신청 불가', 'bad') : m.demo ? `<button class="btn btn-p" disabled>실행</button><button class="btn" disabled>취소</button>` : `<button class="btn btn-p" data-act="chat-prop" data-do="run" data-mid="${m.id}">실행</button><button class="btn" data-act="chat-prop" data-do="cancel" data-mid="${m.id}">취소</button>`}</div></div>`;
     }
     case 'explist': {
       const items = c.items || [];

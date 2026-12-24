@@ -238,6 +238,7 @@ async function askBot(text, history, forceSearch) {
 export async function proposalAction(mid, what) {
   const m = M.find(mid);
   if (!m || m.demo || m.card.state) return;
+  if (what === 'run' && m.card.detail?.blocked) return M.bot('이 내용으로는 신청할 수 없습니다. ' + (m.card.detail.after?.[0] || ''));
   m.card.state = what === 'run' ? 'run' : 'cancel'; M.save();
   if (what !== 'run') return;
   const line = m.card.command + (m.card.args ? ' ' + m.card.args : '');
@@ -337,7 +338,7 @@ async function leaveDetail(proposal) {
   try {
     const v = await post('/leaves/preview', p.body), b = v.balance, u = b.unit;
     return { changed: true, before: [`${b.type} 잔여 ${b.now}${u}${b.pending ? ` (대기 중 다른 신청 ${b.pending}${u})` : ''}`], after: [`${v.summary}`, `모두 승인되면 ${b.type} 잔여 ${b.after}${u}`, ...(v.warn ? ['⚠ ' + v.warn] : [])], leave: true };
-  } catch (e) { return e.status === 401 ? null : { changed: false, after: ['⚠ ' + e.message], leave: true }; }
+  } catch (e) { return e.status === 401 ? null : { changed: false, blocked: e.status >= 400 && e.status < 500, after: ['⚠ ' + e.message], leave: true }; }
 }
 
 /** /연장 [날짜] 시간 [사유 내용]  |  /연장 [날짜] HH:MM~HH:MM [사유 내용]
@@ -404,10 +405,10 @@ async function overtime(arg) {
 async function otDetail(proposal) {
   try {
     const p = await otBody(proposal.args || '');
-    if (p.err) return { changed: false, after: ['⚠ ' + p.err], leave: true };
+    if (p.err) return { changed: false, blocked: true, after: ['⚠ ' + p.err], leave: true };
     const v = await post('/ot-requests/preview', p.body);
     return { changed: true, before: [`사유: ${p.body.reason}`], after: [`${mdy(v.date, today())} ${v.from}~${v.to}`, ...(v.warn ? ['⚠ ' + v.warn] : [])], leave: true };
-  } catch (e) { return e.status === 401 ? null : { changed: false, after: ['⚠ ' + e.message], leave: true }; }
+  } catch (e) { return e.status === 401 ? null : { changed: false, blocked: e.status >= 400 && e.status < 500, after: ['⚠ ' + e.message], leave: true }; }
 }
 
 /** 연장 카드의 [신청 취소] */

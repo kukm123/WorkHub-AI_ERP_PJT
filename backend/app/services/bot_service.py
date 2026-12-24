@@ -14,7 +14,7 @@ from app.agent import fallback, followup, guard, hub, prompts, usage
 from app.agent.client import AIError
 from app.agent.tools import ANALYZE_TOOL, SYSTEM_TOOLS, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
 from app.services import auto_punch_service
-from app.domain.dates import add_days, dow_of, monday_of
+from app.domain.dates import add_days, dow_of, is_date, is_workday, monday_of
 from app.domain.regime import site_of
 from app.services.settings_service import load_cfg
 from app.errors import bad_request
@@ -347,7 +347,9 @@ def _day_state(ctx, user, today) -> dict:
     d = att.day_view(ctx, user, today)
     live = [p for p in d["punches"] if p["status"] not in ("취소", "반려")]
     last = _last_record(ctx, user)
-    return {"open": bool(d["open"]),
+    b = lv.balance(ctx, user, today)
+    pend = {l.get("group") or l["id"] for l in ctx.repo.find("leaves", {"uid": user["id"]}) if l.get("status") == "대기"}
+    return {"open": bool(d["open"]), "leave": {"annual": b["annual_left"], "comp": b["comp_balance"], "pending": len(pend)},
             "recs": [{"kind": p["kind"], "hm": p["t"][11:16], "site": p.get("client") or p.get("site") or ""} for p in live],
             "last": {"d": last["t"][:10], "kind": last["kind"], "hm": last["t"][11:16], "site": last.get("client") or last.get("site") or ""} if last else None}
 
@@ -358,6 +360,10 @@ def _fallback_events(ctx, user, text, today, reason):
     except Exception:
         state = None
     r = fallback.reply(text, today, state)
+    pr = r["proposal"]
+    day = (pr["args"].split() or [""])[0] if pr and "~" not in pr["args"] else ""
+    if pr and pr["command"] in ("/연차", "/오전반차", "/오후반차", "/보상휴가") and is_date(day) and not is_workday(day, _holidays(ctx)):
+        r = {"reply": f"{followup.label(day)}은 휴일(주말·공휴일)이라 휴가를 쓸 수 없습니다. 다른 날짜를 알려 주세요.", "proposal": None}
     if REASON_NOTE.get(reason):
         yield {"type": "note", "text": REASON_NOTE[reason]}
     yield {"type": "text", "text": r["reply"]}

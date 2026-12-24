@@ -81,9 +81,9 @@ def ai(ctx):
 # ---------- 기본 흐름 ----------
 def test_without_key_uses_basic_chatbot_and_does_not_count(client, auth, ctx):
     assert ctx.ai is None
-    j = say(client, auth("u_me"), "내일 연차 쓸게")
+    j = say(client, auth("u_me"), "12월 1일 연차 쓸게")
     assert j["mode"] == "fallback" and j["reason"] == "disabled"
-    assert j["proposal"]["command"] == "/연차" and j["proposal"]["args"] == "2026-11-28"
+    assert j["proposal"]["command"] == "/연차" and j["proposal"]["args"] == "2026-12-01"
     assert j["usage"]["used"] == 0
     assert client.get("/bot/usage", headers=auth("u_me")).json()["enabled"] is False
 
@@ -129,7 +129,7 @@ def test_over_limit_switches_that_user_to_basic_chatbot(client, auth, ctx, ai):
     for i in range(3):
         assert say(client, h, f"질문 {i}")["mode"] == "claude"
     assert len(ai.calls) == 3
-    j = say(client, h, "내일 연차 쓸게")                      # 입력이 이미 690. 호출 없이 일반 챗봇
+    j = say(client, h, "12월 1일 연차 쓸게")                      # 입력이 이미 690. 호출 없이 일반 챗봇
     assert j["mode"] == "fallback" and j["reason"] == "limit" and "입력 토큰" in j["notice"] and "회" not in j["notice"]
     assert j["proposal"]["command"] == "/연차" and j["usage"]["limited"] is True and j["usage"]["used"] == 3 and j["usage"]["in_pct"] == 0
     j = say(client, h, "도움말")                               # 이후에는 안내 문구 없이 계속 일반 챗봇
@@ -164,7 +164,7 @@ def test_limit_is_per_user_and_resets_next_day(client, auth, ctx, ai):
 
 def test_api_failure_falls_back_but_still_counts(client, auth, ctx, ai):
     ai.err = True
-    j = say(client, auth("u_me"), "내일 오후반차")
+    j = say(client, auth("u_me"), "12월 1일 오후반차")
     assert j["mode"] == "fallback" and j["reason"] == "unavailable" and j["proposal"]["command"] == "/오후반차"
     assert j["usage"]["used"] == 1
     errs = ctx.repo.find("error_log", {"code": "ai_unavailable"})                   # v4.65: 실패 원인을 오류 기록에 남김
@@ -450,7 +450,7 @@ def test_stream_endpoint_events_for_system_and_general(client, auth, ai):
 
 
 def test_stream_endpoint_fallback_validation_and_auth(client, auth, ctx):
-    ev = sse(client, auth("u_me"), "내일 연차 쓸게")                  # 키 없음 → 일반 챗봇도 같은 이벤트 형식
+    ev = sse(client, auth("u_me"), "12월 1일 연차 쓸게")                  # 키 없음 → 일반 챗봇도 같은 이벤트 형식
     assert [e["type"] for e in ev] == ["meta", "note", "text", "proposal", "done"] and ev[0]["mode"] == "fallback" and ev[0]["reason"] == "disabled"
     assert client.post("/bot/stream", json={"text": "  "}, headers=auth("u_me")).status_code == 400
     assert client.post("/bot/stream", json={"text": "hi"}).status_code == 401
@@ -543,7 +543,7 @@ def test_classifier_uses_recent_context_and_small_budget(client, auth, ai):
 
 def test_classifier_failure_goes_to_system_route_and_fallback(client, auth, ai):
     ai.err = True
-    j = say(client, auth("u_me"), "내일 연차 쓸게")
+    j = say(client, auth("u_me"), "12월 1일 연차 쓸게")
     assert j["mode"] == "fallback" and j["reason"] == "unavailable" and j["proposal"]["command"] == "/연차"
 
 

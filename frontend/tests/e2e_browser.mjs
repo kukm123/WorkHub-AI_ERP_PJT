@@ -144,6 +144,8 @@ await click('[data-act="chat-ask"][data-do="yes"]');
 t = await text(); ok(t.includes('[대성건설 판교 현장]에서 외근 기록을 남겼습니다'), '외근 기록 → 등록 외근지(거래처)로 처리');
 // (아니오) → 기록하지 않음
 await type('/퇴근'); await enter();
+ok((await text()).includes('다시 기록하지 않았습니다'), '이미 퇴근한 뒤 /퇴근 → 묻지 않고 바로 안내');
+await type('/외근'); await enter();
 await click('[data-act="chat-ask"][data-do="no"]');
 t = await text(); ok(t.includes('취소했습니다. 기록하지 않았습니다.'), '(아니오) → 기록하지 않음');
 // 새로고침해도 대화 유지

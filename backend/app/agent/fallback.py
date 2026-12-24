@@ -180,6 +180,10 @@ def reply(text: str, today: str, state: dict | None = None) -> dict:
     if leave and ot:
         return {"reply": "휴가와 연장근무는 하나씩 신청해 주세요. 예: '모레 연차' 다음에 '내일 연장 2시간'.", "proposal": None}
     if leave:
+        b = (state or {}).get("leave")
+        if b and re.search(r"남았|남은|잔여|며칠|몇|얼마", t) and not CHANGE_WORD.search(t):
+            wait = f" 승인 대기 중인 휴가가 {b['pending']}건 있습니다(아직 차감 전)." if b.get("pending") else ""
+            return {"reply": f"연차는 {b['annual']:g}일, 보상휴가는 {b['comp']:g}시간 남았습니다.{wait}", "proposal": None}
         if CHANGE_WORD.search(t) or ASK_WORD.search(t):     # 조회·변경·확인 질문에는 신청을 제안하지 않는다
             return {"reply": "휴가 잔여·신청 내역은 [캘린더근태] 화면에서 볼 수 있고, 취소는 신청 카드나 휴가 내역의 [취소] 버튼으로 해요. 신청은 '내일 연차'처럼 말해 주세요.", "proposal": None}
         many = len(re.findall(DATE_WORD, t)) > 1
@@ -256,7 +260,7 @@ def reply(text: str, today: str, state: dict | None = None) -> dict:
         return {"reply": f"{day} 퇴근 시각부터 {_dur(mins)} 연장근무를 신청할까요?", "proposal": prop("/연장", head + arg + tail, f"{head}연장근무 {_dur(mins)} 신청")}
     if ("퇴근" in t and not ASK_WORD.search(t)
             and re.search(r"어제|그저께|지난|누락|못\s*찍|안\s*찍|못\s*했|안\s*했|미처리|빠졌|빠뜨", t)):
-        return {"reply": "지난 퇴근을 바로잡을까요? [실행]을 누르면 실제 퇴근 시각을 입력하는 카드가 나옵니다(관리자 확인 후 반영).", "proposal": prop("/퇴근정정", "", "퇴근 정정(지난 퇴근 누락)")}
+        return {"reply": "지난 퇴근 누락을 확인할게요. 정정할 기록이 있으면 실제 퇴근 시각을 입력하는 카드가 나옵니다(관리자 확인 후 반영).", "proposal": prop("/퇴근정정", "", "퇴근 정정(지난 퇴근 누락)")}
     for word, cmd in (("직출근", "/직출근"), ("직퇴근", "/직퇴근"), ("외근", "/외근"), ("출근", "/출근"), ("퇴근", "/퇴근")):
         if word not in t:
             continue
@@ -272,7 +276,7 @@ def reply(text: str, today: str, state: dict | None = None) -> dict:
                 return {"reply": f"이미 근무 중이에요{since}. 중복으로 기록하지 않았습니다.", "proposal": None}
             if cmd in ("/퇴근", "/직퇴근") and not opened:
                 return {"reply": "오늘 출근 기록이 없어 퇴근을 기록할 수 없어요. 지난 퇴근 누락이면 '어제 퇴근 못 찍었어'라고 말해 주세요.", "proposal": None}
-        return {"reply": f"{prefix}{word}을(를) 기록할까요? [실행]을 누르면 위치 확인 카드가 나옵니다.", "proposal": prop(cmd, "", f"{word} 기록")}
+        return {"reply": f"{prefix}{word} 기록을 진행할게요. 이어서 나오는 안내를 확인해 주세요.", "proposal": prop(cmd, "", f"{word} 기록")}
     if re.search(r"^(안녕|하이|hello|hi)\b|반가워|고마워|감사", t, re.I):
         return {"reply": "안녕하세요, my AI입니다. 근태·휴가를 도와드려요. " + HELP, "proposal": None}
     return {"reply": "죄송해요, 잘 이해하지 못했어요. " + EXAMPLES + " 명령 목록: " + HELP, "proposal": None}

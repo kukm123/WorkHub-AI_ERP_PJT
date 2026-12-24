@@ -177,6 +177,10 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .m-chip-sub .qsub:hover,.m-chip-sub .btn:hover{background:var(--accent-soft)}
 .m-input{display:flex;gap:.5rem;align-items:flex-end;padding:.75rem}
 .m-input textarea{resize:none;max-height:40vh}
+.inp-wrap{position:relative;flex:1;min-width:0;display:flex}
+.m-input textarea,.m-input .inp-guide{line-height:1.35}
+.m-input .inp-guide{position:absolute;inset:0;pointer-events:none;background:transparent;border-color:transparent;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.inp-guide .gh-in{visibility:hidden}.inp-guide .gh{color:var(--muted);opacity:.6}
 .m-pop{position:absolute;left:1rem;right:1rem;bottom:100%;background:var(--surface);border:1px solid var(--line);border-radius:.75rem;box-shadow:0 8px 24px rgba(0,0,0,.15);overflow:hidden;z-index:10}
 .m-pop button{display:flex;gap:.75rem;width:100%;padding:.4rem .8rem;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;font-size:.8125rem}
 .m-pop button:hover,.m-pop button.on{background:var(--sunken)}
@@ -659,6 +663,7 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
   .m-chips .chip-end{margin-left:0}
   .m-chip-sub{left:.5rem;right:.5rem;margin:0;padding:.4rem .5rem}
   .m-input{gap:.35rem;padding:.45rem .6rem calc(.45rem + env(safe-area-inset-bottom))}
+  .m-input .inp-guide{box-sizing:border-box;padding:.55rem .9rem;font-size:1rem}
   .m-input textarea{box-sizing:border-box;border-radius:1.25rem;padding:.55rem .9rem;min-height:2.5rem;font-size:1rem;line-height:1.35;overflow-y:auto;scrollbar-width:none}
   .m-input textarea::-webkit-scrollbar{display:none}
   .m-input .btn{min-height:2.5rem;padding:.3rem .55rem;flex:none}

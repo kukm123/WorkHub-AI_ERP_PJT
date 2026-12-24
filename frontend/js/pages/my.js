@@ -130,7 +130,7 @@ export function html() {
         ${input.chipsHtml(chipOpen)}
         ${records.menuHtml()}
         ${mydocs.docs.uploadPanel({})}
-        <div class="m-input"><textarea id="inp" rows="1" class="fld" enterkeyhint="enter" data-enter="chat-send" aria-label="메시지 입력" placeholder="메시지 입력 · / 명령어">${esc(draft)}</textarea>
+        <div class="m-input"><div class="inp-wrap"><textarea id="inp" rows="1" class="fld" enterkeyhint="enter" data-enter="chat-send" aria-label="메시지 입력" placeholder="메시지 입력 · / 명령어">${esc(draft)}</textarea><div id="inp-guide" class="fld inp-guide" aria-hidden="true">${input.guideHtml(draft)}</div></div>
           ${records.buttonHtml()}
           <button class="btn m-icon" data-act="fd-pick" title="문서 올리기 · 텍스트(md) 변환 → 300자 요약 (대화창에 끌어다 놓아도 됩니다)" aria-label="문서 올리기">📎</button><input type="file" id="fd-file" accept="${ACCEPT}" hidden>
           <button class="btn btn-p m-send" data-act="chat-send" aria-label="전송"><span class="t-long">전송</span><span class="t-short" aria-hidden="true">➤</span></button></div></footer>
@@ -160,6 +160,7 @@ export function afterRender() {
   stock.mountScan();
   const inp = document.getElementById('inp');
   input.autosize(inp);
+  if (inp && !dm.isOpen()) input.paintGuide(inp.value);
   if (focusInput && inp) {
     focusInput = false;
     inp.focus();
@@ -356,6 +357,7 @@ export function input_(el) {
   if (dm.isOpen()) { dm.setDraft(el.value); input.autosize(el); return; }
   draft = el.value;
   input.autosize(el);
+  input.paintGuide(draft);
   const p = document.getElementById('m-pop'), h = input.popHtml(draft);
   if (p) { p.innerHTML = h; p.style.display = h ? 'block' : 'none'; }
 }
