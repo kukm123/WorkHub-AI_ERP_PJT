@@ -215,6 +215,9 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .wb-day.hol .wb-d{color:var(--bad)}
 .wb-d{font-size:.72rem;font-weight:700;color:var(--muted);padding-top:.1rem}
 .wb-ev{font-size:.75rem;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-st{display:inline-block;font-size:.65rem;font-weight:700;line-height:1.3;padding:0 .25rem;border-radius:.2rem;background:var(--sunken);color:var(--muted)}
+.wb-st.ok{background:var(--accent-soft);color:var(--accent)}
+.wb-st.wait{background:var(--warn-soft);color:var(--warn)}
 .wb-todo{display:flex;gap:.4rem;align-items:flex-start;font-size:.78rem;line-height:1.35;margin:.28rem 0}
 .tc{text-align:center}
 .cols3{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem}

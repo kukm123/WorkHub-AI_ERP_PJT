@@ -154,16 +154,24 @@ await login('u_me'); await click('[data-act="page"][data-id="pjt"]'); await clic
 await click('[data-act="pjt-ord"][data-do="approve"]');
 ok((await text()).includes('제경비 차감'), 'PM 승인 → 계획의 예산 항목(제경비)에서 차감');
 
-// 소유자: 투입 인력이 아니어도 대화는 참여(업무 처리는 불가)
+// 전사 관리자: 투입 인력이 아니어도 대화는 참여(업무 처리는 불가)
+await login('u_fm');
+await click('[data-act="page"][data-id="pjt"]');
+await click('[data-act="pjt-open"][data-id="p_demo2"]');
+t = await text();
+ok(t.includes('대화만 참여합니다') && await ev(`!!document.getElementById('pjt-inp')`) && !(await ev(`!!document.querySelector('[data-act="pjt-gate-propose"]')`)), '전사 관리자: 투입 인력이 아니면 대화만 참여(입력창은 표시, 업무 버튼 없음)');
+await say('일정 확인 부탁드립니다');
+ok((await text()).includes('일정 확인 부탁드립니다'), '전사 관리자 메시지 전송');
+await say('/할일 관리자 보고서');
+ok((await text()).includes('투입 인력만') && !(await ev(`[...document.querySelectorAll('.m-right')].some(e=>e.innerText.includes('관리자 보고서'))`)), '전사 관리자 /할일 → 투입 인력만 안내, 등록되지 않음');
+// 소유자: 투입되지 않아도 PM 권한(v4.67)
 await login('u_owner');
 await click('[data-act="page"][data-id="pjt"]');
 await click('[data-act="pjt-open"][data-id="p_demo2"]');
 t = await text();
-ok(t.includes('대화만 참여합니다') && await ev(`!!document.getElementById('pjt-inp')`), '소유자: 투입 인력이 아니어도 입력창 표시(대화만 참여 안내)');
-await say('일정 확인 부탁드립니다');
-ok((await text()).includes('일정 확인 부탁드립니다'), '소유자 메시지 전송');
-await say('/할일 보고서');
-ok((await text()).includes('투입 인력만'), '소유자 /할일 → 투입 인력만 안내');
+ok(!t.includes('대화만 참여합니다') && t.includes('내 역할 PM'), '소유자: 투입되지 않아도 PM 권한으로 참여(v4.67)');
+await say('/할일 소유자 보고서');
+ok(await ev(`[...document.querySelectorAll('.m-right')].some(e=>e.innerText.includes('소유자 보고서'))`), '소유자 /할일 → 칸반에 등록');
 // ---------- PJT등록 ----------
 await login('u_me');
 await click('[data-act="page"][data-id="reg"]');
@@ -184,9 +192,11 @@ await setv('#rg-kind', '구축', 'change');
 await setv('#rg-name', '물류 대시보드 구축');
 ok((await text()).includes('[구축] 물류 대시보드 구축'), '결의서 사업명: [구분] 프로젝트명');
 await setv('#rg-client', '대한물류');
-await setv('#rs-mat', '7');
-ok((await text()).includes('합계 90%') && await ev(`document.querySelector('[data-act="reg-submit"]').disabled`), '배분 합계 90% → 오류·비활성');
-await setv('#rs-mat', '17');
+// 예산 자동 산정: 총액 = (인건비 + 구매 + 외주비 + 기타비용) / 0.88, 제경비 12%
+const split = () => ev(`document.getElementById('reg-split').innerText.replace(/\\s+/g,' ')`);
+await setv('#rg-out', '10000000');
+let sp = await split();
+ok(sp.includes('62.1% · 24,000,000원') && sp.includes('25.9% · 10,000,000원') && sp.includes('12% · 4,636,364원') && sp.includes('총 PJT 투입 비용 38,636,364원'), '예산 자동 산정: (인건비 2,400만 + 외주비 1,000만) ÷ 0.88, 제경비 12%');
 // 단계 방식: 정량형 ↔ 정성형(n단계·명칭 직접 기재)
 await setv('[data-stype="quant"]', true, 'change');
 await setv('#rg-smet', '현장 설치 대수'); await setv('#rg-stgt', '120'); await setv('#rg-sunit', '대');
@@ -215,15 +225,17 @@ ok((await text()).includes('PM은 한 명만'), 'PM 두 명이면 오류');
 await setv('[data-regk="u_tl"]', 'etc', 'change');
 await setv('#rt-u_tl', '백엔드 개발');
 await click('[data-act="reg-pur-add"]');
-await setv('[data-pur="0|item"]', 'GPU 서버'); await setv('[data-pur="0|price"]', '40000000');
-ok((await text()).includes('구매 계획 합계') && await ev(`document.querySelector('[data-act="reg-submit"]').disabled`), '구매 계획이 항목 배정액을 넘으면 오류');
+await setv('[data-pur="0|item"]', 'GPU 서버');
+ok((await text()).includes('구매 계획 1번: 수량·단가를 입력하세요') && await ev(`document.querySelector('[data-act="reg-submit"]').disabled`), '구매 계획 단가가 비면 오류·상신 비활성');
 await setv('[data-pur="0|price"]', '20000000');
+sp = await split();
+ok(sp.includes('재료/장비비 구매 계획 13.3% · 20,000,000원') && sp.includes('총 PJT 투입 비용 150,000,000원') && !(await ev(`document.querySelector('[data-act="reg-submit"]').disabled`)), '구매 계획 → 재료/장비비·총액에 합산(1억 5,000만원), 상신 가능');
 t = await text();
-ok(t.includes('김서연(PM 50%)') && t.includes('박지훈(PL 100%)') && t.includes('이한솔(백엔드 개발 100%)') && t.includes('110,000,000원') && t.includes('구매/매입품 계획') && t.includes('GPU 서버') && t.includes('55%'), '미리보기: PM·PL·직접 기재 역할, 결의 비율, 구매 계획');
-ok(t.includes('인건비 산정(기준 월 투입금 × 투입율 × 6개월)') && t.includes('8,000,000원') && t.includes('24,000,000원') && t.includes('배정 이내'), '인건비 산정: 차장 800만원 × PM 50% × 6개월 = 2,400만원');
+ok(t.includes('김서연(PM 50%)') && t.includes('박지훈(PL 100%)') && t.includes('이한솔(백엔드 개발 100%)') && t.includes('150,000,000원') && t.includes('구매/매입품 계획') && t.includes('GPU 서버') && t.includes('68%'), '미리보기: PM·PL·직접 기재 역할, 결의 비율, 구매 계획');
+ok(t.includes('인건비 산정(기준 월 투입금 × 투입율 × 6개월)') && t.includes('8,000,000원') && t.includes('24,000,000원'), '인건비 산정: 차장 800만원 × PM 50% × 6개월 = 2,400만원');
 await setv('#rr-u_jh', '50');
 t = await text();
-ok(t.includes('박지훈(PL 50%)') && t.includes('15,000,000원'), '투입율 변경 → 과장 500만원 × 50% × 6개월 = 1,500만원');
+ok(t.includes('박지훈(PL 50%)') && t.includes('15,000,000원') && t.includes('132,954,545원'), '투입율 변경 → 과장 500만원 × 50% × 6개월 = 1,500만원, 총액도 다시 계산');
 await shot('reg-form');
 await click('[data-act="reg-submit"]');
 t = await text();
@@ -259,7 +271,7 @@ t = await text();
 ok(t.includes('승인') && await ev(`!!document.querySelector('[data-act="page"][data-pid]')`), '기안자 문서함: 승인 + PJT 방 이동 버튼');
 await click('[data-act="page"][data-pid]');
 t = await text();
-ok(t.includes('[구축] 물류 대시보드 구축') && t.includes('예산 결의') && t.includes('PJT-2026-023') && t.includes('1. 착수') && t.includes('3. 구축') && t.includes('GPU 서버') && t.includes('배분 55%'), '새 프로젝트 방 열림(코드·착수 단계·구매 계획·배분 비율)');
+ok(t.includes('[구축] 물류 대시보드 구축') && t.includes('예산 결의') && t.includes('PJT-2026-023') && t.includes('1. 착수') && t.includes('3. 구축') && t.includes('GPU 서버') && t.includes('배분 65.4%'), '새 프로젝트 방 열림(코드·착수 단계·구매 계획·배분 비율)');
 
 // ---------- PJT완료 ----------
 await click('[data-act="page"][data-id="close"]');

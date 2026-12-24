@@ -1,18 +1,20 @@
 /**
- * my AI 웹 화면의 주간 칸: 일요일 시작 2주 일정과 남은 투두.
+ * my AI 웹 화면의 주간 칸: 일요일 시작 2주의 휴가·연장근무(신청/승인)·일정·마감 투두와, 아래에 남은 투두 목록.
+ * 휴가·연장은 우측 정보 패널이 받아 둔 목록(panel.state)을 그대로 쓴다. 반려·취소된 신청은 표시하지 않는다.
  * 모바일에서는 스타일로 숨긴다. 저장은 캘린더근태와 같은 서버 API 를 쓴다.
  */
 import { get } from '../core/api.js';
 import { S } from '../core/state.js';
-import { esc } from '../core/util.js';
+import { esc, leaveName } from '../core/util.js';
 import { DOW, addDays, dow, md } from '../core/dates.js';
 import { calendar, todos } from '../core/extApi.js';
+import { state as info } from './panel.js';
 
 let today = '', start = '', events = [], items = [], hols = new Map(), failed = false;
 
 const iso = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 const sundayOf = s => addDays(s, -dow(s));
-const SPAN = 14;
+const SPAN = 14, DAY_MAX = 5;
 
 export async function load(day) {
   today = day || today;
@@ -67,13 +69,31 @@ function dayEvents(d) {
   return events.filter(x => x.date === d);
 }
 
+/** 신청 한 줄: 대기 = '신청', 승인 = '승인'. 반려·취소는 뺀다. */
+const LIVE = { 대기: '신청', 승인: '승인' };
+const reqLine = (cls, status, text, more = '') => ({
+  tip: `${text} · ${LIVE[status]}${more}`,
+  html: `<span class="wb-st ${status === '승인' ? 'ok' : 'wait'}">${LIVE[status]}</span> ${esc(text)}`, cls,
+});
+
+/** 하루에 보여 줄 줄들: 휴가 → 연장 → 일정 → 마감 투두 */
+function dayLines(d) {
+  const lv = (info.lv || []).filter(l => l.date === d && LIVE[l.status || '승인']).map(l => reqLine('lv', l.status || '승인', leaveName(l)));
+  const ot = (info.ot || []).filter(r => r.date === d && LIVE[r.status]).sort((a, b) => (a.from < b.from ? -1 : 1))
+    .map(r => reqLine('ot', r.status, `연장 ${r.from}~${r.to}`, r.reason ? ` · ${r.reason}` : ''));
+  const ev = dayEvents(d).map(x => {
+    const when = x.allDay ? '종일' : (x.time && x.time !== '00:00' ? x.time : '');
+    return { cls: '', tip: x.title, html: `${when ? `<b class="tabular">${esc(when)}</b> ` : ''}${esc(x.title)}` };
+  });
+  const td = items.filter(t => !t.done && t.due === d).map(t => ({ cls: 'td', tip: `투두 마감 · ${t.title}`, html: `<span class="wb-st">투두</span> ${esc(t.title)}` }));
+  return [...lv, ...ot, ...ev, ...td];
+}
+
 function dayRow(d) {
-  const list = dayEvents(d);
+  const list = dayLines(d), rest = list.slice(DAY_MAX);
   const lines = list.length
-    ? list.slice(0, 3).map(x => {
-      const when = x.allDay ? '종일' : (x.time && x.time !== '00:00' ? x.time : '');
-      return `<div class="wb-ev" title="${esc(x.title)}">${when ? `<b class="tabular">${esc(when)}</b> ` : ''}${esc(x.title)}</div>`;
-    }).join('') + (list.length > 3 ? `<div class="small muted">외 ${list.length - 3}건</div>` : '')
+    ? list.slice(0, DAY_MAX).map(x => `<div class="wb-ev ${x.cls}" title="${esc(x.tip)}">${x.html}</div>`).join('')
+      + (rest.length ? `<div class="small muted" title="${esc(rest.map(x => x.tip).join('\n'))}">외 ${rest.length}건</div>` : '')
     : '<div class="small muted">—</div>';
   const hol = hols.get(d);
   const tone = hol ? ' hol' : dow(d) === 6 ? ' sat' : '';

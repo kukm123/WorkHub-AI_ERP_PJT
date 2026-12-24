@@ -79,7 +79,13 @@ async function syncNow() {
   pendingSync = false;
   let changed = false;
   if (running || M.todayList().some(m => m.streaming || m.kind === 'typing')) pendingSync = true;
-  else changed = await M.pull().catch(() => false);
+  else {
+    changed = await M.pull().catch(() => false);
+    if (changed) {                                     // 휴가·연장 승인/반려 알림이 오면 주간 캘린더·신청 내역도 새로 받는다
+      await panel.load().catch(() => { });
+      await weekboard.load(panel.state.day?.date).catch(() => { });
+    }
+  }
   changed = (await dm.refresh().catch(() => false)) || changed;
   if (changed) globalThis.dispatchEvent(new Event('wh:render'));
 }
