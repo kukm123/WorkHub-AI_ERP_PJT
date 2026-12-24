@@ -20,7 +20,7 @@ def ensure_user(ctx, email: str, name: str, via: str = "Google 로그인(개발�
 
 
 def public_user(u: dict, include_hr: bool = True) -> dict:
-    out = {k: u.get(k) for k in ("id", "name", "email", "status", "role", "reason", "requested_at", "approved_by", "scope", "geo_consent", "ai_share")}
+    out = {k: u.get(k) for k in ("id", "name", "email", "status", "role", "reason", "requested_at", "approved_by", "scope", "geo_consent", "ai_share", "tax_manager")}
     if include_hr:
         out["hr"] = u.get("hr", {})
     return out

@@ -1,5 +1,5 @@
 /**
- * 관리자 대시보드(전사 관리자·소유자만, 상단 '설정' 앞): 탭 [근태] [매출/수주] [PJT] [재고]. 탭 옆 숫자는 확인이 필요한 건수.
+ * 관리자 대시보드(전사 관리자·소유자만, 상단 '설정' 앞): 탭 [근태] [매입/매출] [매출/수주] [PJT] [재고]. 탭 옆 숫자는 확인이 필요한 건수.
  * 근태·PJT·재고는 실제 데이터, 매출/수주는 연동 전 더미(화면에 '더미' 표시). 숫자는 서버 GET /admin/dashboard.
  * 구현 시점: 계획 외(관리 대시보드 1차)
  */
@@ -9,12 +9,20 @@ import { kwon } from '../modal/approval-doc.js';
 import * as att from './dashAtt.js';
 import { mlist } from './dashSales.js';
 import * as salesUi from './dashSales.js';
+import { S, isGlobalAdmin } from '../core/state.js';
+import * as tax from './dashTax.js';
 import * as stockUi from './dashStock.js';
 
-const TABS = [['att', '근태'], ['sales', '매출/수주'], ['pjt', 'PJT'], ['stock', '재고']];
+const TABS = [['att', '근태'], ['tax', '매입/매출'], ['sales', '매출/수주'], ['pjt', 'PJT'], ['stock', '재고']];
 let D = null, tab = 'att';
-export function reset() { D = null; tab = 'att'; att.reset(); salesUi.reset(); stockUi.reset(); }
-export async function load() { D = await get('/admin/dashboard'); }
+export function reset() { D = null; tab = 'att'; att.reset(); salesUi.reset(); stockUi.reset(); tax.reset(); }
+const full = () => isGlobalAdmin(S.user);      // 매입·매출 담당자(일반 직원)는 매입/매출 탭만 본다
+const tabs = () => (full() ? TABS : TABS.filter(t => t[0] === 'tax'));
+export async function load() {
+  if (!full()) tab = 'tax';
+  const [d] = await Promise.all([full() ? get('/admin/dashboard') : null, tab === 'tax' ? tax.load() : null]);
+  D = d;
+}
 
 const tile = (label, value, sub = '', tone = '') => `<div class="kpi ${tone}"><div class="small muted">${esc(label)}</div><div class="kpi-v num">${value}</div>${sub ? `<div class="small muted">${sub}</div>` : ''}</div>`;
 const demo = '<span class="chip warn" title="연동 전 예시 데이터">더미</span>';
@@ -56,15 +64,16 @@ function pjt(p) {
 }
 
 export function html() {
-  if (!D) return `<div class="wrap">${skel(6, 'card')}</div>`;
-  return `<div class="wrap"><div class="row mb2" style="justify-content:space-between"><div><div class="small muted">관리자 전용</div><h1>대시보드</h1></div>
-      <div class="row"><span class="small muted">${esc(D.now.slice(0, 16).replace('T', ' '))} 기준 · 근태·PJT·재고 실데이터, 매출/수주는 연동 전 더미</span><button class="btn" data-act="dash-refresh">새로고침</button></div></div>
-    <div class="tabs-l1 dash-tabs" role="tablist" aria-label="대시보드 영역">${TABS.map(([k, n]) => `<button class="tab ${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}" data-act="dash-tab" data-id="${k}">${n}${badge(k)}</button>`).join('')}</div>
-    <div class="dash">${{ att: () => att.html(D.now), sales: () => salesUi.html(D.now), pjt: () => pjt(D.pjt), stock: () => stockUi.html(D.stock) }[tab]()}</div></div>`;
+  if (!D && full()) return `<div class="wrap">${skel(6, 'card')}</div>`;
+  return `<div class="wrap"><div class="row mb2" style="justify-content:space-between"><div><div class="small muted">${full() ? '관리자 전용' : '매입·매출 담당자'}</div><h1>대시보드</h1></div>
+      <div class="row"><span class="small muted">${full() ? `${esc(D.now.slice(0, 16).replace('T', ' '))} 기준 · 매출/수주는 연동 전 더미, 나머지는 실데이터` : ''}</span><button class="btn" data-act="dash-refresh">새로고침</button></div></div>
+    <div class="tabs-l1 dash-tabs" role="tablist" aria-label="대시보드 영역">${tabs().map(([k, n]) => `<button class="tab ${tab === k ? 'on' : ''}" role="tab" aria-selected="${tab === k}" data-act="dash-tab" data-id="${k}">${n}${badge(k)}</button>`).join('')}</div>
+    <div class="dash">${{ att: () => att.html(D.now), tax: () => tax.html(), sales: () => salesUi.html(D.now), pjt: () => pjt(D.pjt), stock: () => stockUi.html(D.stock) }[tab]()}</div></div>`;
 }
 
 /** 탭 옆 숫자: 확인이 필요한 건수(근태 대기·PJT 승인 대기·재고 미달). 더미 영역은 '더미' 표시 */
 function badge(k) {
+  if (!D) return '';
   const n = k === 'att' ? D.attendance.wait + D.attendance.flags + D.attendance.ot_wait
     : k === 'pjt' ? D.pjt.approvals + D.pjt.rows.reduce((a, r) => a + (r.closed ? 0 : r.pending), 0)
       : k === 'stock' ? (D.stock?.low || 0)
@@ -76,10 +85,11 @@ export async function act(a, el) {
   if (a.startsWith('da-')) { att.act(a, el); return false; }
   if (a.startsWith('ds-')) { salesUi.act(a, el); return false; }
   if (a.startsWith('dk-')) { stockUi.act(a, el); return false; }
-  if (a === 'dash-tab') { tab = el.dataset.id; return false; }
+  if (a.startsWith('tx-')) { await tax.act(a, el); return false; }
+  if (a === 'dash-tab') { tab = el.dataset.id; if (tab === 'tax') await tax.load(); return false; }
   if (a === 'dash-refresh') return true;
   return false;
 }
 
-export function change(el) { return att.change(el) ? 'rerender' : undefined; }
+export function change(el) { return tab === 'tax' ? tax.change(el) : att.change(el) ? 'rerender' : undefined; }
 export function afterRender() { if (tab === 'att') att.afterRender(); }

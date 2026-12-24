@@ -49,9 +49,11 @@ try {
   await send('Page.navigate', { url: URL_ });
   const btn = `document.querySelector('[data-act="login"][data-uid="u_me"]')`;
   await until('!!' + btn); await ev(btn + '.click()'); await until(`!!document.getElementById('inp')`); await sleep(1500);
-  const T = [['/연장', ' [12/2] 2시간 [사유 배포 작업]'], ['/연장 ', '[12/2] 2시간 [사유 배포 작업]'], ['/연장 12/2', ' 2시간 [사유 배포 작업]'], ['/연장 2', ' [사유 배포 작업]'],
-    ['/연장 12/2 1시간 30분 ', '[사유 배포 작업]'], ['/연장 12/2 18:00~21:00', ' [사유 배포 작업]'], ['/연장 2 사유 배포', ''], ['/연차 내일 ', '[~ 12/26] [보상]'], ['/반차 12/28', ' 오전|오후 [보상]'],
-    ['/보상휴가 12/24 1.5시간', ' [늦게출근|일찍퇴근]'], ['/경비 11/26 ', '택시 12800원'], ['/경비 11/26 택시 ', '12800원'], ['/경비 11/26 택시 12800원', ''], ['/출근', ''], ['/연장 밥', ''], ['내일 연차', ''], ['', '']];
+  const T = [['/연장', ' [12/2] 2시간 [사유 배포 작업]'], ['/연장 ', '[12/2] 2시간 [사유 배포 작업]'], ['/연장 12/2', ' 2시간 [사유 배포 작업]'], ['/연장 2', ' [12/2] [사유 배포 작업]'],
+    ['/연장 12/2 1시간 30분 ', '[사유 배포 작업]'], ['/연장 12/2 18:00~21:00', ' [사유 배포 작업]'], ['/연장 2 사유 배포', ' [12/2]'], ['/연차 내일 ', '[~ 12/26] [보상]'], ['/반차 12/28', ' 오전|오후 [보상]'],
+    ['/보상휴가 12/24 1.5시간', ' [늦게출근|일찍퇴근]'], ['/경비 11/26 ', '택시 12800원'], ['/경비 11/26 택시 ', '12800원'], ['/경비 11/26 택시 12800원', ''], ['/출근', ''], ['/연장 밥', ' [12/2] 2시간 [사유 배포 작업]'],
+    ['/연장 (12/2) ', '2시간 [사유 배포 작업]'], ['/연장 [12/2] [2시간]', ' [사유 배포 작업]'], ['/연장 12/', ' 2시간 [사유 배포 작업]'], ['/연장 12/2 2시간 사유 ', '배포 작업'], ['/연장 12/2 2시간 사유 배포', ''], ['/연차 12/24 ~ ', '12/26 [보상]'], ['/연차 12/24 보상', ' [~ 12/26]'],
+    ['/보상휴가 (12/24) 2시간 늦게출근', ''], ['/근무 주', ' [오늘|주간|월간|지난주|지난달|미달]'], ['/근무 주간', ''], ['/일정 내일 ', '14시 고객사 미팅'], ['/일정 내일 14시 ', '고객사 미팅'], ['/일정 내일 14시 회의', ''], ['내일 연차', ''], ['', '']];
   for (const [v, want] of T) { const got = await put(v); ok(got === want, `"${v}" → "${want}"` + (got === want ? '' : ` (실제 "${got}")`)); }
   const pos = `(()=>{const t=document.getElementById('inp'), g=document.getElementById('inp-guide'), a=getComputedStyle(t), b=getComputedStyle(g), r=t.getBoundingClientRect(), q=g.getBoundingClientRect(); return a.font===b.font && a.paddingLeft===b.paddingLeft && a.paddingTop===b.paddingTop && a.lineHeight===b.lineHeight && Math.abs(r.top-q.top)<1 && Math.abs(r.left-q.left)<1 && Math.abs(r.width-q.width)<1 && Math.abs(r.height-q.height)<1})()`;
   await put('/연장'); ok(await ev(pos), '데스크톱: 안내 글자와 입력 글자의 위치·글꼴이 같음'); await shot('pc');
@@ -59,9 +61,15 @@ try {
   ok(await ev(`document.getElementById('inp').value === '/연장 ' && document.querySelector('#inp-guide .gh')?.textContent.startsWith('[12/2]')`), '[연장] 버튼을 눌러도 안내가 보임');
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 2, mobile: true }); await sleep(500);
   await put('/연장 '); ok(await ev(pos), '모바일: 위치·글꼴이 같음'); await shot('mobile');
+  await put('/연장 12/2 2시간 사유 운영 서버 정기 점검과 배포 작업을 같이 진행해서 늦게까지 남습니다'); await put('/연차 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라');
+  ok(await ev(`(() => { const t = document.getElementById('inp'), a = document.querySelector('#inp-guide'), g = a.querySelector('.gh-in'); return t.clientHeight > 40 && a.classList.contains('multi') && Math.abs(a.getBoundingClientRect().height - t.getBoundingClientRect().height) < 1 && g.getClientRects().length >= 2; })()`), '모바일에서 두 줄 이상이어도 입력한 글 뒤에 이어짐'); await shot('mobile-multi');
+  const U = await ev(`import('/js/chat/cmddefs.js').then(m => ['/연장 (12/2) 2시간 사유 배포(2차)', '/연장 [12/2] [2시간] [사유 배포 작업]', '/경비 11/26 택시(왕복) 12800원', '/연차 [12/24] [~ 12/26] [보상]', '(12/2) 연장'].map(m.unwrap))`);
+  ok(U.join('|') === '/연장 12/2 2시간 사유 배포(2차)|/연장 12/2 2시간 사유 배포 작업|/경비 11/26 택시(왕복) 12800원|/연차 12/24 ~ 12/26 보상|(12/2) 연장', '괄호 벗기기: 날짜·시간·사유만, 내용 안의 괄호는 그대로 ' + U.join('|'));
+  await say('/연장 (12/8) 3시간 [사유 점검]'); await seen('12/8(화)');
+  ok((await api('/ot-requests')).some(r => r.date === '2026-12-08' && r.reason === '점검'), '괄호째 보내도 그대로 신청됨');
   await say('/연장 2'); await seen('19:00~21:00');
   const o = await api('/ot-requests');
-  ok(o[0]?.reason === 'my AI에서 신청' && await ev(`!document.querySelector('#inp-guide .gh')`), '보낸 글에 안내 문구가 섞이지 않고, 보낸 뒤 사라짐');
+  ok(o.some(r => r.date === '2026-11-27' && r.reason === 'my AI에서 신청') && await ev(`!document.querySelector('#inp-guide .gh')`), '보낸 글에 안내 문구가 섞이지 않고, 보낸 뒤 사라짐');
   ok(!errors.length, '화면 예외 없음 ' + errors.join(' | '));
   console.log(`\n점검 ${n}건`);
 } finally { ws.close(); proc.kill(); }

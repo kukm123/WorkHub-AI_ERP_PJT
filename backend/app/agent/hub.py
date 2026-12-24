@@ -136,18 +136,18 @@ def problem(ctx, conn, task: str) -> str | None:
 
 
 def auto_rank(conn) -> int:
-    """'자동' 배정의 기본 우선순위(v4.41): 1순위 OpenAI GPT-6 Luna, 2순위 Claude Haiku, 나머지는 표 순서(만든 순서)."""
+    """'자동' 배정의 기본 우선순위(소유자 결정): 1순위 Claude Haiku(환경변수 연결 포함), 2순위 OpenAI GPT-6 Luna, 나머지는 표 순서(만든 순서)."""
     model = str(conn.get("model") or "").lower()
     kind = (PRESETS.get(conn.get("preset")) or {}).get("kind")
     if kind == "openai" and conn.get("preset") == "openai" and model.startswith("gpt-6-luna"):
-        return 0
-    if kind == "anthropic" and "haiku" in model:
         return 1
+    if kind == "anthropic" and "haiku" in model:
+        return 0
     return 2
 
 
 def chain(ctx, task: str) -> list:
-    """작업에 실제로 쓸 연결(순서대로). 배정이 비어 있으면 쓸 수 있는 연결 전부(자동: GPT-6 Luna → Claude Haiku → 나머지 표 순서)."""
+    """작업에 실제로 쓸 연결(순서대로). 배정이 비어 있으면 쓸 수 있는 연결 전부(자동: Claude Haiku → GPT-6 Luna → 나머지 표 순서)."""
     conns = connections(ctx)
     ids = routing(ctx)[task]
     by = {c["id"]: c for c in conns}

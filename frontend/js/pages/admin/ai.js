@@ -1,7 +1,7 @@
 /**
  * 설정 > AI·MCP 연결 > AI 연결 (소유자 전용).
  * - 연결: Claude·GPT·Grok·Kimi·DeepSeek·Gemini·사내(OpenAI 호환) 중 골라 모델과 API 키를 넣는다. 키는 서버에서 암호화 저장, 화면엔 끝 4자리만.
- * - 작업 배정: 작업마다 연결을 1개 이상 고른다(위에서부터 시도, 실패하면 다음 연결 = 하이브리드). 비우면 '자동'(GPT-6 Luna → Claude Haiku → 나머지 표 순서, 서버 hub.auto_rank).
+ * - 작업 배정: 작업마다 연결을 1개 이상 고른다(위에서부터 시도, 실패하면 다음 연결 = 하이브리드). 비우면 '자동'(Claude Haiku → GPT-6 Luna → 나머지 표 순서, 서버 hub.auto_rank).
  * - 사내 데이터를 보내는 작업(데이터 분석·문서 요약·1:1 대화 요약)은 사내 연결이나 '사내 데이터 전송 허용'을 켠 외부 연결만 고를 수 있다.
  * 구현 시점: v4.32 (AI 연결 설정)
  */
@@ -105,7 +105,7 @@ export function html() {
     하루 한도는 사람당 입력·출력 토큰 합산(둘 중 하나라도 채우면 그 사람은 다음 호출부터 일반 챗봇)이며, 연결별 오늘 사용량은 아래 표에 나옵니다. 웹 검색은 Claude·OpenAI GPT 연결이 지원합니다(연결의 '웹 검색' 체크, 그 밖의 연결은 일반 지식으로 답함).</div>
    ${connTable()}${formPane()}</section>
    <section class="pane scroll mt"><div class="bold mb">작업별 배정 (하이브리드)</div>
-   <div class="small muted mb">작업마다 연결을 1개 이상 고르면 위에서부터 시도하고, 실패(키 오류·한도·장애·기능 미지원)하면 다음 연결로 넘어갑니다. 배정하지 않으면 '자동' — 기본 우선순위 <b>1. GPT-6 Luna → 2. Claude Haiku</b> → 나머지는 위 표 순서(쓸 수 없는 연결은 건너뜀).
+   <div class="small muted mb">작업마다 연결을 1개 이상 고르면 위에서부터 시도하고, 실패(키 오류·한도·장애·기능 미지원)하면 다음 연결로 넘어갑니다. 배정하지 않으면 '자동' — 기본 우선순위 <b>1. Claude Haiku → 2. GPT-6 Luna</b> → 나머지는 위 표 순서(쓸 수 없는 연결은 건너뜀).
     <b>사내 데이터</b> 작업은 사내 연결이나 '사내 데이터 전송 허용'을 켠 외부 연결만 배정됩니다. 답한 연결 이름은 사용자 화면의 처리 안내에 표시됩니다.</div>
    <table class="dtbl"><thead><tr><th style="width:34%">작업</th><th>사용 순서</th><th></th></tr></thead><tbody>${routeRows()}</tbody></table></section>`;
 }

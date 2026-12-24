@@ -29,15 +29,16 @@ def run_once(ctx) -> dict:
 def start_tick(ctx, interval: int = 300) -> threading.Thread:
     """자동 출퇴근 알림 시점 확인(5분마다). 서버가 떠 있는 동안만 돈다 — 운영은 Cloud Scheduler 가 /jobs/auto-punch-tick 을 부른다(v4.43).
     같은 알림은 하루 한 번만 보내므로 둘이 함께 돌아도 중복되지 않는다."""
-    from app.services import auto_punch_service
+    from app.services import auto_punch_service, tax_service
     stop = threading.Event()
 
     def loop():
         while not stop.wait(interval):
-            try:
-                auto_punch_service.tick(ctx)
-            except Exception:
-                traceback.print_exc()
+            for fn in (auto_punch_service.tick, tax_service.tick):       # 홈택스 수집: 운영은 /jobs/hometax-tick 도 함께(동시에 불려도 한 번만 돈다)
+                try:
+                    fn(ctx)
+                except Exception:
+                    traceback.print_exc()
 
     t = threading.Thread(target=loop, name="workhub-auto-punch-tick", daemon=True)
     t.start()

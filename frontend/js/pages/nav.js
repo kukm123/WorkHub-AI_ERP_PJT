@@ -3,14 +3,14 @@
  * '예정' 탭은 흐리게 표시하되 눌러서 안내 화면을 볼 수 있다. 차단은 서버가 하며 화면은 편의일 뿐이다.
  * 구현 시점: Phase 0
  */
-import { ROLE_NAME, S, isGlobalAdmin } from '../core/state.js';
+import { ROLE_NAME, S, canTax } from '../core/state.js';
 import { chip, esc } from '../core/util.js';
 
 export const TABS = [['my', 'my AI'], ['att', '캘린더근태'], ['pjt', 'PJT수행'], ['reg', 'PJT등록'], ['close', 'PJT완료'], ['dash', '대시보드', false, 'admin'], ['set', '설정']];
 /** 휴대폰(좁은 화면)에서 한 줄에 다 들어가도록 쓰는 짧은 이름 */
 const SHORT = { my: 'my AI', att: '업무', pjt: '수행', reg: '등록', close: '완료', dash: '대시보드', set: '설정' };
-/** 대시보드는 전사 관리자·소유자에게만 보인다(서버도 403) */
-export const visibleTabs = u => TABS.filter(t => t[3] !== 'admin' || isGlobalAdmin(u));
+/** 대시보드는 전사 관리자·소유자와 매입·매출 담당자(그 탭만)에게 보인다(서버도 403) */
+export const visibleTabs = u => TABS.filter(t => t[3] !== 'admin' || canTax(u));
 
 export function html(badges = {}) {
   const u = S.user;

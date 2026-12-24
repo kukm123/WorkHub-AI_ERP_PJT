@@ -68,6 +68,8 @@ class Settings:
     cors_origins: tuple = ()                             # 그 주소로 직접 부를 수 있는 화면 출처(CORS_ORIGINS, 공백·쉼표 구분). 운영 전용
     push_subject: str = "mailto:workhub@example.com"   # 웹 푸시 VAPID 연락처(https 주소 또는 mailto). 운영은 서비스 주소
     jobs_invoker: str = ""          # 예약 작업(/jobs/*)을 부를 수 있는 서비스 계정 이메일(Cloud Scheduler OIDC). 비우면 운영에서 예약 작업 API 끔
+    popbill_auth_url: str = ""      # 점검용 가짜 팝빌 서버 주소(개발 모드에서만 읽는다)
+    popbill_api_url: str = ""
     jobs_audience: str = ""         # OIDC 토큰 audience(Cloud Run 서비스 주소)
 
 
@@ -120,6 +122,8 @@ def load_settings(env: dict | None = None, dotenv: bool = True) -> Settings:
         push_subject=(e.get("PUSH_SUBJECT") or "mailto:workhub@example.com").strip(),
         jobs_invoker=(e.get("JOBS_INVOKER") or "").strip(),
         jobs_audience=(e.get("JOBS_AUDIENCE") or "").strip(),
+        popbill_auth_url=(e.get("POPBILL_AUTH_URL") or "").strip() if e.get("DEV_MODE", "0") in ("1", "true", "True") else "",
+        popbill_api_url=(e.get("POPBILL_API_URL") or "").strip() if e.get("DEV_MODE", "0") in ("1", "true", "True") else "",
     )
     if s.data_backend not in ("memory", "json", "firestore"):
         raise RuntimeError(f"지원하지 않는 DATA_BACKEND: {s.data_backend} (memory | json | firestore)")

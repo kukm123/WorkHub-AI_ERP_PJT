@@ -17,6 +17,7 @@ class BotIn(BaseModel):
     text: str
     history: list[dict] = []
     force_search: bool = False
+    dashboard: bool = False     # 본인 대시보드 요청(화면이 문장을 보고 켠다)
     local: dict = {}            # v4.76: 이 기기에만 있는 내 일정·투두·경비 요약(조회 질문에 쓰임)
 
 
@@ -36,7 +37,7 @@ def message(b: BotIn, ctx=Depends(get_ctx), user=Depends(active_user)):
 
 @router.post("/stream")
 def stream(b: BotIn, ctx=Depends(get_ctx), user=Depends(active_user)):
-    events = bot_service.stream(ctx, user, b.text, b.history, b.force_search, b.local)         # 입력 오류는 여기서 400 (스트림 시작 전)
+    events = bot_service.stream(ctx, user, b.text, b.history, b.force_search, b.local, b.dashboard)         # 입력 오류는 여기서 400 (스트림 시작 전)
 
     def gen():
         for ev in events:

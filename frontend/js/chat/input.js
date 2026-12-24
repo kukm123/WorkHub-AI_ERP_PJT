@@ -3,24 +3,31 @@
  * 구현 시점: Phase 2
  */
 import { esc } from '../core/util.js';
-import { CMDS, GUIDES } from './cmddefs.js';
+import { CMDS, GUIDES, unwrap } from './cmddefs.js';
 
 export const popItems = v => (v.startsWith('/') && !/\s/.test(v) ? CMDS.filter(c => c[0].startsWith(v)) : []);
 export const popHtml = v => popItems(v).map((c, i) => `<button class="${i === 0 ? 'on' : ''}" data-act="chat-pick" data-cmd="${c[0]}"><b>${c[0]}</b><span class="muted">${esc(c[1])}${c[2] ? '' : ' (예정)'}</span></button>`).join('');
 
-/** 명령 뒤에 이어 쓸 내용(옅은 글씨). 이미 쓴 항목까지는 빼고 남은 것만. 쓰는 중인 말이 아직 어느 항목도 아니면 비운다. */
+/** 명령 뒤에 이어 쓸 내용(옅은 글씨). 이미 쓴 항목만 빼고 남은 것은 계속 보여 준다. 못 알아본 말 뒤에도 그대로 둔다. */
 export function guideOf(v) {
-  const m = String(v || '').match(/^(\/\S+)(\s*)([^\n]*)$/), slots = m && GUIDES[m[1]];
+  const m = unwrap(v).match(/^(\/\S+)(\s*)([\s\S]*)$/), slots = m && GUIDES[m[1]];
   if (!slots) return '';
-  // 날짜로 읽은 부분은 지우고 다음 항목을 본다('12/2' 의 숫자를 시간으로 세지 않게)
-  let arg = m[3], last = -1;
-  slots.forEach(([re], i) => { const hit = arg.match(re); if (hit) { last = i; if (i === 0) arg = arg.replace(re, ' '); } });
-  if (m[3].trim() && last < 0) return '';
-  const rest = slots.slice(last + 1).map(s => s[1]).join(' ');
-  return rest && (/\s$/.test(v) ? '' : ' ') + rest;
+  let arg = m[3];
+  const rest = [];
+  for (const [done, text, half, halfText] of slots) {
+    if (done.test(arg)) arg = arg.replace(done, ' ');       // '12/2' 의 숫자를 시간으로 다시 세지 않게 지운다
+    else if (half?.test(arg)) rest.unshift(halfText);       // 쓰는 중인 항목이 바로 뒤에 이어지게
+    else rest.push(text);
+  }
+  return rest.length ? (/\s$/.test(v) ? '' : ' ') + rest.join(' ') : '';
 }
 export const guideHtml = v => { const g = guideOf(v); return g ? `<span class="gh-in">${esc(v)}</span><span class="gh">${esc(g)}</span>` : ''; };
-export function paintGuide(v) { const g = document.getElementById('inp-guide'); if (g) g.innerHTML = guideHtml(v); }
+export function paintGuide(v) {
+  const g = document.getElementById('inp-guide'), t = document.getElementById('inp');
+  if (!g) return;
+  g.innerHTML = guideHtml(v);
+  g.classList.toggle('multi', !!t && t.clientHeight > 60);   // 입력이 두 줄 이상이면 같은 자리에서 줄을 바꿔 이어 보인다
+}
 
 export function autosize(el) {
   if (!el) return;
@@ -81,6 +88,7 @@ const SUB_LABEL = { punch: '출퇴근', leave: '휴가', cal: '캘린더', todo:
 export const MORE_MENUS = ['exp', 'pjt', 'stock', 'examples'];
 const moreOpen = open => open === 'more' || MORE_MENUS.includes(open);
 const MORE_ITEMS = () => [
+  chipBtn('내 대시보드', `data-say="/대시보드" title="내 근태·휴가·연장·일정·투두·PJT·경비를 한 화면으로"`, 'qsub'),
   chipBtn('연장', `data-cmd="/연장 " title="시간을 이어서 입력하세요. 예: /연장 2"`, 'qsub'),
   chipBtn('경비 ›', `data-menu="exp" title="이달 경비 내역, 결재 문자나 한 줄로 담기"`, 'qsub'),
   chipBtn('PJT ›', `data-menu="pjt" title="현황 조회, PJT등록, PJT수행 연결"`, 'qsub'),
@@ -106,7 +114,7 @@ export function chipsHtml(open) {
     chipBtn('PJT', `data-menu="pjt" aria-expanded="${open === 'pjt'}" title="현황 조회, PJT등록, PJT수행 연결"`, 'qbtn-parent chip-sec', lock),
     chipBtn('재고', `data-menu="stock" aria-expanded="${open === 'stock'}" title="재고 조회, 바코드 입고·불출·등록"`, 'qbtn-parent chip-sec', lock),
     chipBtn('사용 예시', `title="사용 방법 예시" data-menu="examples" aria-expanded="${open === 'examples'}"`, 'qbtn-parent chip-end chip-sec'),
-    chipBtn('더보기', `title="연장·경비·PJT·재고·사용 예시" data-menu="more" aria-expanded="${moreOpen(open)}"`, 'qbtn-parent chip-more'),
+    chipBtn('더보기', `title="내 대시보드·연장·경비·PJT·재고·사용 예시" data-menu="more" aria-expanded="${moreOpen(open)}"`, 'qbtn-parent chip-more'),
   ].join('');
   const items = open === 'more' ? MORE_ITEMS() : open === 'examples'
     ? EXAMPLE_ITEMS.map(([label, id]) => chipBtn(label, `data-example="${esc(id)}"`, 'qsub')).join('')

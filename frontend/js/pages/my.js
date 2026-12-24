@@ -19,6 +19,7 @@ import * as pjt from '../chat/pjt.js';
 import * as stock from '../chat/stock.js';
 import * as input from '../chat/input.js';
 import * as M from '../chat/messages.js';
+import * as dash from '../chat/dash.js';
 import * as entry from '../chat/entry.js';
 import * as panel from '../chat/panel.js';
 import * as weekboard from '../chat/weekboard.js';
@@ -35,7 +36,7 @@ const SIDE_KEY = 'wh-my-side';
 let sideOpen = true;
 try { sideOpen = localStorage.getItem(SIDE_KEY) !== '0'; } catch { /* 저장소를 못 쓰면 펼친 채로 */ }
 
-export function reset() { draft = ''; drawer = null; showPast = false; chipOpen = null; focusInput = false; mydocs.docs.reset(); weekboard.reset(); closeDemo(); }
+export function reset() { draft = ''; drawer = null; showPast = false; chipOpen = null; focusInput = false; mydocs.docs.reset(); weekboard.reset(); closeDemo(); dash.close(); }
 
 export async function load() {
   await panel.load();                                  // 서버 시각 동기화 후 '오늘'을 정한다
@@ -109,7 +110,7 @@ function watchSync() {
 }
 
 /** 과거 대화는 읽기 전용(inert). 단, 내 문서 카드는 [원본·md 보기]·[원본 받기]로 다시 열 수 있게 둔다(v4.66). */
-const pastRow = m => (m.card?.type === 'myfile' ? M.rowHtml(m) : `<div inert>${M.rowHtml(m)}</div>`);
+const pastRow = m => (m.card?.type === 'myfile' || m.card?.type === 'dash' ? M.rowHtml(m) : `<div inert>${M.rowHtml(m)}</div>`);
 
 export function html() {
   const past = M.pastDays();
@@ -125,6 +126,7 @@ export function html() {
       <header class="m-head"><button class="btn m-narrow" data-act="chat-drawer" data-side="left" aria-label="채널 목록">≡</button>
         <button class="btn m-side-tog" data-act="side-fold" aria-expanded="false" aria-label="사이드바 펼치기" title="사이드바 펼치기">›</button>
         <div class="grow row m-title" style="min-width:0;flex-wrap:nowrap;gap:.4rem"><div class="bold nw">my AI</div>${panel.aiBadge()}</div>
+        <button class="btn m-dash" data-act="chat-chip" data-say="/대시보드" title="내 근태·휴가·연장·일정·투두·PJT·경비를 한 화면으로">대시보드</button>
         <button class="btn" data-act="mf-list" aria-label="내 문서" title="올린 문서 목록(원본·md 보기)"><span class="t-long">내 문서</span><span class="t-short" aria-hidden="true">📂</span></button>
         <button class="btn" data-act="chat-past" ${past.length ? '' : 'disabled'} aria-pressed="${showPast}" aria-label="${showPast ? '과거 대화 접기' : '과거 대화' + (past.length ? ` ${past.length}일` : '')}" title="${past.length ? '최근 10일 이내 지난 대화' : '불러올 과거 대화가 없습니다'}"><span class="t-long">${showPast ? '과거 대화 접기' : '과거 대화' + (past.length ? ` (${past.length}일)` : '')}</span><span class="t-short" aria-hidden="true">${showPast ? '접기' : '🕘' + (past.length ? ` ${past.length}일` : '')}</span></button>
         <button class="btn" data-act="chat-clear" aria-label="대화 지우기" title="대화 지우기" data-confirm="my AI 대화(오늘과 과거 대화 전체)를 모든 기기에서 지울까요? (근태·휴가 기록은 지워지지 않습니다)"><span class="t-long">대화 지우기</span><span class="t-short" aria-hidden="true">🗑</span></button>
@@ -143,7 +145,7 @@ export function html() {
           <button class="btn btn-p m-send" data-act="chat-send" aria-label="전송"><span class="t-long">전송</span><span class="t-short" aria-hidden="true">➤</span></button></div></footer>
     </section>`}
     ${weekboard.html(drawer === 'week')}
-    ${panel.html(drawer === 'right')}</div>${demoModal()}`;
+    ${panel.html(drawer === 'right')}</div>${demoModal()}${dash.modalHtml()}`;
 }
 
 /** 캘린더를 펼치거나 넘길 때는 다시 그려도 대화 스크롤을 그 자리에 둔다(평소에는 맨 아래로). */
@@ -152,6 +154,7 @@ const holdScroll = () => { keepTop = document.getElementById('m-chat')?.scrollTo
 let selBound = false;
 export function afterRender() {
   scrollDemo();
+  dash.afterRender();
   if (!selBound) {                                       // 범위 지정 → [선택 영역 AI 요약] (my AI 화면일 때만)
     selBound = true;
     const onSel = () => { if (S.page === 'my' && !dm.isOpen()) mydocs.trackSelection(); else mydocs.hideSelBtn(); };
@@ -215,6 +218,7 @@ function chatHistory() {
       : { role: m.who === 'me' ? 'user' : 'assistant', text: m.text, route: m.route }));
 }
 export async function act(a, el) {
+  if (a.startsWith('dash-')) { dash.act(a, el); return 'keep'; }
   if (a === 'sel-sum') return task(() => mydocs.summarize());
   if (a === 'pwa-install') { toast(await pwa.install()); return false; }    // 안드로이드: 설치 창 / 아이폰: 홈 화면에 추가 안내
   if (a === 'mf-list') { await mydocs.openList(); return false; }

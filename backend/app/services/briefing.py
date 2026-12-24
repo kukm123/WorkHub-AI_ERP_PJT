@@ -61,6 +61,31 @@ def _due_key(t: dict, today: str):
     return (0, d) if len(d) == 10 and d <= today else (1, d) if len(d) == 10 else (2, d)
 
 
+def pjt_rows(ctx, user: dict, today: str, limit: int = 5) -> list:
+    """본인이 투입된 진행 중 PJT 현황(내 할일·승인 대기·예산 소진율). 오늘 안내와 맞춤 대시보드가 같이 쓴다."""
+    pjts = []
+    for p in ctx.repo.find("projects", order_by="created_at", desc=True):
+        if p.get("closed") or not P.member(p, user["id"]):
+            continue
+        role = P.acting_role(p, user)
+        tasks = ctx.repo.find("tasks", {"pid": p["id"]})
+        mine = [t for t in tasks if t.get("asg") == user["id"] and t.get("status") != "done"]
+        rows = P.budget_rows(ctx, p)
+        A, Sp = sum(r["alloc"] for r in rows), sum(r["spent"] for r in rows)
+        wait = 0
+        if role == "PM":
+            wait = (sum(1 for o in ctx.repo.find("orders", {"pid": p["id"]}) if o.get("status") == "요청")
+                    + sum(1 for g in ctx.repo.find("gates", {"pid": p["id"]}) if g.get("status") == "대기")
+                    + sum(1 for x in ctx.repo.find("proposals", {"pid": p["id"]}) if x.get("status") == "대기"))
+        pjts.append({"id": p["id"], "title": P.title_of(p), "code": p["code"], "role": role or "", "phase": P.phase_now(p),
+                     "pct": round(Sp / A * 100) if A else 0, "warn": any(r["alloc"] and r["spent"] / r["alloc"] >= .8 for r in rows),
+                     "my_tasks": len(mine), "late_tasks": sum(1 for t in mine if t.get("due") and t["due"] < today),
+                     "due_today": sum(1 for t in mine if t.get("due") == today), "approvals": wait})
+        if len(pjts) >= limit:
+            break
+    return pjts
+
+
 def build(ctx, user: dict, today: str | None = None) -> dict:
     today = today or ctx.clock.today()
     cfg = load_cfg(ctx.repo)
@@ -81,26 +106,7 @@ def build(ctx, user: dict, today: str | None = None) -> dict:
                   "late": len(str(t.get("due") or "")) == 10 and t["due"] < today, "today": t.get("due") == today}
                  for t in todos][:6]
 
-    pjts = []
-    for p in ctx.repo.find("projects", order_by="created_at", desc=True):
-        if p.get("closed") or not P.member(p, user["id"]):
-            continue
-        role = P.acting_role(p, user)
-        tasks = ctx.repo.find("tasks", {"pid": p["id"]})
-        mine = [t for t in tasks if t.get("asg") == user["id"] and t.get("status") != "done"]
-        rows = P.budget_rows(ctx, p)
-        A, Sp = sum(r["alloc"] for r in rows), sum(r["spent"] for r in rows)
-        wait = 0
-        if role == "PM":
-            wait = (sum(1 for o in ctx.repo.find("orders", {"pid": p["id"]}) if o.get("status") == "요청")
-                    + sum(1 for g in ctx.repo.find("gates", {"pid": p["id"]}) if g.get("status") == "대기")
-                    + sum(1 for x in ctx.repo.find("proposals", {"pid": p["id"]}) if x.get("status") == "대기"))
-        pjts.append({"id": p["id"], "title": P.title_of(p), "code": p["code"], "role": role or "", "phase": P.phase_now(p),
-                     "pct": round(Sp / A * 100) if A else 0, "warn": any(r["alloc"] and r["spent"] / r["alloc"] >= .8 for r in rows),
-                     "my_tasks": len(mine), "late_tasks": sum(1 for t in mine if t.get("due") and t["due"] < today),
-                     "due_today": sum(1 for t in mine if t.get("due") == today), "approvals": wait})
-        if len(pjts) >= 5:
-            break
+    pjts = pjt_rows(ctx, user, today)
 
     rank = hr.get("rank") or ""
     return {

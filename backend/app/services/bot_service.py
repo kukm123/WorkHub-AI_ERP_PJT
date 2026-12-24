@@ -13,7 +13,7 @@ import re
 from app.agent import fallback, followup, guard, hub, prompts, usage
 from app.agent.client import AIError
 from app.agent.tools import ANALYZE_TOOL, SYSTEM_TOOLS, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
-from app.services import auto_punch_service
+from app.services import auto_punch_service, my_dash
 from app.domain.dates import add_days, dow_of, is_date, is_workday, monday_of
 from app.domain.regime import site_of
 from app.services.settings_service import load_cfg
@@ -322,7 +322,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today):
         msgs.append({"role": "user", "content": results})
 
 
-def stream(ctx, user, text, history, force_search=False, local=None):
+def stream(ctx, user, text, history, force_search=False, local=None, dashboard=False):
     """검증 후 이벤트 제너레이터를 돌려준다(잘못된 입력은 여기서 400).
     이벤트: meta · route · text · search · sources · note · proposal · search_offer · fallback · done
     force_search: 이미 일반 질문으로 분류된 답을 사용자가 [구글 검색]으로 다시 시킨 경우. 분류기를 다시 타지 않는다."""
@@ -331,6 +331,8 @@ def stream(ctx, user, text, history, force_search=False, local=None):
         raise bad_request("메시지를 입력하세요.")
     st = ctx.settings
     truncated = len(text) > st.ai_paste_chars
+    if dashboard:
+        return _dash_events(ctx, user, text[:500])
     return _events(ctx, user, text[:st.ai_paste_chars], history, truncated, bool(force_search), my_info.clean_local(local))
 
 
@@ -430,6 +432,34 @@ def _internal_events(ctx, user, text, history, today, ai):
         yield {"type": "text", "text": "\n\n" + bad}
     if proposal:
         yield {"type": "proposal", "proposal": proposal}
+
+
+def _dash_events(ctx, user, text):
+    """본인 대시보드 요청: AI 는 주제·기간만 고르고(도구 1회) 화면이 /me/dashboard 로 숫자를 받는다. AI 를 못 쓰면 규칙으로 고른다."""
+    uid, today = user["id"], ctx.clock.today()
+    ai, reason, picked = hub.client(ctx, "chat"), None, None
+    if ai is None:
+        reason = "disabled"
+    elif not usage.reserve(ctx, uid)[0]:
+        reason = "limit"
+    else:
+        try:
+            r = ai.complete(prompts.DASH.format(today=today, dow=prompts.DOW[dow_of(today)]), [{"role": "user", "content": text}], [my_dash.TOOL], 300)
+            u = r.get("usage") or {}
+            usage.add_tokens(ctx, uid, "dashboard", int(u.get("input_tokens", 0) or 0), int(u.get("output_tokens", 0) or 0))
+            t = r.get("tool") or {}
+            picked = t.get("input") if t.get("name") == "make_dashboard" else None
+        except AIError as e:
+            _ai_fail(ctx, uid, ai, "대시보드", e)
+            reason = "unavailable"
+    spec = my_dash.choose(text, picked, today)
+    yield {"type": "meta", "mode": "fallback" if reason else "claude", "reason": reason, "usage": usage.get(ctx, uid), "notice": None}
+    yield {"type": "route", "route": "system"}
+    if reason:
+        yield {"type": "note", "text": REASON_NOTE[reason]}
+    yield {"type": "dashboard", "spec": spec}
+    by = hub.used_conn(ai) if ai is not None and not reason else None
+    yield {"type": "done", "usage": usage.get(ctx, uid), "truncated": False, "route": "system", "by": hub.label(by) if by else None}
 
 
 def _holidays(ctx) -> set:

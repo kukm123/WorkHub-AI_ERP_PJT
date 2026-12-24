@@ -9,6 +9,7 @@ import { chip, esc, meters } from '../core/util.js';
 import { CMDS } from './cmddefs.js';
 import { fileCard, selCard } from './mydocs.js';
 import { monthHtml, monthOpen } from './weekboard.js';
+import { cardHtml as dashCard } from './dash.js';
 import { cardHtml as entryCard } from './entry.js';
 import { cardHtml as stockCard } from './stock.js';
 
@@ -185,6 +186,7 @@ export function html(m) {
     case 'help':
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">명령어</div><div class="col small">${CMDS.map(c2 => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><b style="min-width:4rem">${c2[0]}</b><span class="muted">${esc(c2[1])}${c2[2] ? '' : ' ' + chip('예정', 'warn')}</span></div>`).join('')}</div>
         <div class="muted small mt">입력창에 / 를 치면 명령어가 나오고 Tab 으로 자동완성됩니다. 명령어 없이 말로 요청하면 AI가 이해해 명령을 제안하고, [실행]을 눌러야 처리됩니다. 근태·휴가와 무관한 질문은 웹을 검색해 원인 분석과 대응 방안을 알려 드립니다(한 사람당 하루 입력 200만·출력 100만 토큰, 둘 중 하나라도 모두 쓰면 일반 챗봇으로 전환).</div></div>`;
+    case 'dash': return dashCard(m);                      // 본인 맞춤 대시보드 [열기]
     case 'brief': return briefCard(c.data || {}, m.id);    // v4.83 오늘 안내(그날 첫 화면)
     case 'entry': return entryCard(m);                         // v4.96 일정·투두 등록 양식([입력][수정][취소])
     case 'work': return workCard(c.data || {}, m.id, c.map);   // v4.91 근무 기록(오늘·이번 주·이번 달) 시계열 카드

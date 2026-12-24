@@ -9,11 +9,12 @@ import { nowIso } from '../core/clock.js';
 import { addDays, dayOf, hm, mdy } from '../core/dates.js';
 import * as punch from './punch.js';
 import * as auto from './auto.js';
-import { CMDS, PLANNED_NOTE } from './cmddefs.js';
+import { unwrap, CMDS, PLANNED_NOTE } from './cmddefs.js';
 import * as M from './messages.js';
 import * as expense from './expense.js';
 import * as pjt from './pjt.js';
 import * as stock from './stock.js';
+import * as dash from './dash.js';
 import * as EN from './entry.js';
 import { play as playExamples } from './demo.js';
 import { snapshot as localInfo } from './localInfo.js';
@@ -86,11 +87,12 @@ export async function quickRun(mid, cmd, echo = true) {
  *  (내부 시스템 처리 / 외부 검색 / 기타). AI 를 쓸 수 없을 때(연결 없음·한도 초과·장애)만 아래 규칙으로 직접 처리한다.
  *  퀵버튼의 출근·퇴근은 입력 문장이 아니므로 run() 으로 바로 실행한다. */
 export async function runText(raw, history = []) {
-  raw = raw.trim();
+  raw = unwrap(raw.trim());                   // 안내를 따라 (12/2)·[보상]처럼 괄호째 써도 읽는다
   if (raw === '/' || raw === '/도움말') return run('/도움말');
   const go = pendingGo(raw);                  // "실행"·"네": 직전 답의 [실행] 버튼·제안 카드를 그대로 실행(같은 말을 다시 하지 않게)
   if (go?.quick) return quickRun(go.mid, go.quick, false);
   if (go?.proposal) return proposalAction(go.mid, 'run');
+  if (dash.wants(raw)) return dash.ask(raw);   // 본인 데이터 현황 분석·대시보드 요청 → 모달
   const ws = workScope(raw);
   if (ws) return workReport(ws);              // v4.91 내 근무 기록 질문은 AI 를 거치지 않고 바로 카드로
   if (/^\/경비(?:\s|$)/.test(raw)) return run(raw);
@@ -252,6 +254,7 @@ export async function run(raw) {
   if (!def) return M.bot(`'${cmd}' 은(는) 없는 명령어입니다. /도움말 로 목록을 확인하세요.`);
   if (cmd === '/도움말') return M.card({ type: 'help' });
   if (cmd === '/경비') return arg ? (expense.take(arg, true) || expense.armAdd()) : expense.openList();
+  if (cmd === '/대시보드') return dash.ask(raw);
   if (cmd === '/PJT') {
     if (/등록/.test(arg)) return pjt.openReg();
     if (/수행|연결|방/.test(arg)) return pjt.openRun();

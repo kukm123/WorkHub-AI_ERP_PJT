@@ -48,18 +48,20 @@ if (-not $HostingOnly) {
   # 업로드 파일 영구 저장소(v4.69): Firebase Storage 기본 버킷 <project>.firebasestorage.app 를 /mnt/uploads 로 연결(UPLOAD_DIR).
   # 폴더 구조 [사용자id]/[yymmdd]/[원본이름__문서ID](.확장자|.md).
 
-  Write-Host '[1b] 예약 작업(Cloud Scheduler, 5분마다 자동 출퇴근 알림 시점 계산)...'
+  Write-Host '[1b] 예약 작업(Cloud Scheduler, 5분마다: 자동 출퇴근 알림 · 홈택스 매입매출 수집)...'
   if (-not $runUrl) {
     $runUrl = gcloud run services describe workhub --project $project --region $region --format 'value(status.url)'
     if ($runUrl) { gcloud run services update workhub --project $project --region $region --update-env-vars "^|^JOBS_AUDIENCE=$runUrl|STREAM_BASE=$runUrl" --quiet }
   }
   gcloud iam service-accounts describe $jobsSa --project $project *> $null
   if ($LASTEXITCODE -ne 0) { gcloud iam service-accounts create workhub-jobs --display-name 'workhub 예약 작업 호출' --project $project --quiet }
-  $jobArgs = @('auto-punch-tick', '--project', $project, '--location', $region, '--schedule', '*/5 * * * *', '--time-zone', 'Asia/Seoul',
-    '--uri', "$runUrl/jobs/auto-punch-tick", '--http-method', 'POST', '--oidc-service-account-email', $jobsSa, '--oidc-token-audience', $runUrl, '--attempt-deadline', '60s', '--quiet')
-  gcloud scheduler jobs describe auto-punch-tick --project $project --location $region *> $null
+  foreach ($job in 'auto-punch-tick', 'hometax-tick') {
+  $jobArgs = @($job, '--project', $project, '--location', $region, '--schedule', '*/5 * * * *', '--time-zone', 'Asia/Seoul',
+    '--uri', "$runUrl/jobs/$job", '--http-method', 'POST', '--oidc-service-account-email', $jobsSa, '--oidc-token-audience', $runUrl, '--attempt-deadline', '60s', '--quiet')
+  gcloud scheduler jobs describe $job --project $project --location $region *> $null
   if ($LASTEXITCODE -eq 0) { gcloud scheduler jobs update http @jobArgs } else { gcloud scheduler jobs create http @jobArgs }
   if ($LASTEXITCODE -ne 0) { Write-Host '  예약 작업 설정 실패(서버는 배포됨, 서버 안 5분 스케줄러는 인스턴스가 살아 있을 때만 동작)' }
+  }
 }
 Write-Host '[2/3] Firebase Hosting 배포(화면 파일·CDN)...'
 firebase deploy --only hosting,firestore:rules,storage --project $project --non-interactive

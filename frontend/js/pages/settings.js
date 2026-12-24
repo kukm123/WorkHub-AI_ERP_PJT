@@ -3,27 +3,28 @@
  * 관리 화면은 admin/index.js 를 그대로 포함한다(이전의 별도 '관리' 탭).
  * 구현 시점: Phase 1
  */
-import { ROLE_NAME, S, ST_NAME, isAdmin, isOwner } from '../core/state.js';
+import { ROLE_NAME, S, ST_NAME, canTaxConf, isAdmin, isOwner } from '../core/state.js';
 import { chip, esc } from '../core/util.js';
 import * as admin from './admin/index.js';
 import * as rag from './rag.js';
 import * as aiConn from './admin/ai.js';
+import * as taxConn from './admin/tax.js';
 import * as pwa from '../core/pwa.js';
 import { toast } from '../core/toast.js';
 import { post } from '../core/api.js';
 
 let sub = null;
 let conn = null;      // AI·MCP 연결 안의 화면: 'ai'(소유자) | 'mcp'
-export function reset() { sub = null; conn = null; admin.reset(); rag.reset(); aiConn.reset(); }
-const conns = () => [...(isOwner(S.user) ? [['ai', 'AI 연결']] : []), ['mcp', 'MCP 연결·RAG']];
+export function reset() { sub = null; conn = null; admin.reset(); rag.reset(); aiConn.reset(); taxConn.reset(); }
+const conns = () => [...(isOwner(S.user) ? [['ai', 'AI 연결']] : []), ['mcp', 'MCP 연결·RAG'], ...(canTaxConf(S.user) ? [['tax', '홈택스 매입·매출']] : [])];
 const curConn = () => { const ok = conns().map(x => x[0]); if (!ok.includes(conn)) conn = ok[0]; return conn; };
-const isAi = () => cur() === 'mcp' && curConn() === 'ai';
+const connMod = () => ({ ai: aiConn, tax: taxConn }[curConn()] || rag);
 const subs = () => [['account', '내 계정'], ['mcp', 'AI·MCP 연결'], ...(isAdmin(S.user) ? [['admin', '관리']] : [])];
 const cur = () => { const ok = subs().map(x => x[0]); if (!ok.includes(sub)) sub = isAdmin(S.user) ? 'admin' : 'account'; return sub; };
 
 export async function load() {
   if (cur() === 'admin') await admin.load();
-  else if (cur() === 'mcp') await (curConn() === 'ai' ? aiConn.load() : rag.load());
+  else if (cur() === 'mcp') await connMod().load();
   else if (isAdmin(S.user)) await admin.refreshBadges().catch(() => { });
 }
 
@@ -85,22 +86,22 @@ export function html() {
 function connHtml() {
   const c = curConn();
   const tabs = conns().map(([k, n]) => `<button class="tab ${c === k ? 'on' : ''}" role="tab" aria-selected="${c === k}" data-act="conn-tab" data-id="${k}" data-skel="#conn-body" data-skel-kind="table">${n}</button>`).join('');
-  return `<div class="l2"><div class="tabs-l2" role="tablist" aria-label="연결 메뉴">${tabs}</div><div class="l2-body" id="conn-body">${c === 'ai' ? aiConn.html() : mcp() + rag.html()}</div></div>`;
+  return `<div class="l2"><div class="tabs-l2" role="tablist" aria-label="연결 메뉴">${tabs}</div><div class="l2-body" id="conn-body">${c === 'mcp' ? mcp() + rag.html() : connMod().html()}</div></div>`;
 }
 
 export async function act(a, el) {
   if (a === 'set-sub') { sub = el.dataset.id; return; }
-  if (a === 'conn-tab') { conn = el.dataset.id; aiConn.reset(); return; }
+  if (a === 'conn-tab') { conn = el.dataset.id; aiConn.reset(); taxConn.reset(); return; }
   if (a === 'pwa-install') { toast(await pwa.install()); return; }
   if (a === 'pwa-update') { toast('최신 버전을 받는 중입니다…'); await pwa.forceUpdate(); return false; }
-  return cur() === 'admin' ? admin.act(a, el) : isAi() ? aiConn.act(a, el) : cur() === 'mcp' ? rag.act(a, el) : false;
+  return cur() === 'admin' ? admin.act(a, el) : cur() === 'mcp' ? connMod().act(a, el) : false;
 }
-export const input = el => (cur() === 'admin' ? admin.input(el) : isAi() ? aiConn.input(el) : cur() === 'mcp' ? rag.input(el) : undefined);
+export const input = el => (cur() === 'admin' ? admin.input(el) : cur() === 'mcp' ? connMod().input(el) : undefined);
 async function share(el) {
   const r = await post('/me/ai-share', { on: el.checked });
   S.user = { ...S.user, ai_share: r.ai_share };
   toast(r.ai_share ? 'my AI 서버 조회를 허용했습니다.' : 'my AI 서버 조회 허용을 해제했습니다.');
   return 'rerender';
 }
-export const change = el => el.id === 'ai-share' ? share(el) : (cur() === 'admin' ? admin.change(el) : isAi() ? aiConn.change(el) : cur() === 'mcp' ? rag.change(el) : undefined);
+export const change = el => el.id === 'ai-share' ? share(el) : (cur() === 'admin' ? admin.change(el) : cur() === 'mcp' ? connMod().change(el) : undefined);
 export const badgeCount = () => (isAdmin(S.user) ? admin.badgeCount() : 0);

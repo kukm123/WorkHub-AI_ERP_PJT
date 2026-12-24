@@ -324,7 +324,7 @@ def test_old_openai_connection_gets_web_search_until_owner_decides(client, auth,
     assert grok["caps"]["web"] is False                                                   # 그 밖의 제공사는 웹 검색 잠금 유지
 
 
-def test_auto_order_luna_first_then_haiku(client, auth, ctx):
+def test_auto_order_haiku_first_then_luna(client, auth, ctx):
     import dataclasses
     ctx.settings = dataclasses.replace(ctx.settings, anthropic_api_key="sk-ant-env-0000", anthropic_model="claude-haiku-5-5")   # 환경변수 하이쿠(표 맨 위)
     h = auth(OWNER)
@@ -332,11 +332,11 @@ def test_auto_order_luna_first_then_haiku(client, auth, ctx):
     ctx.clock.set("2026-11-27T09:01:00+09:00")                                                       # 표 순서 = 만든 시각
     son = add(client, h, preset="anthropic", name="Sonnet", model="claude-sonnet-5-5", api_key="sk-ant-s-1111", company_data=True).json()
     ctx.clock.set("2026-11-27T09:02:00+09:00")
-    luna = add(client, h, name="Luna", model="gpt-6-luna", company_data=True).json()                 # 가장 나중에 추가해도 1순위
+    luna = add(client, h, name="Luna", model="gpt-6-luna", company_data=True).json()                 # 가장 나중에 추가해도 2순위
     order = [c["id"] for c in hub.chain(ctx, "chat")]
-    assert order == [luna["id"], "env", grok["id"], son["id"]], order                              # Luna → Haiku → 나머지 표 순서
+    assert order == ["env", luna["id"], grok["id"], son["id"]], order                              # Haiku → Luna → 나머지 표 순서
     v = client.get("/admin/ai", headers=h).json()
-    assert next(t for t in v["tasks"] if t["id"] == "web")["active"][:2] == [luna["id"], "env"]      # 화면의 '자동'도 같은 순서
+    assert next(t for t in v["tasks"] if t["id"] == "web")["active"][:2] == ["env", luna["id"]]      # 화면의 '자동'도 같은 순서
     client.put("/admin/ai/routing", json={"tasks": {"chat": [grok["id"], luna["id"]]}}, headers=h)    # 직접 지정하면 그 순서 그대로
     assert [c["id"] for c in hub.chain(ctx, "chat")] == [grok["id"], luna["id"]]
     client.patch(f"/admin/ai/connections/{luna['id']}", json={"on": False}, headers=h)               # Luna 를 끄면 자동은 Haiku 부터

@@ -95,7 +95,7 @@ t = await ev(`[...document.querySelectorAll('tbody tr')].find(r=>r.innerText.inc
 ok(t.indexOf('고장 연결') >= 0 && t.indexOf('고장 연결') < t.indexOf('사내 테스트 LLM') && t.includes('자동으로'), '대화 작업: 1. 고장 연결 → 2. 사내 테스트 LLM 직접 배정');
 
 // 5) 외부 연결(사내 데이터 허용 안 함)은 사내 데이터 작업에 고를 수 없다
-await addConn('openai', { name: '외부 GPT', model: 'gpt-5-mini', api_key: 'sk-fake-0000' });
+await addConn('openai', { name: '외부 GPT', model: 'gpt-6-luna', api_key: 'sk-fake-0000' });
 const dis = await ev(`(()=>{const o=document.querySelector('[data-airt="analysis"] option[value="${'X'}"]'); return [...document.querySelectorAll('[data-airt="analysis"] option')].filter(o=>o.textContent.includes('외부 GPT')).map(o=>[o.disabled,o.textContent])})()`);
 ok(dis.length === 1 && dis[0][0] && dis[0][1].includes('사내 데이터 전송 허용 안 됨'), '사내 데이터 분석: 외부 GPT 선택 불가(사유 표시)');
 const dis2 = await ev(`[...document.querySelectorAll('[data-airt="web"] option')].filter(o=>o.textContent.includes('외부 GPT')).map(o=>o.disabled)`);
