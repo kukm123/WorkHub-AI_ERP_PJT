@@ -177,6 +177,7 @@ document.addEventListener('click', async e => {
     const handled = await pageModule().act(name, a);
     if (handled === 'keep') return;                      // 화면을 그대로 둔다(예: 파일 선택 창을 연 직후)
     if (handled === false) return render();
+    for (const k of loadedAt.keys()) loadedAt.set(k, 1);   // 처리한 내용이 다른 탭에도 보이게: 다음에 열 때 뒤에서 새로 받는다
     await reload();
   } catch (err) {
     handleError(err);

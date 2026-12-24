@@ -68,6 +68,40 @@ ok(card.includes('14:00~15:00') && card.includes('고객 미팅') && card.includ
 ok(card.includes('오후 반차') && card.includes('13:00 퇴근') && card.includes('휴가가 있는 날'), '오늘 반차: 시각까지 안내(시차 근무 휴게 13시 기준)');
 console.log('  카드: ' + card.replace(/\s+/g, ' ').slice(0, 300));
 await shot('brief', 1400); await shot('brief', 390);
+// [캘린더 ▾] → 카드 안에 한 달 캘린더가 펼쳐지고, [캘린더/근태로 이동]으로 넘어감
+await apiCall('POST', '/ot-requests', { date: '2026-11-30', start: '19:00', end: '21:00', reason: '배포' });
+await apiCall('POST', '/calendar/events', { events: [{ date: '2026-12-24', time: '10:00', title: '송년 회의' }] });
+await click('[data-act="page"][data-id="att"]'); await click('[data-act="page"][data-id="my"]'); await sleep(500);
+const cal = () => ev(`(document.querySelector('.card.brief .br-cal')?.innerText || '').replace(/\\s+/g, ' ')`);
+const cell = d => ev(`(document.querySelector('.bm-c[data-d="${d}"]')?.innerText || '').replace(/\\s+/g, ' ')`);
+ok(!(await cal()), '처음에는 접혀 있음');
+await click('.card.brief [data-act="bm-toggle"]'); await sleep(700);
+let k = await cal();
+ok(k.includes('2026년 11월') && k.includes('캘린더/근태로 이동') && await ev(`document.querySelectorAll('.bm-c').length`) === 35 && await ev(`!!document.querySelector('.card.brief')`), '[캘린더] → 화면을 옮기지 않고 카드 안에 11월 한 달이 펼쳐짐');
+ok((await cell('2026-11-27')).includes('반차') && (await cell('2026-11-27')).includes('일정') && (await cell('2026-11-30')).includes('연장'), '날짜 칸에 반차·일정·연장 뱃지');
+ok(k.includes('11/27(금)') && k.includes('고객 미팅') && k.includes('신청 반차 오후'), '오늘 내용이 아래에 보임');
+await click('.bm-c[data-d="2026-11-30"]'); ok((await cal()).includes('신청 연장 19:00~21:00 · 배포'), '날짜를 누르면 그날 내용');
+for (const w of [1400, 820, 360]) {
+  await send('Emulation.setDeviceMetricsOverride', { width: w, height: 800, deviceScaleFactor: 1, mobile: w < 1000 }); await sleep(400);
+  ok(await ev(`(() => { const c = document.querySelector('.card.brief').getBoundingClientRect(), b = document.querySelector('.br-cal').getBoundingClientRect(); return b.left >= c.left && b.right <= c.right && c.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth && ![...document.querySelectorAll('.bm-c')].some(e => e.scrollWidth > e.clientWidth + 1); })()`), `${w}px: 캘린더가 말풍선 안에 들어옴`);
+}
+await shot('brief-cal', 1400); await shot('brief-cal', 390);
+await click('.br-cal [data-act="bm-nav"][data-d="1"]'); await sleep(600);
+ok((await cal()).includes('2026년 12월') && (await cell('2026-12-24')).includes('일정'), '다음 달로 넘김');
+await click('.br-cal [data-act="bm-nav"][data-d="1"]'); await sleep(600); ok((await cal()).includes('2027년 1월'), '해가 바뀌어도 넘어감');
+await click('.br-cal [data-act="bm-nav"][data-d="0"]'); await sleep(600); ok((await cal()).includes('2026년 11월'), '[오늘] → 이번 달');
+// 대화가 길어도 누른 자리에서 스크롤이 튀지 않음
+await ev(`import('/js/chat/messages.js').then(M => { for (let i = 0; i < 12; i++) M.bot('긴 대화 ' + i); dispatchEvent(new Event('wh:render')); })`); await sleep(400);
+await ev(`document.getElementById('m-chat').scrollTop = 60`); await click('.bm-c[data-d="2026-11-27"]');
+ok(await ev(`document.getElementById('m-chat').scrollTop`) === 60, '날짜를 눌러도 대화 스크롤이 그대로');
+await click('.card.brief [data-act="bm-toggle"]'); ok(!(await cal()), '다시 누르면 접힘');
+await click('.card.brief [data-act="bm-toggle"]'); await sleep(600);
+await click('.br-cal [data-act="page"][data-id="att"]'); await sleep(500);
+ok(await ev(`!!document.getElementById('cal-pane')`), '[캘린더/근태로 이동] → 캘린더근태 화면');
+// 캘린더근태에서 신청하고 돌아오면 my AI 주간 캘린더에도 바로 보임
+await setv('#ot-d', '2026-12-01'); await setv('#ot-r', '점검'); await click('[data-act="ot-add"]'); await sleep(800);
+await click('[data-act="page"][data-id="my"]'); await sleep(1500);
+ok(/연장 18:00~20:00/.test(await ev(`document.querySelector('.m-week').innerText.replace(/\\s+/g, ' ')`)), '캘린더근태에서 신청 → my AI 로 돌아오면 바로 표시');
 await click('.br-pjt');
 ok((await text()).includes('PJT-2026-014') || (await text()).includes('통합 ERP 고도화'), 'PJT 줄을 누르면 그 프로젝트 방으로');
 // 새로 고침해도 다시 안 생김(같은 날)

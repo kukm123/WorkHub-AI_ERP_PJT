@@ -50,9 +50,9 @@ try {
   const btn = `document.querySelector('[data-act="login"][data-uid="u_me"]')`;
   await until('!!' + btn); await ev(btn + '.click()'); await until(`document.querySelectorAll('.m-week .wb-day').length === 14`); await sleep(1500);
 
-  await say('/연차 12/1'); ok(await shows('2026-12-01', '신청 연차'), '연차 신청 → 그 날짜에 [신청] 연차');
-  await say('/보상휴가 12/3 2시간'); ok(await shows('2026-12-03', '신청 보상휴가 2시간'), '보상휴가(시간) 신청 → [신청] 보상휴가 2시간');
-  await say('/연장 12/2 18:00~20:00 사유 배포 작업'); ok(await shows('2026-12-02', '신청 연장 18:00~20:00'), '연장 신청 → [신청] 연장 시간');
+  await say('/연차 12/1'); ok(await shows('2026-12-01', '신청 휴가 연차'), '연차 신청 → 그 날짜에 [신청][휴가] 연차');
+  await say('/보상휴가 12/3 2시간'); ok(await shows('2026-12-03', '신청 보상휴가 2시간'), '보상휴가(시간) 신청 → [신청][보상휴가] 2시간');
+  await say('/연장 12/2 18:00~20:00 사유 배포 작업'); ok(await shows('2026-12-02', '신청 연장 18:00~20:00'), '연장 신청 → [신청][연장] 시간');
   await api('/calendar/events', 'POST', null, { events: [{ date: '2026-12-02', time: '14:00', title: '고객사 미팅' }] });
   await api('/todos', 'POST', null, { title: '회의록 정리', due: '2026-12-02' });
   await say('/도움말'); await shows('2026-12-02', '회의록 정리');
@@ -64,12 +64,12 @@ try {
   // 관리자가 승인·반려하면 화면을 누르지 않아도 바뀐다
   const lv = await api('/leaves'), ot = await api('/ot-requests');
   const id1 = lv.find(l => l.date === '2026-12-01').id, id3 = lv.find(l => l.date === '2026-12-03').id;
-  await api(`/admin/leaves/${id1}/approve`, 'POST', 'u_fm'); ok(await shows('2026-12-01', '승인 연차'), '연차 승인 → 누르지 않아도 [승인]으로');
+  await api(`/admin/leaves/${id1}/approve`, 'POST', 'u_fm'); ok(await shows('2026-12-01', '승인 휴가 연차'), '연차 승인 → 누르지 않아도 [승인]으로');
   await api(`/admin/ot-requests/${ot[0].id}/approve`, 'POST', 'u_fm'); ok(await shows('2026-12-02', '승인 연장 18:00~20:00'), '연장 승인 → 누르지 않아도 [승인]으로');
   await api(`/admin/leaves/${id3}/reject`, 'POST', 'u_fm'); ok(await gone('2026-12-03', '보상휴가'), '반려된 보상휴가는 사라짐');
   await shot('approved');
 
-  await say('/오전반차 12/4'); ok(await shows('2026-12-04', '신청 연차 오전반차'), '반차 신청 표시');
+  await say('/오전반차 12/4'); ok(await shows('2026-12-04', '신청 반차 오전'), '반차 신청 → [신청][반차] 오전');
   const half = (await api('/leaves')).find(l => l.date === '2026-12-04').id;
   await api(`/leaves/${half}/cancel`, 'POST'); await say('/도움말'); ok(await gone('2026-12-04', '반차'), '취소한 신청은 사라짐');
 
@@ -80,7 +80,33 @@ try {
   await ev(`document.querySelector('.m-week [data-act="wb-toggle"]') && [...document.querySelectorAll('.wb-todo')].find(e => e.innerText.includes('회의록 정리')).click()`);
   ok(await until(`!(document.querySelector('.m-week').innerText.includes('회의록 정리')) && ${dayJs('2026-12-02')}.includes('외 1건')`), '투두 완료 → 날짜 칸과 목록에서 빠짐');
   await ev(`document.querySelector('.m-week [data-act="wb-nav"][data-d="1"]').click()`); await sleep(1200);
-  ok(await until(`(document.querySelectorAll('.m-week .wb-day')[2]?.innerText || '').replace(/\\s+/g,' ').includes('승인 연차')`), '다음 주로 넘겨도 같은 날짜에 표시');
+  ok(await until(`(document.querySelectorAll('.m-week .wb-day')[2]?.innerText || '').replace(/\\s+/g,' ').includes('승인 휴가 연차')`), '다음 주로 넘겨도 같은 날짜에 표시');
+  ok(await ev(`(() => { const q = c => document.querySelector('.m-week .wb-st.' + c); const c = e => getComputedStyle(e).backgroundColor; return !!q('k-leave') && !!q('k-ot') && c(q('k-leave')) !== c(q('k-ot')) && c(q('k-ot')) !== c(q('ok')); })()`), '종류 뱃지: 휴가·연장이 서로 다른 색, 상태 뱃지와도 구분');
+  ok(await ev(`getComputedStyle(document.querySelector('.m-strip')).display === 'none'`), '넓은 화면에서는 띠를 숨김');
+
+  // 휴대폰: 머리말 아래 한 주 띠 → 날짜 누르면 펼침 → 2주 전체 서랍
+  for (const w of [360, 420, 820]) {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: w === 820 ? 1100 : 780, deviceScaleFactor: 2, mobile: true }); await sleep(500);
+    const g = await ev(`(() => { const r = s => document.querySelector(s).getBoundingClientRect(), h = r('.m-head'), s = r('.m-strip'), c = r('#m-chat'), f = r('.m-foot');
+      return { order: h.bottom <= s.top + 1 && s.bottom <= c.top + 1 && c.bottom <= f.top + 1, w: s.right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth, h: s.height, chat: c.height, foot: f.bottom <= innerHeight + 1,
+        cut: [...document.querySelectorAll('.ws-day')].some(e => e.querySelector('.ws-b').scrollWidth > e.clientWidth + 1), week: getComputedStyle(document.querySelector('.m-week')).display }; })()`);
+    ok(g.order && g.w && g.foot && !g.cut && g.week === 'none', `${w}px: 머리말 → 주간 띠 → 대화 → 입력창 순서, 넘침 없음 (띠 ${Math.round(g.h)}px, 대화 ${Math.round(g.chat)}px)`);
+    await shot('mobile-' + w);
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 2, mobile: true }); await sleep(400);
+  const tap = async (sel, ms = 900) => { await ev(`document.querySelector(${JSON.stringify(sel)}).click()`); await sleep(ms); };
+  const stripT = () => ev(`document.querySelector('.m-strip').innerText.replace(/\\s+/g, ' ')`);
+  ok(/12\/5|11\/29/.test(await stripT()) && (await stripT()).includes('이번 주'), '다음 주로 넘긴 상태면 기간과 [이번 주] 표시');
+  await tap('.ws-day[data-d="2026-12-02"]');
+  ok(/승인 연장 18:00~20:00 · 배포 작업/.test(await stripT()) && (await stripT()).includes('고객사 미팅'), '날짜를 누르면 그날 내용이 펼쳐짐(연장 사유 포함)');
+  await shot('mobile-open');
+  await tap('[data-act="wb-full"]');
+  ok(await ev(`(() => { const e = document.querySelector('.m-week.open'), r = e.getBoundingClientRect(); return r.right <= innerWidth + 1 && r.left >= 0 && e.querySelectorAll('.wb-day').length === 14 && e.innerText.includes('투두'); })()`), '[2주 전체 · 투두] → 옆 서랍, 화면 안에 들어옴');
+  await shot('mobile-full');
+  await tap('.m-scrim'); ok(await ev(`!document.querySelector('.m-week.open')`), '바깥을 누르면 서랍 닫힘');
+  await tap('.ws-day[data-d="2026-12-02"]'); ok(await ev(`!document.querySelector('.ws-open')`), '같은 날짜를 다시 누르면 접힘');
+  await tap('.m-strip [data-act="wb-nav"][data-d="0"]', 1500); ok(await ev(`!!document.querySelector('.ws-day.today') && !document.querySelector('.ws-away')`), '[이번 주] → 오늘이 있는 주로');
+  await say('/연차 11/27'); ok(await until(`document.querySelector('.ws-day.today .ws-b').innerText.includes('휴가')`), '휴대폰에서 신청하면 띠에 바로 뱃지');
   ok(!errors.length, '화면 예외 없음 ' + errors.join(' | '));
 } finally {
   await send('Browser.close').catch(() => { }); proc.kill();

@@ -30,12 +30,12 @@ import { isPhone, isStandalone } from '../core/positions.js';
 import * as pwa from '../core/pwa.js';
 
 export const fill = true;   // 페이지 영역이 화면 높이를 꽉 채우고 내부에서 스크롤
-let draft = '', drawer = null, showPast = false, chipOpen = null, focusInput = false, caretAt = null;
+let draft = '', drawer = null, showPast = false, chipOpen = null, focusInput = false, caretAt = null, keepTop = null;
 const SIDE_KEY = 'wh-my-side';
 let sideOpen = true;
 try { sideOpen = localStorage.getItem(SIDE_KEY) !== '0'; } catch { /* 저장소를 못 쓰면 펼친 채로 */ }
 
-export function reset() { draft = ''; drawer = null; showPast = false; chipOpen = null; focusInput = false; mydocs.docs.reset(); closeDemo(); }
+export function reset() { draft = ''; drawer = null; showPast = false; chipOpen = null; focusInput = false; mydocs.docs.reset(); weekboard.reset(); closeDemo(); }
 
 export async function load() {
   await panel.load();                                  // 서버 시각 동기화 후 '오늘'을 정한다
@@ -129,6 +129,7 @@ export function html() {
         <button class="btn" data-act="chat-past" ${past.length ? '' : 'disabled'} aria-pressed="${showPast}" aria-label="${showPast ? '과거 대화 접기' : '과거 대화' + (past.length ? ` ${past.length}일` : '')}" title="${past.length ? '최근 10일 이내 지난 대화' : '불러올 과거 대화가 없습니다'}"><span class="t-long">${showPast ? '과거 대화 접기' : '과거 대화' + (past.length ? ` (${past.length}일)` : '')}</span><span class="t-short" aria-hidden="true">${showPast ? '접기' : '🕘' + (past.length ? ` ${past.length}일` : '')}</span></button>
         <button class="btn" data-act="chat-clear" aria-label="대화 지우기" title="대화 지우기" data-confirm="my AI 대화(오늘과 과거 대화 전체)를 모든 기기에서 지울까요? (근태·휴가 기록은 지워지지 않습니다)"><span class="t-long">대화 지우기</span><span class="t-short" aria-hidden="true">🗑</span></button>
         <button class="btn m-mid" data-act="chat-drawer" data-side="right" aria-label="정보" title="정보"><span class="t-long">정보</span><span class="t-short" aria-hidden="true">ⓘ</span></button></header>
+      ${weekboard.strip()}
       ${isPhone() && !isStandalone() ? `<div class="pwa-bar" role="note">📲 <span class="grow">GPS 출퇴근은 휴대폰에 <b>설치한 앱</b>에서만 됩니다. 브라우저에서는 시간만 기록돼요.</span><button class="btn btn-p tiny" data-act="pwa-install">앱 설치</button></div>` : ''}
       ${mydocs.docs.mdSheet()}${mydocs.listHtml()}${mydocs.docs.dropHint()}
       <div id="m-chat" class="m-chat" role="log" aria-live="polite">${pastHtml}<div class="row" style="justify-content:center"><span class="chip">오늘 ${esc(dayOf(nowIso()))}</span></div>${msgs}</div>
@@ -141,9 +142,12 @@ export function html() {
           <button class="btn m-icon" data-act="fd-pick" title="문서 올리기 · 텍스트(md) 변환 → 300자 요약 (대화창에 끌어다 놓아도 됩니다)" aria-label="문서 올리기">📎</button><input type="file" id="fd-file" accept="${ACCEPT}" hidden>
           <button class="btn btn-p m-send" data-act="chat-send" aria-label="전송"><span class="t-long">전송</span><span class="t-short" aria-hidden="true">➤</span></button></div></footer>
     </section>`}
-    ${weekboard.html()}
+    ${weekboard.html(drawer === 'week')}
     ${panel.html(drawer === 'right')}</div>${demoModal()}`;
 }
+
+/** 캘린더를 펼치거나 넘길 때는 다시 그려도 대화 스크롤을 그 자리에 둔다(평소에는 맨 아래로). */
+const holdScroll = () => { keepTop = document.getElementById('m-chat')?.scrollTop ?? null; };
 
 let selBound = false;
 export function afterRender() {
@@ -161,7 +165,8 @@ export function afterRender() {
     if (focus) setTimeout(() => document.getElementById('fd-title')?.focus(), 30);
   });
   const c = document.getElementById('m-chat');
-  if (c) c.scrollTop = c.scrollHeight;
+  if (c) c.scrollTop = keepTop ?? c.scrollHeight;
+  keepTop = null;
   punch.mountMaps();
   stock.mountScan();
   const inp = document.getElementById('inp');
@@ -345,10 +350,22 @@ export async function act(a, el) {
     sideOpen = !sideOpen;
     try { localStorage.setItem(SIDE_KEY, sideOpen ? '1' : '0'); } catch { /* 저장 실패는 이번 화면만 */ }
     return false;
-  } else if (a === 'wb-nav' || a === 'wb-toggle') {
+  } else if (a === 'wb-nav' || a === 'wb-toggle' || a === 'wb-day') {
     await weekboard.act(a, el);
+    holdScroll();
     return false;
-  } else if (a === 'chat-drawer') { drawer = el.dataset.side; return false; }
+  } else if (a.startsWith('bm-')) {                    // 오늘 안내 카드의 한 달 캘린더
+    const more = weekboard.monthAct(a, el);
+    more?.then(() => {
+      if (S.page !== 'my') return;
+      holdScroll();
+      globalThis.dispatchEvent(new Event('wh:render'));
+      if (a === 'bm-toggle') requestAnimationFrame(() => document.getElementById('br-cal')?.scrollIntoView({ block: 'nearest' }));
+    });
+    holdScroll();
+    return false;
+  } else if (a === 'wb-full') { holdScroll(); drawer = 'week'; return false; }
+  else if (a === 'chat-drawer') { drawer = el.dataset.side; return false; }
   else if (a === 'chat-close') { drawer = null; return false; }
   else if (a === 'chat-past') { showPast = !showPast; return false; }
   else if (a === 'chat-clear') { M.clear(); showPast = false; await cmd.greetToday(); return false; }

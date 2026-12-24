@@ -8,6 +8,7 @@ import { posOptions } from '../core/positions.js';
 import { chip, esc, meters } from '../core/util.js';
 import { CMDS } from './cmddefs.js';
 import { fileCard, selCard } from './mydocs.js';
+import { monthHtml, monthOpen } from './weekboard.js';
 import { cardHtml as entryCard } from './entry.js';
 import { cardHtml as stockCard } from './stock.js';
 
@@ -184,7 +185,7 @@ export function html(m) {
     case 'help':
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">명령어</div><div class="col small">${CMDS.map(c2 => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><b style="min-width:4rem">${c2[0]}</b><span class="muted">${esc(c2[1])}${c2[2] ? '' : ' ' + chip('예정', 'warn')}</span></div>`).join('')}</div>
         <div class="muted small mt">입력창에 / 를 치면 명령어가 나오고 Tab 으로 자동완성됩니다. 명령어 없이 말로 요청하면 AI가 이해해 명령을 제안하고, [실행]을 눌러야 처리됩니다. 근태·휴가와 무관한 질문은 웹을 검색해 원인 분석과 대응 방안을 알려 드립니다(한 사람당 하루 입력 200만·출력 100만 토큰, 둘 중 하나라도 모두 쓰면 일반 챗봇으로 전환).</div></div>`;
-    case 'brief': return briefCard(c.data || {});    // v4.83 오늘 안내(그날 첫 화면)
+    case 'brief': return briefCard(c.data || {}, m.id);    // v4.83 오늘 안내(그날 첫 화면)
     case 'entry': return entryCard(m);                         // v4.96 일정·투두 등록 양식([입력][수정][취소])
     case 'work': return workCard(c.data || {}, m.id, c.map);   // v4.91 근무 기록(오늘·이번 주·이번 달) 시계열 카드
     case 'myfile': return fileCard(m);          // 내 문서(OCR → md → 300자 요약)
@@ -302,7 +303,7 @@ export function workCard(d, mid = '', open = null) {
   return '<div class="card">근무 기록을 표시할 수 없습니다.</div>';
 }
 
-function briefCard(b) {
+function briefCard(b, mid) {
   const who = `${esc(b.name || '')}${b.rank ? ' ' + esc(b.rank) : ''}님`;
   const day = b.date ? `${+b.date.slice(5, 7)}월 ${+b.date.slice(8, 10)}일(${esc(b.dow || '')})` : '오늘';
   const sec = (title, body, act = '') => `<div class="br-sec"><div class="br-h"><b>${title}</b>${act}</div>${body}</div>`;
@@ -323,7 +324,7 @@ function briefCard(b) {
       <span class="br-chips">${p.approvals ? chip(`승인 대기 ${p.approvals}`, 'warn') : ''}${p.late_tasks ? chip(`지난 할일 ${p.late_tasks}`, 'bad') : ''}${p.my_tasks ? chip(`내 할일 ${p.my_tasks}`) : ''}</span></button>`).join('');
   return `<div class="card brief" style="width:min(34rem,100%)"><div class="card-k">오늘 안내</div><div class="bold">${lead}</div>
     ${leave ? `<div class="br-leaves mt">${leave}</div>` : ''}
-    ${sec('📅 오늘 일정', sched, ' <button class="btn tiny" data-act="page" data-id="att">캘린더</button>')}
+    ${sec('📅 오늘 일정', sched + monthHtml(mid), ` <button class="btn tiny" data-act="bm-toggle" data-mid="${esc(mid)}" aria-expanded="${monthOpen(mid)}">캘린더 ${monthOpen(mid) ? '▴' : '▾'}</button>`)}
     ${sec(`✅ 투두 <span class="muted small">${b.todo_count || 0}개 남음</span>`, todo)}
     ${(b.pjts || []).length ? sec('📁 진행 중 PJT', `<div class="col" style="gap:.35rem">${pjt}</div>`) : ''}
     <div class="small muted mt">출퇴근·휴가·연장은 말로 요청하세요(예: 퇴근할게요 · 내일 오후 반차). 전체 명령은 /도움말</div></div>`;
