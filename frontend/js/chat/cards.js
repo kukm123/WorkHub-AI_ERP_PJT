@@ -3,7 +3,7 @@
  * 카드는 메시지에 저장되는 순수 데이터(JSON)로 표현한다.
  * 구현 시점: Phase 2
  */
-import { addDays, hh, hm, md } from '../core/dates.js';
+import { addDays, hh, hm, md, mdy } from '../core/dates.js';
 import { posOptions } from '../core/positions.js';
 import { chip, esc, meters } from '../core/util.js';
 import { CMDS } from './cmddefs.js';
@@ -97,12 +97,14 @@ export function html(m) {
       return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">휴가 신청</div><div class="bold">${esc(c.summary)}</div>${days}
         <div class="small mt lv-bal" style="line-height:1.6">${esc(b.type)} 잔여 <b>${f(b.now)}${u}</b>${b.pending ? ` · 대기 중 다른 신청 ${f(b.pending)}${u}` : ''} · 이번 신청 <b>${f(b.this)}${u}</b><br>
           → 모두 승인되면 잔여 <b class="${b.after < 0 ? 'bad-t' : ''}">${f(b.after)}${u}</b>${b.after < 0 && b.type === '연차' ? ' (선사용 · 다음 부여에서 상계)' : ''}</div>
-        <div class="row mt" style="align-items:center">${st}</div>
+        ${c.warn ? `<div class="small mt bad-t">⚠ ${esc(c.warn)}</div>` : ''}<div class="row mt" style="align-items:center">${st}</div>
         <div class="small muted mt">관리자가 승인하면 잔여에서 차감되고, 승인·반려되면 여기 my AI 로 알려 드립니다. 승인 뒤에도 오늘 이후 날짜는 취소할 수 있습니다.</div></div>`;
     }
     case 'ot':
-      return `<div class="card"><div class="card-k">연장근무 신청</div><div class="bold">${md(c.date)} ${c.from}~${c.to}</div>
-        <div class="mt">${chip('승인 대기', 'warn')}</div><div class="small muted mt">관리자가 승인하면 외근일의 초과로 인정됩니다. 일반 근무일은 실제 근무 기록으로 산정됩니다.</div></div>`;
+      return `<div class="card"><div class="card-k">연장근무 신청</div><div class="bold">${mdy(c.date, c.day)} ${esc(c.from)}~${esc(c.to)}</div>
+        ${c.reason ? `<div class="small muted mt">사유: ${esc(c.reason)}</div>` : ''}${c.warn ? `<div class="small mt bad-t">⚠ ${esc(c.warn)}</div>` : ''}
+        <div class="row mt" style="align-items:center">${c.state === 'cancel' ? chip('취소함') : chip('승인 대기', 'warn') + (c.id ? ` <button class="btn tiny" data-act="chat-otcancel" data-mid="${m.id}" data-confirm="${mdy(c.date, c.day)} ${esc(c.from)}~${esc(c.to)} 연장 신청을 취소할까요?">신청 취소</button>` : '')}</div>
+        <div class="small muted mt">관리자가 승인하면 외근일의 초과로 인정됩니다. 일반 근무일은 실제 근무 기록으로 산정됩니다. 승인·반려되면 여기 my AI 로 알려 드립니다.</div></div>`;
     case 'auto': return autoCard(m);
     case 'autodone': {
       const r = c.r, client = r.kind === 'dirIn' || r.kind === 'dirOut';
@@ -137,13 +139,16 @@ export function html(m) {
       const done = c.confirmed
         ? `<div class="small mt">${c.live ? `체크된 ${picked.length}건을 이달 경비 내역으로 확정했습니다. 체크를 바꾸면 내역이 수정됩니다.` : `체크된 ${picked.length}건으로 확정 양식을 만들었습니다. 양식에서 확인, 수정, 취소를 고릅니다.`}</div>`
         : `<div class="row mt"><button type="button" class="btn btn-p" data-act="exp-ok" data-mid="${m.id}">경비 내역으로 확정</button></div>`;
-      const checks = items.map((it, i) => `<div class="row" style="justify-content:space-between;gap:.75rem"><span class="tabular">${i + 1}. ${it.date ? esc(md(it.date)) + ' ' : ''}${esc(it.label)} ${won(it.amt)}</span><button type="button" class="btn" data-act="exp-check" data-mid="${m.id}" data-i="${i}" aria-pressed="${it.on ? 'true' : 'false'}" aria-label="${i + 1}번 ${it.on ? '체크 해제' : '체크'}" ${lock ? 'disabled' : ''}>${it.on ? 'V' : '□'}</button></div>`).join('')
+      const checks = items.map((it, i) => `<div class="row" style="justify-content:space-between;gap:.75rem"><span class="tabular">${i + 1}. ${it.date ? esc(md(it.date)) + ' ' : ''}${esc(it.label)} ${won(it.amt)}</span><span class="row" style="gap:.35rem;flex-wrap:nowrap">${c.live && it.id ? `<button type="button" class="btn tiny" data-act="exp-del" data-mid="${m.id}" data-id="${esc(it.id)}" data-confirm="${it.date ? esc(md(it.date)) + ' ' : ''}${esc(it.label)} ${won(it.amt)}을 경비에서 뺄까요?" aria-label="${i + 1}번 빼기">빼기</button>` : ''}<button type="button" class="btn" data-act="exp-check" data-mid="${m.id}" data-i="${i}" aria-pressed="${it.on ? 'true' : 'false'}" aria-label="${i + 1}번 ${it.on ? '체크 해제' : '체크'}" ${lock ? 'disabled' : ''}>${it.on ? 'V' : '□'}</button></span></div>`).join('')
         || '<div class="muted">이 달 모아 둔 내역이 없습니다.</div>';
       return `<div class="card" style="width:min(32rem,100%)"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:.75rem"><div class="bold">${esc(c.lead || '모아 둔 내역입니다. 결산으로 넘길 건만 체크해 주세요.')}</div><span class="small muted">체크</span></div>
         <div class="col small mt">${checks}</div>
         <div class="small tabular mt">총 ${items.length}건의 금액 ${won(total)} 입니다.</div>
         <div class="small tabular">체크된 ${picked.length}건의 금액은 ${won(pickedSum)} 입니다.</div>${done}</div>`;
     }
+    case 'expdup':
+      return `<div class="card"><div class="bold">${esc(c.text)}</div><div class="small muted mt">같은 날 같은 금액이 한 건 더 있으면 [한 건 더 담기]를 누르세요.</div>
+        <div class="row mt">${c.state === 'add' ? chip('한 건 더 담음', 'ok') : c.state === 'no' ? chip('그대로 둠') : `<button type="button" class="btn btn-p" data-act="exp-again" data-do="add" data-mid="${m.id}">한 건 더 담기</button><button type="button" class="btn" data-act="exp-again" data-do="no" data-mid="${m.id}">그대로 두기</button>`}</div></div>`;
     case 'slip': {
       const rows = (c.rows || []).map(([k, v]) => {
         const num = /원$/.test(String(v)) ? ' class="num"' : '';

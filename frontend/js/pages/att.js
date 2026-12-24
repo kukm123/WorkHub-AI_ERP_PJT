@@ -114,7 +114,7 @@ export async function load() {
 }
 
 // ---------- 캘린더 ----------
-const OT_CLS = { 대기: 'warn', 승인: 'ok', 반려: 'bad' };
+const OT_CLS = { 대기: 'warn', 승인: 'ok', 반려: 'bad', 취소: '' };
 function calHtml() {
   const c = A.cal, today = A.day.date, [s, e] = calRange(), days = [];
   for (let d = s; d <= e; d = addDays(d, 1)) days.push(d);
@@ -356,7 +356,7 @@ function expHtml() {
 function otHtml() {
   const m = A.otMonth, list = A.ot.filter(r => monthOf(r.date) === m).sort((a, b) => (a.date < b.date ? -1 : 1));
   const cnt = s => list.filter(r => r.status === s).length;
-  const rows = list.map(r => `<tr><td class="nw">${md(r.date)}</td><td class="tabular">${esc(r.from)}~${esc(r.to)}</td><td>${esc(r.reason)}</td><td>${chip(r.status, OT_CLS[r.status])}${r.decided_by ? `<div class="small muted">${esc(r.decided_by)}</div>` : ''}</td></tr>`).join('')
+  const rows = list.map(r => `<tr><td class="nw">${md(r.date)}</td><td class="tabular">${esc(r.from)}~${esc(r.to)}</td><td>${esc(r.reason)}</td><td>${chip(r.status, OT_CLS[r.status])}${r.decided_by ? `<div class="small muted">${esc(r.decided_by)}</div>` : ''}${r.can_cancel ? ` <button class="btn tiny" data-act="ot-cancel" data-id="${r.id}" data-confirm="${md(r.date)} ${esc(r.from)}~${esc(r.to)} 연장 신청을 취소할까요?">취소</button>` : ''}</td></tr>`).join('')
     || '<tr><td colspan="4" class="muted">이 달 신청 내역이 없습니다.</td></tr>';
   return `<section class="pane"><div class="pane-h"><div class="bold">초과근무 신청·승인 <span class="muted small">(월 기준)</span></div>
       <span class="pane-nav"><button class="btn" data-act="otm" data-d="-1" aria-label="이전 달">‹</button><b>${+m.slice(5)}월 ${m.slice(0, 4)}</b><button class="btn" data-act="otm" data-d="1" aria-label="다음 달">›</button></span></div>
@@ -485,8 +485,8 @@ export async function act(a, el) {
   else if (a === 'exp-add') {
     const date = val('xp-d'), label = val('xp-n').trim(), amt = Number(String(val('xp-a')).replace(/[^0-9]/g, ''));
     if (!date || !label || !amt) return toast('날짜, 내용, 금액을 입력하세요.'), false;
-    await post('/expenses', { date, label, amt, receipt: val('xp-r').trim() });
-    A.exp = await loadExp(); A.expMonth = monthOf(date); toast('경비 내역에 담았습니다.');
+    const r = await post('/expenses', { date, label, amt, receipt: val('xp-r').trim() });
+    A.exp = await loadExp(); A.expMonth = monthOf(date); toast(r.dup ? '이미 담긴 내역이라 더 담지 않았습니다. 같은 건이 하나 더 있으면 my AI 에 한 번 더 적고 [한 건 더 담기]를 누르세요.' : '경비 내역에 담았습니다.');
   } else if (a === 'exp-check') {
     const it = A.exp.items.find(x => x.id === el.dataset.id);
     if (it) {
@@ -505,8 +505,9 @@ export async function act(a, el) {
     const v = val('dv-t'); if (!v) return toast('시각을 입력하세요.'), false;
     await post('/dev/clock', { now: v.length === 16 ? v + ':00' : v }); A.mon = null; A.cal.anchor = null; toast('서버 가상 시각을 바꿨습니다.');
   } else if (a === 'clock-real') { await post('/dev/clock', { now: null }); A.mon = null; A.cal.anchor = null; toast('실시간으로 돌아갔습니다.'); }
+  else if (a === 'ot-cancel') { await post(`/ot-requests/${el.dataset.id}/cancel`); toast('연장 신청을 취소했습니다.'); }
   else if (a === 'ot-add') {
-    await post('/ot-requests', { date: val('ot-d'), start: hmVal('ot-f'), end: hmVal('ot-t'), reason: val('ot-r') }); A.otMonth = monthOf(val('ot-d')); toast('초과근무를 신청했습니다.');
+    const r = await post('/ot-requests', { date: val('ot-d'), start: hmVal('ot-f'), end: hmVal('ot-t'), reason: val('ot-r') }); A.otMonth = monthOf(val('ot-d')); toast('초과근무를 신청했습니다.' + (r.warn ? ' ' + r.warn : ''));
   } else if (a === 'leave-add') {
     const h = val('lv-h'), date = val('lv-d'), end = val('lv-e');
     const body = h === 'hours' ? { date, type: val('lv-k'), unit: 'hours', hours: Number(val('lv-n')), pos: val('lv-p') }

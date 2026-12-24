@@ -6,10 +6,12 @@
 from app.audit import record
 from app.auth.roles import guard_uid, scope_uids
 from app.domain import comp_ledger as cl
-from app.domain.dates import is_date, is_time, monday_of, tmin
-from app.errors import bad_request, conflict, not_found
+from app.domain.dates import is_date, is_time, is_workday, monday_of, tmin
+from app.domain.regime import regime_of
+from app.errors import bad_request, conflict, forbidden, not_found
 from app.services import leave_accrual_service as acc
 from app.services import leave_request as lr
+from app.services import notify_service as nt
 from app.services.settings_service import load_cfg
 
 
@@ -18,20 +20,78 @@ def _week_closed(ctx, uid, day) -> bool:
 
 
 # ---------- 초과근무 ----------
-def create_ot(ctx, user, date, frm, to, reason):
+def _overlap(ctx, uid, date, frm, to, status, skip=None):
+    """같은 날 시간이 겹치는 다른 신청 하나(맞닿기만 한 것은 겹침이 아님)."""
+    a, b = tmin(frm), tmin(to)
+    return next((r for r in ctx.repo.find("ot_requests", {"uid": uid, "date": date})
+                 if r["id"] != skip and r["status"] in status and tmin(r["from"]) < b and a < tmin(r["to"])), None)
+
+
+def _ot_warn(ctx, user, date, frm, to) -> str:
+    """막지 않고 관리자가 판단하도록 남기는 주의: 근무일의 정규 근무시간과 겹침. 없으면 빈 문자열."""
+    cfg = load_cfg(ctx.repo)
+    rg = regime_of(cfg, user.get("hr") or {})
+    if not rg.get("start") or not rg.get("end") or not is_workday(date, cfg["holidays"]):
+        return ""
+    if tmin(frm) < tmin(rg["end"]) and tmin(rg["start"]) < tmin(to):
+        return f"정규 근무시간({rg['start']}~{rg['end']})과 겹칩니다. 관리자가 확인합니다."
+    return ""
+
+
+def _ot_line(ctx, r) -> str:
+    return f"{lr.md(r['date'], ctx.clock.today())} {r['from']}~{r['to']}"
+
+
+def check_ot(ctx, user, date, frm, to) -> dict:
+    """저장하지 않고 검사만. 겹치는 대기·승인 신청이 있으면 409."""
     if not is_date(date) or not is_time(frm) or not is_time(to) or tmin(to) <= tmin(frm):
         raise bad_request("날짜와 시간을 확인하세요.")
-    reason = (reason or "").strip()
-    if len(reason) < 2:
-        raise bad_request("사유를 입력하세요.")
     if _week_closed(ctx, user["id"], date):
         raise conflict("이미 마감된 주입니다.", "week_closed")
-    return ctx.repo.add("ot_requests", {"uid": user["id"], "date": date, "from": frm, "to": to, "reason": reason,
-                                        "status": "대기", "created_at": ctx.clock.now().isoformat()}, prefix="ot_")
+    dup = _overlap(ctx, user["id"], date, frm, to, ("대기", "승인"))
+    if dup:
+        raise conflict(f"{_ot_line(ctx, dup)} 연장 신청이 이미 있습니다({dup['status']}). 겹치는 시간은 다시 신청할 수 없습니다.", "ot_overlap")
+    return {"date": date, "from": frm, "to": to, "warn": _ot_warn(ctx, user, date, frm, to)}
+
+
+def create_ot(ctx, user, date, frm, to, reason):
+    reason = (reason or "").strip()[:200]
+    if len(reason) < 2:
+        raise bad_request("사유를 입력하세요.")
+    with ctx.repo.atomic():
+        v = check_ot(ctx, user, date, frm, to)
+        return ctx.repo.add("ot_requests", {"uid": user["id"], **v, "reason": reason,
+                                            "status": "대기", "created_at": ctx.clock.now().isoformat()}, prefix="ot_")
+
+
+def _ot_can_cancel(ctx, r) -> bool:
+    """휴가와 같은 기준: 대기 건은 언제든, 승인 건은 오늘 이후 날짜만. 마감된 주는 안 됨."""
+    ok = r["status"] == "대기" or (r["status"] == "승인" and r["date"] >= ctx.clock.today())
+    return ok and not _week_closed(ctx, r["uid"], r["date"])
+
+
+def cancel_ot(ctx, user, rid):
+    """본인의 연장근무 신청 취소. 승인된 건을 취소하면 관리자에게 알린다."""
+    with ctx.repo.atomic():
+        r = ctx.repo.get("ot_requests", rid)
+        if not r:
+            raise not_found()
+        if r["uid"] != user["id"]:
+            raise forbidden("본인 신청만 취소할 수 있습니다.")
+        if not _ot_can_cancel(ctx, r):
+            raise conflict("취소할 수 없는 신청입니다. 지난 날짜의 승인 건과 마감된 주는 바꿀 수 없습니다.", "not_cancellable")
+        was = r["status"]
+        r = ctx.repo.update("ot_requests", rid, {"status": "취소", "cancelled_by": user["name"],
+                                                 "cancelled_at": ctx.clock.now().isoformat(timespec="seconds")})
+    record(ctx, user, "초과근무 취소", ctx.repo.get("users", r["uid"]), f"{r['date']} {r['from']}~{r['to']}")
+    if was == "승인":
+        nt.send(ctx, nt.approvers_of(ctx, user["id"]), "연장근무 취소", f"{user['name']} · {_ot_line(ctx, r)}", tag="ot")
+    return r
 
 
 def my_ot(ctx, uid):
-    return sorted(ctx.repo.find("ot_requests", {"uid": uid}), key=lambda r: r["date"], reverse=True)
+    return [{**r, "can_cancel": _ot_can_cancel(ctx, r)}
+            for r in sorted(ctx.repo.find("ot_requests", {"uid": uid}), key=lambda r: r["date"], reverse=True)]
 
 
 def decide_ot(ctx, admin, rid, ok: bool):
@@ -43,8 +103,12 @@ def decide_ot(ctx, admin, rid, ok: bool):
         raise conflict("이미 처리된 신청입니다.")
     if ok and _week_closed(ctx, r["uid"], r["date"]):           # v4.97 마감된 주에 남은 대기 건은 반려만 된다(승인은 마감 숫자를 바꾸므로 막음)
         raise conflict("이미 마감된 주입니다. 반려만 할 수 있습니다.", "week_closed")
+    dup = _overlap(ctx, r["uid"], r["date"], r["from"], r["to"], ("승인",), skip=rid) if ok else None
+    if dup:                                                      # 예전에 겹쳐 들어온 대기 건
+        raise conflict(f"이미 승인된 연장({_ot_line(ctx, dup)})과 시간이 겹칩니다. 반려만 할 수 있습니다.", "ot_overlap")
     r = ctx.repo.update("ot_requests", rid, {"status": "승인" if ok else "반려", "decided_by": admin["name"]})
     record(ctx, admin, "초과근무 " + r["status"], ctx.repo.get("users", r["uid"]), f"{r['date']} {r['from']}~{r['to']}")
+    nt.send(ctx, [r["uid"]], f"연장근무 {r['status']}", f"{_ot_line(ctx, r)} · {admin['name']}", tag="ot")
     return r
 
 
@@ -87,7 +151,7 @@ def leave_view(ctx, actor, start: str, end: str):
     for (_, st), ms in groups.items():
         r = ms[0]
         rows.append({**r, "status": st, "name": users.get(r["uid"], {}).get("name", "-"), "label": lr.label_of(r),
-                     "summary": lr.summary(ms), "days": len(ms), "end": ms[-1]["date"], "amount": round(sum(lr.amount_of(m) for m in ms), 2)})
+                     "summary": lr.summary(ms, ctx.clock.today()), "past": ms[0]["date"] < str(r.get("created_at") or "")[:10], "days": len(ms), "end": ms[-1]["date"], "amount": round(sum(lr.amount_of(m) for m in ms), 2)})
     rows.sort(key=lambda r: (r["status"] != "대기", r["date"]))
     return {"from": start, "to": end, "pending_total": len({r.get("group") or r["id"] for r in mine if r.get("status") == "대기"}), "rows": rows}
 
@@ -104,7 +168,7 @@ def my_leaves(ctx, uid):
         g = by[l.get("group") or l["id"]]
         st = l.get("status", "승인")
         can = st in ("대기", "승인") and not _week_closed(ctx, uid, l["date"]) and (st == "대기" or l["date"] >= today)
-        out.append({**l, "status": st, "label": lr.label_of(l), "summary": lr.summary([m for m in g if m.get("status", "승인") == st]),
+        out.append({**l, "status": st, "label": lr.label_of(l), "summary": lr.summary([m for m in g if m.get("status", "승인") == st], today),
                     "group_days": len(g), "can_cancel": can})
     return out
 

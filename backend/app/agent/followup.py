@@ -6,7 +6,7 @@
 import calendar
 import re
 
-from app.domain.dates import add_days, dow_of, is_workday
+from app.domain.dates import add_days, dow_of, is_workday, near_date
 from app.domain.nlparse import parse_due
 
 _DOW = "일월화수목금토"
@@ -106,7 +106,8 @@ def _span_date(text: str, today: str, hints: list[str]) -> tuple[str | None, tup
             elif day and wk.group(1) == "다다음주":
                 day = add_days(day, 14)
         else:
-            day = parse_due(raw, today)
+            md = re.fullmatch(r"(\d{1,2})(?:월|[/.])(\d{1,2})일?", raw)
+            day = near_date(int(md[1]), int(md[2]), today) if md else parse_due(raw, today)
     if not day:
         return None, None
     return day, m.span()
@@ -131,7 +132,8 @@ def _kind(text: str) -> tuple[str | None, bool, bool]:
     return None, False, False
 
 
-def _slot(text: str, today: str, hints: list[str]) -> dict | None:
+def _slot(text: str, today: str, hints: list[str], half: bool = False) -> dict | None:
+    """half: 직전 답이 오전·오후를 물었으면 '오후' 한마디도 반차 답으로 읽는다."""
     raw = (text or "").strip()
     if not raw or len(raw) > 40 or raw.startswith("/") or _NOT_SLOT.search(raw):
         return None
@@ -139,6 +141,8 @@ def _slot(text: str, today: str, hints: list[str]) -> dict | None:
     if re.search(r"\d{1,2}\s*월\s*\d{1,2}|\d{1,2}\s*[/.]\s*\d{1,2}|\d{4}-\d{2}-\d{2}", raw) and not day and span is None:
         return None
     kind, comp, comp_leave = _kind(raw)
+    if half and kind is None and ("오전" in raw) != ("오후" in raw):
+        kind = "am" if "오전" in raw else "pm"
     rest = raw
     if span:
         rest = rest[:span[0]] + " " + rest[span[1]:]
@@ -165,6 +169,8 @@ def _pending(history, today: str) -> dict | None:
         return None
     users = [str(h.get("text") or "") for h in (history or []) if h.get("role") == "user"]
     if not _LEAVE.search(a + "\n" + "\n".join(users[-4:])):
+        return None
+    if any(_LEAVE.search(u) and re.search(r"\d\s*(?:시간|분|시)", u) for u in users[-3:]):      # 시간 단위 보상휴가는 종일로 바꾸지 않게 모델에 맡긴다
         return None
     kind, comp, comp_leave = None, False, False
     for u in reversed(users):
@@ -218,7 +224,7 @@ def resolve(text: str, history, today: str, holidays) -> dict | None:
     pend = _pending(history, today)
     if not pend:
         return None
-    slot = _slot(text, today, pend["hints"])
+    slot = _slot(text, today, pend["hints"], half="오전반차인가요" in pend["assistant"])
     if not slot:
         return None
     kind = slot["kind"] or pend["kind"]
@@ -231,7 +237,9 @@ def resolve(text: str, history, today: str, holidays) -> dict | None:
     if not day:
         return {"reply": "어느 날인지 알려 주세요. 아래 달력에서 고르셔도 됩니다.",
                 "pick": picker_for(pend["assistant"] or text, today, holidays, leave=True)}
-    if not comp_leave and kind in (None, "half"):
+    if kind == "half":
+        return {"reply": f"{label(day)}은 오전반차인가요, 오후반차인가요?"}
+    if not comp_leave and kind is None:
         return {"reply": f"{label(day)}은 종일 연차인가요, 오전반차인가요, 오후반차인가요?"}
     cmd, name, extra = "/연차", "연차 1일", ""
     if comp_leave:

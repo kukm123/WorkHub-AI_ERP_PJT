@@ -53,6 +53,17 @@ def create_ot(b: OtIn, ctx=Depends(get_ctx), user=Depends(active_user)):
     return svc.create_ot(ctx, user, b.date, b.start, b.end, b.reason)
 
 
+@router.post("/ot-requests/preview")
+def preview_ot(b: OtIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    """저장하지 않고 검사만: 겹치는 신청(409)과 주의(warn)."""
+    return svc.check_ot(ctx, user, b.date, b.start, b.end)
+
+
+@router.post("/ot-requests/{rid}/cancel")
+def cancel_ot(rid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return svc.cancel_ot(ctx, user, rid)
+
+
 @router.get("/ot-requests")
 def my_ot(ctx=Depends(get_ctx), user=Depends(active_user)):
     return svc.my_ot(ctx, user["id"])

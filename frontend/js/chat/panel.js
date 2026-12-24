@@ -61,7 +61,7 @@ export function html(open) {
   const elapsed = openIn && d.server_now ? Math.max(0, Math.round((Date.parse(d.server_now) - Date.parse(openIn.t)) / 60000)) : 0;
   const worked = row && row.net ? hh(row.net) : (openIn && elapsed ? hh(elapsed) : '-');
   const pct = Math.min(100, Math.round(w.worked / w.threshold_min * 100));
-  const reqs = ot.slice(0, 3).map(r => `<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span>${md(r.date)} 연장 ${r.from}~${r.to}</span>${chip(r.status, r.status === '승인' ? 'ok' : r.status === '반려' ? 'bad' : 'warn')}</div>`).join('')
+  const reqs = ot.slice(0, 3).map(r => `<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span>${md(r.date)} 연장 ${r.from}~${r.to}</span>${chip(r.status, r.status === '승인' ? 'ok' : r.status === '반려' ? 'bad' : r.status === '취소' ? '' : 'warn')}</div>`).join('')
     + lv.slice(-3).reverse().map(l => {
       const stt = l.status || '승인';
       return `<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span>${md(l.date)} ${esc(leaveName(l))}</span>${chip(stt === '대기' ? '대기' : stt, stt === '승인' ? 'ok' : stt === '반려' ? 'bad' : stt === '취소' ? '' : 'warn')}</div>`;

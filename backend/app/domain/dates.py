@@ -75,6 +75,22 @@ def safe_date(y: int, m: int, d: int) -> str:
     return date(y, m, min(d, calendar.monthrange(y, m)[1])).isoformat()
 
 
+NEAR_BACK = 31          # 연도 없는 날짜가 이만큼 안쪽으로 지났으면 지난 날짜로 본다(그보다 오래됐으면 다음 해)
+
+
+def near_date(mo: int, d: int, today: str) -> str | None:
+    """연도 없이 말한 '11/25' → 가장 그럴듯한 해의 날짜. 없는 날이면 None. (화면의 parseDate 와 같은 규칙)"""
+    y = int(today[:4])
+    for yy in (y - 1, y, y + 1):
+        try:
+            day = date(yy, mo, d).isoformat()
+        except ValueError:
+            continue
+        if day >= add_days(today, -NEAR_BACK):
+            return day
+    return None
+
+
 def is_workday(day: str, holidays) -> bool:
     """월~금이면서 공휴일이 아닌 날(소정근로일)."""
     return 1 <= dow_of(day) <= 5 and day not in holidays

@@ -6,7 +6,7 @@
  */
 import { get, post, streamPost } from '../core/api.js';
 import { nowIso } from '../core/clock.js';
-import { addDays, dayOf, hm } from '../core/dates.js';
+import { addDays, dayOf, hm, mdy } from '../core/dates.js';
 import * as punch from './punch.js';
 import * as auto from './auto.js';
 import { CMDS, PLANNED_NOTE } from './cmddefs.js';
@@ -21,19 +21,22 @@ import { snapshot as localInfo } from './localInfo.js';
 const KIND_OF = { '/출근': 'in', '/퇴근': 'out', '/직출근': 'dirIn', '/직퇴근': 'dirOut', '/외근': 'field' };
 const today = () => dayOf(nowIso());
 
-/** 'YYYY-MM-DD' · 'M/D' · 오늘/내일/모레 → 날짜. 못 읽으면 null */
+/** 'YYYY-MM-DD' · 'M/D' · 오늘/내일/모레/어제/그저께 → 날짜. 못 읽으면 null.
+ *  연도 없는 날짜는 최근 31일 안에 지난 날이면 지난 그 날, 그보다 오래됐으면 다음 해(서버 near_date 와 같은 규칙). */
+const NEAR_BACK = 31;
 export function parseDate(tok, base = today()) {
   if (!tok) return null;
   if (tok === '오늘') return base;
   if (tok === '내일') return addDays(base, 1);
   if (tok === '모레') return addDays(base, 2);
+  if (tok === '어제') return addDays(base, -1);
+  if (tok === '그저께' || tok === '그제') return addDays(base, -2);
   let m = tok.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   m = tok.match(/^(\d{1,2})[/.](\d{1,2})$/) || tok.match(/^(\d{1,2})월\s*(\d{1,2})일?$/);
   if (m) {
-    let d = `${base.slice(0, 4)}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
-    if (d < base) d = `${+base.slice(0, 4) + 1}${d.slice(4)}`;
-    return d;
+    const tail = `-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`, y = +base.slice(0, 4), from = addDays(base, -NEAR_BACK);
+    return [y - 1, y, y + 1].map(n => n + tail).find(d => d >= from);
   }
   return null;
 }
@@ -224,6 +227,7 @@ async function askBot(text, history, forceSearch) {
     else if (proposal && proposal.command === '/자동출퇴근' && !proposal.args) { proposal = null; redraw(); await run('/자동출퇴근'); }   // 설정 보기는 바꾸는 것이 없어 바로
     else if (proposal?.entry) EN.show(proposal.entry);                     // v4.96 일정·투두 등록 양식 카드
     else if (proposal && LEAVE_CMDS.includes(proposal.command)) M.card({ type: 'proposal', ...proposal, detail: await leaveDetail(proposal), state: '' });
+    else if (proposal?.command === '/연장') M.card({ type: 'proposal', ...proposal, detail: await otDetail(proposal), state: '' });
     else if (proposal) M.card({ type: 'proposal', ...proposal, state: '' });
     redraw();
     if (direct) await run(direct);
@@ -246,7 +250,7 @@ export async function run(raw) {
   const def = CMDS.find(c => c[0] === cmd);
   if (!def) return M.bot(`'${cmd}' 은(는) 없는 명령어입니다. /도움말 로 목록을 확인하세요.`);
   if (cmd === '/도움말') return M.card({ type: 'help' });
-  if (cmd === '/경비') return arg ? (expense.take(arg) || expense.armAdd()) : expense.openList();
+  if (cmd === '/경비') return arg ? (expense.take(arg, true) || expense.armAdd()) : expense.openList();
   if (cmd === '/PJT') {
     if (/등록/.test(arg)) return pjt.openReg();
     if (/수행|연결|방/.test(arg)) return pjt.openRun();
@@ -312,7 +316,7 @@ async function leave(cmd, arg) {
   if (p.err) return M.bot(p.err);
   try {
     const r = await post('/leaves', p.body);
-    M.card({ type: 'leave', kind: p.body.type, id: r.id, date: r.date, summary: r.summary, items: r.items, balance: r.balance, state: '' });
+    M.card({ type: 'leave', kind: p.body.type, id: r.id, date: r.date, summary: r.summary, items: r.items, balance: r.balance, warn: r.warn || '', state: '' });
   } catch (e) { if (e.status === 401) throw e; M.bot('⚠ ' + e.message); }
 }
 
@@ -332,44 +336,86 @@ async function leaveDetail(proposal) {
   if (p.err) return null;
   try {
     const v = await post('/leaves/preview', p.body), b = v.balance, u = b.unit;
-    return { changed: true, before: [`${b.type} 잔여 ${b.now}${u}${b.pending ? ` (대기 중 다른 신청 ${b.pending}${u})` : ''}`], after: [`${v.summary}`, `모두 승인되면 ${b.type} 잔여 ${b.after}${u}`], leave: true };
+    return { changed: true, before: [`${b.type} 잔여 ${b.now}${u}${b.pending ? ` (대기 중 다른 신청 ${b.pending}${u})` : ''}`], after: [`${v.summary}`, `모두 승인되면 ${b.type} 잔여 ${b.after}${u}`, ...(v.warn ? ['⚠ ' + v.warn] : [])], leave: true };
   } catch (e) { return e.status === 401 ? null : { changed: false, after: ['⚠ ' + e.message], leave: true }; }
 }
 
-/** /연장 [날짜] 시간  |  /연장 [날짜] HH:MM~HH:MM   (날짜: 오늘·내일·모레·M/D·11월29일·YYYY-MM-DD, 없으면 오늘)
+/** /연장 [날짜] 시간 [사유 내용]  |  /연장 [날짜] HH:MM~HH:MM [사유 내용]
+ *  날짜: 오늘·내일·모레·어제·M/D·11월29일·YYYY-MM-DD(없으면 오늘). 시간: 2 · 1.5 · 2시간 · 30분 · 1시간 30분 · 1시간 반.
  *  시간만 주면 그 날 근로제도의 퇴근 시각부터 그 시간만큼. 알 수 없는 말이 섞이면 추측하지 않고 사용법을 알려 준다. */
 export function parseOvertime(arg, base = today()) {
-  let date = null, hours = null, range = null;
-  for (const t of arg.split(/\s+/).filter(Boolean)) {
+  let date = null, hours = null, range = null, s = String(arg || '').trim(), reason = '';
+  const rs = s.match(/(?:^|\s)(?:사유|이유)(?:는|은)?\s*[:：]?\s*(.*)$/);
+  if (rs) { reason = rs[1].trim(); s = s.slice(0, rs.index); }
+  s = s.replace(/\s*[~–—]\s*/g, '~').replace(/(\d{1,2})월\s+(\d{1,2})/g, '$1월$2');
+  const span = s.match(/(?:^|\s)(?:(\d+(?:\.\d+)?)\s*시간(?:\s*(\d{1,2})\s*분|\s*(반))?|(\d{1,3})\s*분)(?=\s|$)/);
+  if (span) {
+    hours = span[4] ? +span[4] / 60 : +span[1] + (span[2] ? +span[2] / 60 : span[3] ? 0.5 : 0);
+    s = s.replace(span[0], ' ');
+  }
+  const toks = s.split(/\s+/).filter(Boolean);
+  // '1.5' 는 날짜(1월 5일)로도 읽힌다: 시간을 따로 말하지 않았으면 1.5시간이다('12.2 3' 의 12.2 는 날짜)
+  const dec = toks.find(t => /^\d{1,2}\.\d+$/.test(t));
+  if (dec && hours == null && !toks.some(t => t.includes('~') || /^\d+(?:\.\d+)?h?$/i.test(t) && t !== dec)) { hours = +dec; toks.splice(toks.indexOf(dec), 1); }
+  for (const t of toks) {
     let m;
-    if ((m = t.match(/^(\d{1,2}):(\d{2})~(\d{1,2}):(\d{2})$/))) { range = [+m[1] * 60 + +m[2], +m[3] * 60 + +m[4]]; continue; }
+    if (!range && (m = t.match(/^(\d{1,2}):(\d{2})~(\d{1,2}):(\d{2})$/))) { range = [+m[1] * 60 + +m[2], +m[3] * 60 + +m[4]]; continue; }
     if (!date && parseDate(t, base)) { date = parseDate(t, base); continue; }
-    if (hours == null && (m = t.match(/^(\d+(?:\.\d+)?)(?:시간|h)?$/i))) { hours = parseFloat(m[1]); continue; }
+    if (hours == null && (m = t.match(/^(\d+(?:\.\d+)?)h?$/i))) { hours = parseFloat(m[1]); continue; }
     return { error: `'${t}' 은(는) 이해하지 못했습니다.` };
   }
+  const extra = reason ? { reason } : {};
   if (range) {
+    if (hours != null) return { error: '시간 범위와 시간 수 중 하나만 적어 주세요.' };
     if (!(range[1] > range[0]) || range[1] > 24 * 60 || range[1] - range[0] > 12 * 60) return { error: '시간 범위는 시작이 끝보다 빨라야 하고 12시간 이하여야 합니다.' };
-    return { date: date || base, range };
+    return { date: date || base, range, ...extra };
   }
   if (!(hours > 0 && hours <= 12)) return { error: '연장 시간은 0 초과 12 이하로 알려 주세요.' };
-  return { date: date || base, hours };
+  return { date: date || base, hours, ...extra };
+}
+
+const OT_USAGE = '사용법: /연장 2 · /연장 12/2 1시간 30분 · /연장 11월29일 18:00~21:00 사유 배포 작업 (날짜 생략 시 오늘, 시간만 주면 퇴근 시각부터)';
+/** 말한 내용 → POST /ot-requests 본문. 못 읽으면 { err }. */
+async function otBody(arg) {
+  const p = parseOvertime(arg);
+  if (p.error) return { err: `${p.error} ${OT_USAGE}` };
+  const f = x => `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+  let start, end;
+  if (p.range) [start, end] = p.range;
+  else {
+    const d = await get('/attendance/day');
+    const [eh, em] = d.regime.end.split(':').map(Number);
+    start = eh * 60 + em; end = start + Math.round(p.hours * 60);
+    if (end > 24 * 60) return { err: `퇴근 시각(${f(start)})부터 ${Math.round(p.hours * 100) / 100}시간이면 자정을 넘습니다. 시간 범위로 알려 주세요. 예: /연장 ${p.date} ${f(start)}~23:45` };
+  }
+  return { body: { date: p.date, start: f(start), end: f(Math.min(end, 24 * 60 - 1)), reason: (p.reason || '').length >= 2 ? p.reason : 'my AI에서 신청' } };
 }
 
 async function overtime(arg) {
-  const USAGE = '사용법: /연장 2 · /연장 12/2 4시간 · /연장 11월29일 18:00~21:00 (날짜 생략 시 오늘, 시간만 주면 퇴근 시각부터)';
-  const p = parseOvertime(arg);
-  if (p.error) return M.bot(`${p.error} ${USAGE}`);
   try {
-    const d = await get('/attendance/day');
-    const f = x => `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
-    let start, end;
-    if (p.range) [start, end] = p.range;
-    else {
-      const [eh, em] = d.regime.end.split(':').map(Number);
-      start = eh * 60 + em; end = start + Math.round(p.hours * 60);
-      if (end > 24 * 60) return M.bot(`퇴근 시각(${f(start)})부터 ${p.hours}시간이면 자정을 넘습니다. 시간 범위로 알려 주세요. 예: /연장 ${p.date} ${f(start)}~23:45`);
-    }
-    await post('/ot-requests', { date: p.date, start: f(start), end: f(Math.min(end, 24 * 60 - 1)), reason: 'my AI에서 신청' });
-    M.card({ type: 'ot', date: p.date, from: f(start), to: f(Math.min(end, 24 * 60 - 1)) });
+    const p = await otBody(arg);
+    if (p.err) return M.bot(p.err);
+    const r = await post('/ot-requests', p.body);
+    M.card({ type: 'ot', id: r.id, date: r.date, day: today(), from: r.from, to: r.to, reason: r.reason, warn: r.warn || '', state: '' });
+  } catch (e) { if (e.status === 401) throw e; M.bot('⚠ ' + e.message); }
+}
+
+/** AI 의 연장 제안 카드: 실행 전에 실제로 신청될 날짜·시각·사유와 겹침·주의를 보여 준다. */
+async function otDetail(proposal) {
+  try {
+    const p = await otBody(proposal.args || '');
+    if (p.err) return { changed: false, after: ['⚠ ' + p.err], leave: true };
+    const v = await post('/ot-requests/preview', p.body);
+    return { changed: true, before: [`사유: ${p.body.reason}`], after: [`${mdy(v.date, today())} ${v.from}~${v.to}`, ...(v.warn ? ['⚠ ' + v.warn] : [])], leave: true };
+  } catch (e) { return e.status === 401 ? null : { changed: false, after: ['⚠ ' + e.message], leave: true }; }
+}
+
+/** 연장 카드의 [신청 취소] */
+export async function cancelOt(mid) {
+  const m = M.find(mid);
+  if (!m || m.card?.type !== 'ot' || !m.card.id || m.card.state) return;
+  try {
+    await post(`/ot-requests/${m.card.id}/cancel`);
+    m.card.state = 'cancel'; M.save();
   } catch (e) { if (e.status === 401) throw e; M.bot('⚠ ' + e.message); }
 }

@@ -228,10 +228,10 @@ await click('[data-act="todo-tab"][data-v="open"]');
 await click('[data-act="cal-sel"][data-d="2026-11-30"]'); await click('[data-act="ev-del"]');
 ok(!(await text()).includes('고객사 미팅'), '일정 삭제');
 // 초과근무(월 기준)
-await ev(`(()=>{document.getElementById('ot-d').value='2026-12-02'; document.getElementById('ot-r').value='배포 지원';})()`);
+await ev(`(()=>{document.getElementById('ot-d').value='2026-12-04'; document.getElementById('ot-r').value='배포 지원';})()`);
 await click('[data-act="ot-add"]');
 t = await text();
-ok(t.includes('12월 2026') && t.includes('12/2(수)') && t.includes('배포 지원') && t.includes('대기 3'), '초과근무 신청 → 해당 월(12월) 목록에 [대기]로 표시, 월 기준 건수');
+ok(t.includes('12월 2026') && t.includes('12/4(금)') && t.includes('배포 지원') && t.includes('대기 3'), '초과근무 신청 → 해당 월(12월) 목록에 [대기]로 표시, 월 기준 건수');
 await click('[data-act="otm"][data-d="-1"]');
 ok((await text()).includes('11월 2026') && !(await text()).includes('배포 지원'), '초과근무 월 이동: 11월에는 12월 신청이 보이지 않음');
 // 연차·보상휴가 사용 내역: 분기 페이지네이션

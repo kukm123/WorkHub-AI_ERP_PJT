@@ -74,9 +74,10 @@ def _same(x, date, label, amt):
 def add(ctx, user, body: dict) -> dict:
     date, label, amt = _date(body.get("date")), _label(body.get("label")), _amt(body.get("amt"))
     receipt = _cut(body.get("receipt"), 40)
-    for x in _rows(ctx, user["id"]):
-        if _same(x, date, label, amt):
-            return _pub(x)
+    if body.get("again") is not True:          # 같은 날 같은 금액이 정말 두 건이면 again=true 로 한 건 더 담는다
+        for x in _rows(ctx, user["id"]):
+            if _same(x, date, label, amt):
+                return {**_pub(x), "dup": True}
     doc = ctx.repo.add(COLL, {"uid": user["id"], "kind": "item", "date": date, "label": label,
                               "amt": amt, "on": bool(body.get("on")), "receipt": receipt})
     return _pub(doc)
@@ -89,8 +90,19 @@ def set_on(ctx, user, eid: str, on: bool) -> dict:
     return _pub(ctx.repo.update(COLL, eid, {"on": bool(on)}))
 
 
-def close_month(ctx, user, month: str) -> dict:
+def remove(ctx, user, eid: str) -> dict:
+    x = ctx.repo.get(COLL, eid)
+    if not x or x.get("uid") != user["id"] or x.get("kind") == "month":
+        raise not_found("경비 항목을 찾을 수 없습니다.")
+    ctx.repo.delete(COLL, eid)
+    return {"id": eid, "removed": True}
+
+
+def close_month(ctx, user, month: str, need_checked: bool = False) -> dict:
     month = _month(month)
+    if need_checked and not any(x.get("kind") != "month" and x.get("on") and str(x.get("date") or "")[:7] == month
+                                for x in _rows(ctx, user["id"])):
+        raise bad_request("체크한 건이 없습니다. 확정할 건을 먼저 체크해 주세요.")
     for x in _rows(ctx, user["id"]):
         if x.get("kind") == "month" and x.get("month") == month:
             return {"month": month, "closed": True}

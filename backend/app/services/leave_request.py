@@ -61,10 +61,11 @@ def amount_of(l: dict) -> float:
     return frac_of(l) if l["type"] == "연차" else float(l["hours"])
 
 
-def md(d: str) -> str:
+def md(d: str, today: str | None = None) -> str:
+    """'12/24(목)'. today 를 주면 올해가 아닌 날짜에 연도를 붙인다('2027년 1/5(화)')."""
     from datetime import date
     y, m, dd = map(int, d.split("-"))
-    return f"{m}/{dd}({WD[(date(y, m, dd).weekday() + 1) % 7]})"
+    return ("" if not today or d[:4] == today[:4] else f"{y}년 ") + f"{m}/{dd}({WD[(date(y, m, dd).weekday() + 1) % 7]})"
 
 
 def label_of(l: dict) -> str:
@@ -74,7 +75,7 @@ def label_of(l: dict) -> str:
     return {"day": "종일", "am": "오전반차", "pm": "오후반차"}[u]
 
 
-def summary(items: list) -> str:
+def summary(items: list, today: str | None = None) -> str:
     """'12/23(수) 오후반차 ~ 12/26(토)… 연차 3일' 같은 한 줄."""
     if not items:
         return ""
@@ -83,10 +84,10 @@ def summary(items: list) -> str:
     amt = f"{tot:g}일" if t == "연차" else f"{tot:g}시간"
     if len(items) == 1:
         one = items[0]
-        return f"{md(one['date'])} {t} {label_of(one)}" + ("" if unit_of(one) == "hours" else f" ({amt})")
+        return f"{md(one['date'], today)} {t} {label_of(one)}" + ("" if unit_of(one) == "hours" else f" ({amt})")
     a, b = items[0], items[-1]
     ends = lambda l: "" if unit_of(l) == "day" else " " + label_of(l)
-    return f"{md(a['date'])}{ends(a)} ~ {md(b['date'])}{ends(b)} {t} {len(items)}일간 ({amt})"
+    return f"{md(a['date'], today)}{ends(a)} ~ {md(b['date'], today)}{ends(b)} {t} {len(items)}일간 ({amt})"
 
 
 def _live(ls):
@@ -219,11 +220,21 @@ def _pub(it: dict) -> dict:
             **({"pos": it["pos"]} if it.get("pos") else {}), **({"id": it["id"], "status": it.get("status")} if it.get("id") else {})}
 
 
+def _past_warn(ctx, uid, items) -> str:
+    """지난 날짜 휴가는 막지 않고 알린다(관리자가 판단). 그날 출근 기록이 있으면 함께 적는다."""
+    past = [i["date"] for i in items if i["date"] < ctx.clock.today()]
+    if not past:
+        return ""
+    worked = {str(p["t"])[:10] for p in ctx.repo.find("punches", {"uid": uid}) if p.get("status") not in ("반려", "취소")}
+    hit = [md(d) for d in past if d in worked]
+    return "지난 날짜 휴가입니다." + (f" {', '.join(hit)}에는 출근 기록이 있습니다." if hit else "") + " 관리자가 확인합니다."
+
+
 def preview(ctx, user, **kw) -> dict:
     items = plan(ctx, user, **kw)
     _check_days(ctx, user["id"], items)
     _room(ctx, user, items[0]["type"], items)
-    return {"items": [_pub(i) for i in items], "summary": summary(items), "day_hours": day_hours(load_cfg(ctx.repo), user),
+    return {"items": [_pub(i) for i in items], "summary": summary(items, ctx.clock.today()), "warn": _past_warn(ctx, user["id"], items), "day_hours": day_hours(load_cfg(ctx.repo), user),
             "balance": balance_note(ctx, user, items[0]["type"], items)}
 
 
@@ -238,9 +249,9 @@ def request(ctx, user, **kw) -> dict:
         _room(ctx, user, ltype, items)
         now = ctx.clock.now().isoformat()
         saved = [ctx.repo.add("leaves", {**i, "group": gid, "status": "대기", "created_at": now}, prefix="lv_") for i in items]
-    text = summary(saved)
-    nt.send(ctx, nt.approvers_of(ctx, uid), "휴가 신청", f"{user['name']} · {text} · 승인 대기")
-    return {"group": gid, "summary": text, "items": [_pub(s) for s in saved], "balance": bal, "first": saved[0]}
+    text, warn = summary(saved, ctx.clock.today()), _past_warn(ctx, uid, saved)
+    nt.send(ctx, nt.approvers_of(ctx, uid), "휴가 신청", f"{user['name']} · {text} · 승인 대기" + (f" · {warn}" if warn else ""))
+    return {"group": gid, "summary": text, "warn": warn, "items": [_pub(s) for s in saved], "balance": bal, "first": saved[0]}
 
 
 # ---------- 승인·반려 ----------
@@ -281,7 +292,7 @@ def decide(ctx, admin, lid, ok: bool) -> dict:
                 _consume(ctx, user, m)
         st = "승인" if ok else "반려"
         done = [ctx.repo.update("leaves", m["id"], {"status": st, "decided_by": admin["name"]}) for m in ms]
-    text = summary(done)
+    text = summary(done, ctx.clock.today())
     record(ctx, admin, "휴가 " + st, user, text)
     nt.send(ctx, [user["id"]], f"휴가 {st}", f"{text} · {admin['name']}")
     cur = next(d for d in done if d["id"] == lid)
@@ -334,7 +345,7 @@ def cancel(ctx, actor, lid, as_admin=False) -> dict:
                 _restore(ctx, m)
         now = ctx.clock.now().isoformat(timespec="seconds")
         done = [ctx.repo.update("leaves", m["id"], {"status": "취소", "cancelled_by": actor["name"], "cancelled_at": now}) for m in ok]
-    text = summary(done)
+    text = summary(done, ctx.clock.today())
     record(ctx, actor, "휴가 취소", user, text)
     if as_admin and actor["id"] != user["id"]:
         nt.send(ctx, [user["id"]], "휴가 취소(관리자)", f"{text} · {actor['name']}")

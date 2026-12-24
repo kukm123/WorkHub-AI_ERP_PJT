@@ -11,6 +11,8 @@ export const addDays = (s, n) => { const d = D(s); d.setUTCDate(d.getUTCDate() +
 export const dow = s => D(s).getUTCDay();
 export const mondayOf = s => addDays(s, -((dow(s) + 6) % 7));
 export const md = s => `${+s.slice(5, 7)}/${+s.slice(8, 10)}(${DOW[dow(s)]})`;
+/** 연도 표시: base(오늘)와 해가 다르면 '2027년 1/5(화)' */
+export const mdy = (s, base) => (base && s.slice(0, 4) !== base.slice(0, 4) ? `${s.slice(0, 4)}년 ` : '') + md(s);
 export const hm = iso => iso.slice(11, 16);
 export const dayOf = iso => iso.slice(0, 10);
 export const hh = m => (m / 60).toFixed(1) + 'h';

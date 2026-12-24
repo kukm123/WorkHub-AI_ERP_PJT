@@ -317,6 +317,9 @@ export async function act(a, el) {
   else if (a === 'entry-do') { drawer = null; return task(() => entry.action(el.dataset.mid, el.dataset.do)); }
   else if (a === 'chat-prop') { drawer = null; return task(() => cmd.proposalAction(el.dataset.mid, el.dataset.do)); }
   else if (a === 'chat-lvcancel') { drawer = null; return task(() => cmd.cancelLeave(el.dataset.mid)); }
+  else if (a === 'chat-otcancel') { drawer = null; return task(() => cmd.cancelOt(el.dataset.mid)); }
+  else if (a === 'exp-del') return task(() => expense.remove(el.dataset.mid, el.dataset.id));
+  else if (a === 'exp-again') return task(() => expense.again(el.dataset.mid, el.dataset.do));
   else if (a === 'auto-cancel') { drawer = null; return task(() => auto.cancel(el.dataset.id, el.dataset.mid)); }
   else if (a === 'auto-push') return task(() => auto.togglePush(el.dataset.mid, el.dataset.do === 'on'));
   else if (a === 'exp-check') {

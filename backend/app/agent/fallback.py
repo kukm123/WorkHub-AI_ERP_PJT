@@ -4,7 +4,7 @@
 """
 import re
 
-from app.domain.dates import add_days
+from app.domain.dates import add_days, near_date
 
 HELP = ("사용할 수 있는 명령: /출근 /퇴근 /직출근 /직퇴근 /외근 /퇴근정정 · /연차 12/24 · /반차 내일 · /연장 2 · /도움말. "
         "(업무·일보는 아직 대화로 처리하지 않습니다. 경비는 경비 버튼에서 서버에 담습니다)")
@@ -28,10 +28,20 @@ PUNCH_CMD = re.compile(r"^\s*(?:나|저)?\s*(?:(?:지금|이제|바로|현재|�
 CHANGE_WORD = re.compile(r"틀렸|잘못|바꿔|바꾸|수정|정정|취소|이상해|변경")
 ASK_WORD = re.compile(r"\?|？|있어|됐|맞|남았|며칠|몇|언제|내역|가능|어떻게|되나|돼\b|인가|이미|또\b|한\s*번\s*더|상위|평균|합계|단위|"
                       r"알려|보여|확인|요약|현황|목록|어디|무슨|뭐")
-TIME_RANGE = re.compile(r"(\d{1,2}):(\d{2})\s*~\s*(\d{1,2}):(\d{2})")
+DATE_WORD = r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일?|\d{1,2}\s*/\s*\d{1,2}"
+_AMPM = r"(오전|아침|새벽|오후|저녁|밤)?\s*"
+_CLOCK = r"(\d{1,2})(?::(\d{2})|\s*시(?!\s*간)(?:\s*(\d{1,2})\s*분|\s*(반))?)"
+TIME_RANGE = re.compile(_AMPM + _CLOCK + r"\s*(?:부터|에서|~|-)\s*" + _AMPM + _CLOCK)
+CLOCK_AT = re.compile(r"\d{1,2}\s*시(?!\s*간)|\d{1,2}:\d{2}")
+DURATION = re.compile(r"(\d+(?:\.\d+)?)\s*시간(?:\s*(\d{1,2})\s*분|\s*(반))?|(\d{1,3})\s*분")
+REASON = re.compile(r"(?:사유|이유)\s*(?:는|은)?\s*[:：]?\s*(.+)$")
 
 
 def _date(text: str, today: str):
+    if re.search(r"그저께|그제", text):
+        return add_days(today, -2)
+    if "어제" in text:
+        return add_days(today, -1)
     if "모레" in text:
         return add_days(today, 2)
     if "내일" in text:
@@ -43,12 +53,64 @@ def _date(text: str, today: str):
         return f"{m[1]}-{int(m[2]):02d}-{int(m[3]):02d}"
     m = re.search(r"(\d{1,2})\s*[/월]\s*(\d{1,2})", text)
     if m:
-        mo, dd = int(m[1]), int(m[2])
-        if not (1 <= mo <= 12 and 1 <= dd <= 31):
-            return None
-        d = f"{today[:4]}-{mo:02d}-{dd:02d}"
-        return d if d >= today else f"{int(today[:4]) + 1}{d[4:]}"
+        return near_date(int(m[1]), int(m[2]), today)
     return None
+
+
+def _minutes(m, i: int):
+    """TIME_RANGE 의 한쪽(i = 오전·오후 그룹 번호) → 분. 오전·오후를 모르는 '7시'는 None(추측하지 않음)."""
+    ap, h, mm, mk, half = m[i], int(m[i + 1]), m[i + 2], m[i + 3], m[i + 4]
+    if ap in ("오후", "저녁", "밤") and h < 12:
+        h += 12
+    elif ap == "밤" and h == 12:
+        h = 24
+    elif ap in ("오전", "아침", "새벽") and h == 12:
+        h = 0
+    elif not ap and mm is None and 0 < h < 12:
+        return None
+    return h * 60 + int(mm or mk or (30 if half else 0))
+
+
+def _span(t: str):
+    """문장 속 시각 범위 → (시작분, 끝분) | 'ask'(오전·오후 불명) | None(범위 없음)."""
+    m = TIME_RANGE.search(t)
+    if not m:
+        return None
+    a, b = _minutes(m, 1), _minutes(m, 6)
+    if a is None:
+        return "ask"
+    if b is None:                                          # '저녁 7시부터 10시까지': 끝은 시작 뒤의 가장 가까운 시각
+        b = int(m[7]) * 60 + int(m[9] or (30 if m[10] else 0))
+        if b <= a:
+            b += 720
+    return a, b
+
+
+def _hours(t: str):
+    """'1시간 30분' · '1시간 반' · '30분' → 분. 없으면 None."""
+    m = DURATION.search(t)
+    if not m:
+        return None
+    return int(m[4]) if m[4] else round(float(m[1]) * 60) + int(m[2] or (30 if m[3] else 0))
+
+
+def _dur(mins: int) -> str:
+    h, r = divmod(mins, 60)
+    return " ".join(x for x in (f"{h}시간" if h else "", f"{r}분" if r else "") if x)
+
+
+def _leave_range(t: str, today: str, boo: bool):
+    """'12월 23일 오후부터 28일 오전까지' → /연차 인자. 기간을 분명히 읽지 못하면 None."""
+    side = rf"({DATE_WORD}|어제|오늘|내일|모레|\d{{1,2}}\s*일)\s*(오전|오후)?(?:반차)?\s*"
+    m = re.search(side + r"(?:부터|~)\s*" + side, t)
+    if not m or re.fullmatch(r"\d{1,2}\s*일", m[1]):
+        return None
+    a = _date(m[1], today)
+    bare = re.fullmatch(r"(\d{1,2})\s*일", m[3])
+    b = near_date(int(a[5:7]), int(bare[1]), today) if a and bare else _date(m[3], today)
+    if not a or not b or b <= a or m[2] == "오전" or m[4] == "오후":
+        return None
+    return f"{a}{' 오후' if m[2] else ''} ~ {b}{' 오전' if m[4] else ''}{' 보상' if boo else ''}"
 
 
 def _recs(state) -> list:
@@ -99,7 +161,7 @@ def reply(text: str, today: str, state: dict | None = None) -> dict:
         return {"reply": HELP, "proposal": None}
     if any(k in t for k in LOOKUP_WORDS) and not re.search(r"연차|반차|휴가|연장|출근|퇴근|외근", t):
         return {"reply": ("일정·투두·경비는 [근태] 탭에서 확인해 주세요. 조회는 AI 답변으로 해 드리는데 지금은 AI 응답을 받을 수 없고, "
-                          "등록·청구는 아직 my AI 에서 하지 않습니다."), "proposal": None}
+                          "등록은 '11/26 택시 12800원'처럼 날짜·내용·금액을 한 줄로 적어 주세요. 청구(결재 상신)는 아직 my AI 에서 하지 않습니다."), "proposal": None}
     if any(k in t for k in PLANNED):
         return {"reply": "그 기능은 아직 서버 연동 전이라 사용할 수 없습니다. " + HELP, "proposal": None}
     if LOC_WORD.search(t) and not re.search(r"연차|휴가|반차|연장|야근", t) and not PUNCH_CMD.match(t):   # '현재 위치 외근 등록'은 기록 명령
@@ -120,33 +182,78 @@ def reply(text: str, today: str, state: dict | None = None) -> dict:
     if leave:
         if CHANGE_WORD.search(t) or ASK_WORD.search(t):     # 조회·변경·확인 질문에는 신청을 제안하지 않는다
             return {"reply": "휴가 잔여·신청 내역은 [캘린더근태] 화면에서 볼 수 있고, 취소는 신청 카드나 휴가 내역의 [취소] 버튼으로 해요. 신청은 '내일 연차'처럼 말해 주세요.", "proposal": None}
-        if len(re.findall(r"\d{1,2}\s*[/월]\s*\d{1,2}|\d{4}-\d{1,2}-\d{1,2}", t)) > 1:
+        many = len(re.findall(DATE_WORD, t)) > 1
+        if many or re.search(r"부터|까지|~", t):
+            args = _leave_range(t, today, boo)
+            if args:
+                name = "보상휴가" if boo else "연차"
+                return {"reply": f"{args.replace(' 보상', '')} {name}를 신청할까요? 아래 [실행]을 눌러 주세요.", "proposal": prop("/연차", args, f"{args.replace(' 보상', '')} {name} 등록")}
+            if CLOCK_AT.search(t):
+                return {"reply": "시간 단위는 보상휴가만 쓸 수 있어요. 몇 시간인지 알려 주세요. 예: '12/10 보상휴가 2시간 일찍 퇴근'", "proposal": None}
             return {"reply": "여러 날 휴가는 '/연차 12/23 오후 ~ 12/26 오전'처럼 입력해 주세요(첫날 오후반차·끝날 오전반차는 선택, 보상휴가는 끝에 '보상').", "proposal": None}
         half = "반차" in t
         d = _date(t, today)
         if not d:
             return {"reply": "휴가 날짜를 알려 주세요. 예: '내일 연차', '12/24 오전반차'", "proposal": None}
+        mins = _hours(re.sub(DATE_WORD, " ", t))
+        if mins or CLOCK_AT.search(t):                      # 시간을 말했는데 종일로 바꿔 제안하지 않는다
+            if not boo:
+                return {"reply": "시간 단위는 보상휴가만 쓸 수 있어요. 연차는 종일·오전반차·오후반차입니다. 예: '12/10 보상휴가 2시간 일찍 퇴근'", "proposal": None}
+            if not mins:
+                return {"reply": "보상휴가를 몇 시간 쓰실지 알려 주세요(30분 단위). 예: '12/10 보상휴가 2시간 일찍 퇴근'", "proposal": None}
+            if mins % 30:
+                return {"reply": "보상휴가는 30분 단위로 쓸 수 있어요. 예: '12/10 보상휴가 1시간 30분 일찍 퇴근'", "proposal": None}
+            pos = "늦게출근" if re.search(r"늦|출근", t) else "일찍퇴근"
+            what = f"보상휴가 {_dur(mins)}({'출근 늦춤' if pos == '늦게출근' else '일찍 퇴근'})"
+            return {"reply": f"{d} {what}을 신청할까요? 아래 [실행]을 눌러 주세요.", "proposal": prop("/보상휴가", f"{d} {mins / 60:g}시간 {pos}", f"{d} {what} 등록")}
+        if not half and ("오전" in t or "오후" in t):
+            return {"reply": "종일인가요, 오전반차인가요, 오후반차인가요? 예: '12/24 오후반차'", "proposal": None}
         if half and "오전" not in t and "오후" not in t:
             return {"reply": "오전반차인가요, 오후반차인가요? 예: '내일 오전반차'", "proposal": None}
         kind = ("/오전반차" if "오전" in t else "/오후반차") if half else "/연차"
-        label = ("보상휴가 " if boo else "") + (("오전반차" if "오전" in t else "오후반차") if half else "연차")
+        label = ("보상휴가 " if boo else "") + (("오전반차" if "오전" in t else "오후반차") if half else "종일" if boo else "연차")
         return {"reply": f"{d} {label}을(를) 신청할까요? 아래 [실행]을 눌러 주세요.", "proposal": prop(kind, d + (" 보상" if boo else ""), f"{d} {label} 등록")}
     if ot:
-        if CHANGE_WORD.search(t) or ASK_WORD.search(t) or "지난" in t:
-            return {"reply": "연장근무 신청 내역 확인과 취소·변경은 [근태] 화면에서 할 수 있어요. 신청은 '오늘 연장 2시간'처럼 말해 주세요.", "proposal": None}
-        r = TIME_RANGE.search(t)
-        if r:
-            a, b = int(r[1]) * 60 + int(r[2]), int(r[3]) * 60 + int(r[4])
-            if b <= a:
-                return {"reply": "연장근무 끝 시각이 시작보다 늦어야 해요. 예: '연장 18:00~21:00'", "proposal": None}
-            span = r[0].replace(" ", "")
-            return {"reply": f"오늘 {span} 연장근무를 신청할까요?", "proposal": prop("/연장", span, f"연장근무 {span} 신청")}
-        m = re.search(r"(\d+(?:\.\d+)?)\s*시간", t) or re.search(r"(\d+(?:\.\d+)?)", t)
-        if not m:
+        rs = REASON.search(t)                               # 사유는 따로 떼어 내 시간·질문 판단에 섞이지 않게 한다
+        body = (t[:rs.start()] if rs else t).strip(" ,.")
+        why = re.sub(r"\s+", " ", re.sub(r"[^0-9A-Za-z가-힣/\-.:~ ,()·&+]", " ", rs[1])).strip(" ,.")[:60] if rs else ""
+        if CHANGE_WORD.search(body) or ASK_WORD.search(body) or "지난" in body:
+            return {"reply": "연장근무 신청 내역은 [캘린더근태] 화면의 초과근무에서 볼 수 있고, 취소는 신청 카드의 [신청 취소]나 그 목록의 [취소] 버튼으로 해요. 신청은 '오늘 연장 2시간'처럼 말해 주세요.", "proposal": None}
+        d = _date(body, today)
+        if d is None and re.search(DATE_WORD, body):
+            return {"reply": "연장근무 날짜를 다시 알려 주세요. 예: '12/8 연장 2시간'", "proposal": None}
+        rest = re.sub(DATE_WORD, " ", body)
+        day = "오늘" if d in (None, today) else d
+        head = "" if day == "오늘" else d + " "
+        tail = f" 사유 {why}" if why else ""
+        span = _span(rest)
+        if span == "ask":
+            return {"reply": "오전인지 오후인지 알려 주세요. 예: '연장 19:00~22:00' 또는 '저녁 7시부터 10시까지 연장'", "proposal": None}
+        if span:
+            a, b = span
+            if b <= a or b > 1440:
+                return {"reply": "연장근무 끝 시각이 시작보다 늦어야 해요(자정까지). 예: '연장 18:00~21:00'", "proposal": None}
+            line = f"{a // 60:02d}:{a % 60:02d}~{b // 60:02d}:{b % 60:02d}"
+            return {"reply": f"{day} {line} 연장근무를 신청할까요?", "proposal": prop("/연장", head + line + tail, f"{head}연장근무 {line} 신청")}
+        mins = _hours(rest)
+        at = re.search(_AMPM + _CLOCK, rest)
+        if mins and at:                                     # '저녁 7시부터 2시간': 시작 시각을 버리지 않는다
+            h = int(at[2]) + (12 if at[1] in ("오후", "저녁", "밤") and int(at[2]) < 12 else 0)
+            a = h * 60 + int(at[3] or at[4] or (30 if at[5] else 0))
+            if (not at[1] and at[3] is None and h < 12) or a + mins > 1440:
+                return {"reply": "연장근무 시작과 끝 시각을 알려 주세요. 예: '연장 19:00~21:00'", "proposal": None}
+            b = a + mins
+            line = f"{a // 60:02d}:{a % 60:02d}~{b // 60:02d}:{b % 60:02d}"
+            return {"reply": f"{day} {line} 연장근무를 신청할까요?", "proposal": prop("/연장", head + line + tail, f"{head}연장근무 {line} 신청")}
+        if mins is None:
+            m = re.search(r"(\d+(?:\.\d+)?)(?!\s*[시일월:])", rest) if not CLOCK_AT.search(rest) else None
+            mins = round(float(m[1]) * 60) if m else None
+        if mins is None:
             return {"reply": "연장근무 시간을 알려 주세요. 예: '연장 2시간'", "proposal": None}
-        if not 0 < float(m[1]) <= 12:
+        if not 0 < mins <= 720:
             return {"reply": "연장근무 시간을 다시 알려 주세요(하루 12시간 이내). 예: '연장 2시간'", "proposal": None}
-        return {"reply": f"오늘 퇴근 시각부터 {m[1]}시간 연장근무를 신청할까요?", "proposal": prop("/연장", m[1], f"연장근무 {m[1]}시간 신청")}
+        arg = f"{mins / 60:g}" if mins % 30 == 0 else _dur(mins)
+        return {"reply": f"{day} 퇴근 시각부터 {_dur(mins)} 연장근무를 신청할까요?", "proposal": prop("/연장", head + arg + tail, f"{head}연장근무 {_dur(mins)} 신청")}
     if ("퇴근" in t and not ASK_WORD.search(t)
             and re.search(r"어제|그저께|지난|누락|못\s*찍|안\s*찍|못\s*했|안\s*했|미처리|빠졌|빠뜨", t)):
         return {"reply": "지난 퇴근을 바로잡을까요? [실행]을 누르면 실제 퇴근 시각을 입력하는 카드가 나옵니다(관리자 확인 후 반영).", "proposal": prop("/퇴근정정", "", "퇴근 정정(지난 퇴근 누락)")}
