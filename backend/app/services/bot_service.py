@@ -12,7 +12,7 @@ import re
 
 from app.agent import fallback, followup, guard, hub, prompts, usage
 from app.agent.client import AIError
-from app.agent.tools import ANALYZE_TOOL, SYSTEM_TOOLS, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
+from app.agent.tools import ANALYZE_TOOL, READ_TOOLS, SYSTEM_TOOLS, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
 from app.services import auto_punch_service, my_dash
 from app.domain.dates import add_days, dow_of, is_date, is_workday, monday_of
 from app.domain.regime import site_of
@@ -21,7 +21,7 @@ from app.errors import bad_request
 from app.services import analysis_service
 from app.services import attendance_service as att
 from app.services import leave_ot_service as lv
-from app.services import entry_service, my_info
+from app.services import chat_lookup, entry_service, my_info
 
 GENERAL_MAX_TOKENS = 2500
 
@@ -277,11 +277,12 @@ def _short_question(text: str) -> bool:
     return len(text) <= NOTICE_LEN and ("?" in text or "？" in text) and not SYSTEM_WORDS.search(text)
 
 
-LOOKUP_ROUNDS = 3       # 한 질문에서 lookup_my_info 를 부를 수 있는 왕복 수(v4.76)
+LOOKUP_ROUNDS = 3       # 한 질문에서 조회 도구(lookup_my_info·lookup_stock·lookup_pjt 등)를 부를 수 있는 왕복 수(v4.76)
 
 
-def _system_rounds(ctx, user, ai, system, msgs, local, today):
-    """시스템 답(v4.76): 모델이 문맥을 판단해 lookup_my_info 를 부르면 서버가 본인 정보를 조회해 돌려주고, 모델이 그 결과로 답한다.
+def _system_rounds(ctx, user, ai, system, msgs, local, today, text=""):
+    """시스템 답(v4.76): 모델이 문맥을 판단해 조회 도구를 부르면 서버가 조회해 돌려주고, 모델이 그 결과로 답한다.
+    v5.0: 재고(lookup_stock)·PJT(lookup_pjt)·본인 대시보드(make_dashboard)도 같은 루프에서 처리한다.
     조회 없이 답하거나 명령을 제안하면 한 번에 끝난다. 이벤트는 ai.stream 과 같은 모양(text·tool·usage)."""
     msgs = list(msgs)
     for rnd in range(LOOKUP_ROUNDS + 1):
@@ -298,7 +299,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today):
                     yield ev
             else:
                 yield ev
-        if not any(c.get("name") in ("lookup_my_info", "propose_entry") for c in calls):
+        if not any(c.get("name") in READ_TOOLS for c in calls):
             return
         if text.strip():
             yield {"type": "text", "text": "\n\n"}
@@ -314,6 +315,13 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today):
                 if r.get("entry"):
                     yield {"type": "entry", "entry": r["entry"]}
                 out = entry_service.tool_result(r)
+            elif c.get("name") == "lookup_stock":
+                out = chat_lookup.stock(ctx, c.get("input") or {})
+            elif c.get("name") == "lookup_pjt":
+                out = chat_lookup.pjt(ctx, user, c.get("input") or {}, today)
+            elif c.get("name") == "make_dashboard":                    # 본인 대시보드: 주제·기간만, 숫자는 화면이 /me/dashboard 로
+                yield {"type": "dashboard", "spec": my_dash.choose(text, c.get("input") or {}, today)}
+                out = {"ok": True, "note": "대시보드를 화면에 띄웠다. 숫자를 나열하지 말고 '대시보드를 열었어요' 정도로 한 문장만 답할 것."}
             elif c.get("name") == "propose_command":
                 out = {"ok": True, "note": "제안으로 접수됨. 사용자가 [실행]을 눌러야 처리됩니다."}
             else:
@@ -521,7 +529,7 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
     emitted, proposal, spoken = False, None, ""
     try:
         for ev in ([] if general else ai.stream(prompts.OTHER, msgs, None, 600) if route == "other"
-                   else _system_rounds(ctx, user, ai, _system(ctx, user, today), msgs, local, today)):   # 2단계(시스템): 답·조회 후 답·명령 제안 / (기타): 가벼운 답
+                   else _system_rounds(ctx, user, ai, _system(ctx, user, today), msgs, local, today, text)):   # 2단계(시스템): 답·조회 후 답·명령 제안 / (기타): 가벼운 답
             if ev["type"] == "usage":
                 usage.add_tokens(ctx, uid, route, ev["in"], ev["out"])
             elif ev["type"] == "text":
@@ -532,6 +540,8 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
                 proposal = guard.clean_proposal(ev)
             elif ev["type"] == "entry":                                # v4.96 일정·투두 등록 양식(저장은 사용자가 [입력])
                 proposal = {"entry": ev["entry"], "summary": entry_service.summary(ev["entry"])}
+            elif ev["type"] == "dashboard":
+                yield ev
     except AIError as e:
         _ai_fail(ctx, uid, (used[-1] if used else ai), "답변", e)
         if not emitted:
@@ -633,7 +643,7 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
 def handle(ctx, user, text, history, force_search=False, local=None) -> dict:
     """스트리밍 이벤트를 모아 한 번에 돌려주는 형태(테스트·비스트리밍 클라이언트용)."""
     out = {"mode": "claude", "reason": None, "reply": "", "proposal": None, "usage": None, "notice": None, "truncated": False,
-           "route": "system", "sources": [], "searches": [], "notes": [], "search_offer": None, "by": None, "date_pick": None}
+           "route": "system", "sources": [], "searches": [], "notes": [], "search_offer": None, "by": None, "date_pick": None, "dashboard": None}
     for ev in stream(ctx, user, text, history, force_search, local):
         t = ev["type"]
         if t == "meta":
@@ -650,6 +660,8 @@ def handle(ctx, user, text, history, force_search=False, local=None) -> dict:
             out["proposal"] = ev["proposal"]
         elif t == "date_pick":
             out["date_pick"] = ev["pick"]
+        elif t == "dashboard":
+            out["dashboard"] = ev["spec"]
         elif t == "sources":
             out["sources"] += [s for s in ev["items"] if s not in out["sources"]]
         elif t == "search":

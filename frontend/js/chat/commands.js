@@ -63,16 +63,31 @@ export const quickCmds = text => {
   const all = [...new Set([...String(text || '').matchAll(QUICK_RE)].map(x => '/' + x[1]))];
   return all.length > 2 ? [] : all;            // 셋 이상이면 명령 목록 안내이지 권하는 말이 아니다
 };
-/** "실행"·"네"·"응"처럼 직전 답의 버튼·제안을 그대로 하겠다는 짧은 대답 */
-const GO_WORD = /^(실행|실행해(줘|요)?|진행(해줘|해요)?|해\s*줘|네|예|응|ㅇㅇ|ㅇ|ㄱ|ㄱㄱ|고|좋아요?|그래)[.!~]?$/;
-/** 짧은 대답이면 직전 my AI 답에서 실행할 것 하나를 찾는다: 말풍선 [실행] 버튼(하나일 때) 또는 아직 누르지 않은 제안 카드. */
+/** "실행"·"네"·"응"·"입력"처럼 직전 답의 버튼·제안·등록 양식을 그대로 하겠다는 짧은 대답 */
+const GO_WORD = /^(실행|실행해(줘|요|주세요)?|진행(해줘|해요|해)?|해\s*줘|네|예|응|ㅇㅇ|ㅇ|ㄱ|ㄱㄱ|고|좋아요?|그래|입력|입력해(줘|요|주세요)?|저장(해|해줘|해요|해주세요)?|등록(해|해줘|해요|해주세요)?|신청(해|해줘|해요|해주세요)?|그렇게\s*해(줘|요|주세요)?)[.!~]?$/;
+/** "취소"·"아니"처럼 직전 제안·등록 양식을 하지 않겠다는 짧은 대답 */
+const NO_WORD = /^(취소|취소해(줘|요|주세요)?|아니(요|야)?|아뇨|안\s*해|하지\s*마|됐어|ㄴㄴ|노)[.!~]?$/;
+/** 짧은 대답이면 직전 my AI 답에서 실행(또는 취소)할 것 하나를 찾는다: 말풍선 [실행] 버튼(하나일 때), 아직 누르지 않은 제안 카드,
+ *  v5.0 아직 입력 전인 일정·투두 등록 양식 카드. 이미 실행·입력·취소한 것은 다시 하지 않는다. */
 export function pendingGo(raw) {
-  if (!GO_WORD.test(String(raw || '').trim())) return null;
+  const t = String(raw || '').trim();
+  const go = GO_WORD.test(t), no = !go && NO_WORD.test(t);
+  if (!go && !no) return null;
   const last = [...M.todayList()].reverse().find(m => m.who === 'bot' && m.kind !== 'typing');
-  if (!last) return null;
-  if (last.quick?.length === 1 && !last.quickUsed) return { mid: last.id, quick: last.quick[0] };
-  if (last.kind === 'card' && last.card?.type === 'proposal' && !last.card.state) return { mid: last.id, proposal: true };
+  if (!last || last.demo) return null;
+  if (go && last.quick?.length === 1 && !last.quickUsed) return { mid: last.id, quick: last.quick[0] };
+  if (last.kind === 'card' && last.card?.type === 'proposal' && !last.card.state) return { mid: last.id, proposal: true, cancel: no };
+  if (last.kind === 'card' && last.card?.type === 'entry' && !last.card.state) return { mid: last.id, entry: true, cancel: no };
   return null;
+}
+/** v5.0 등록 양식을 채팅으로 확인: [입력]과 같이 저장하고 결과를 한 줄로 답한다. "취소"면 저장하지 않는다. */
+async function entryByChat(mid, cancel) {
+  const m = M.find(mid);
+  if (cancel) { await EN.action(mid, 'cancel'); return M.bot('등록하지 않았습니다.'); }
+  await EN.action(mid, 'run');
+  const c = m?.card;
+  if (c?.state === 'done') M.bot(`저장했습니다. ${c.entry ? EN.summaryOf(c.entry) : ''}`.trim());
+  else if (c?.err) M.bot('⚠ ' + c.err);
 }
 /** 말풍선 [실행] 버튼(또는 짧은 대답): 한 번만 실행하고 버튼은 '실행함'으로 바꾼다. */
 export async function quickRun(mid, cmd, echo = true) {
@@ -89,19 +104,23 @@ export async function quickRun(mid, cmd, echo = true) {
 export async function runText(raw, history = []) {
   raw = unwrap(raw.trim());                   // 안내를 따라 (12/2)·[보상]처럼 괄호째 써도 읽는다
   if (raw === '/' || raw === '/도움말') return run('/도움말');
-  const go = pendingGo(raw);                  // "실행"·"네": 직전 답의 [실행] 버튼·제안 카드를 그대로 실행(같은 말을 다시 하지 않게)
+  const go = pendingGo(raw);                  // "실행"·"네"·"입력"·"취소": 직전 답의 [실행] 버튼·제안 카드·등록 양식을 그대로(같은 말을 다시 하지 않게)
   if (go?.quick) return quickRun(go.mid, go.quick, false);
-  if (go?.proposal) return proposalAction(go.mid, 'run');
-  if (dash.wants(raw)) return dash.ask(raw);   // 본인 데이터 현황 분석·대시보드 요청 → 모달
+  if (go?.proposal) return proposalAction(go.mid, go.cancel ? 'cancel' : 'run', true);
+  if (go?.entry) return entryByChat(go.mid, go.cancel);
+  if (/^\/(경비|재고|대시보드)(?:\s|$)/.test(raw)) return run(raw);
+  if (expense.take(raw)) return;              // 결제 문자·"12/16 택시 12800원"처럼 형식이 분명한 경비 한 줄은 바로 담는다
+  return askBot(raw, history, false);         // v5.0 그 밖의 자연어는 화면 규칙보다 서버 AI 가 먼저(재고·PJT·근무·경비 조회도 AI 도구로)
+}
+
+/** v5.0 AI 를 쓸 수 없을 때(연결 없음·한도 초과·장애)만 쓰는 화면 규칙: 예전에 AI 앞에서 가로채던 조회들. 처리하면 true. */
+async function localRule(raw) {
+  if (dash.wants(raw)) { await dash.ask(raw); return true; }
   const ws = workScope(raw);
-  if (ws) return workReport(ws);              // v4.91 내 근무 기록 질문은 AI 를 거치지 않고 바로 카드로
-  if (/^\/경비(?:\s|$)/.test(raw)) return run(raw);
-  if (expense.take(raw)) return;
-  if (/이번\s*달\s*경비|이달\s*경비|경비\s*(리스트|내역)/.test(raw)) return expense.openList();
-  if (/^\/재고(?:\s|$)/.test(raw)) return run(raw);
-  if (await stock.fromText(raw)) return;
-  if (await pjt.fromText(raw)) return;
-  return askBot(raw, history, false);
+  if (ws) { await workReport(ws); return true; }
+  if (/이번\s*달\s*경비|이달\s*경비|경비\s*(리스트|내역)/.test(raw)) { expense.openList(); return true; }
+  if (await stock.fromText(raw)) return true;
+  return pjt.fromText(raw);
 }
 
 // ---------- v4.91 근무 기록(오늘·이번 주·이번 달) · v4.94 지난주·N월 N째/마지막 주·지난달·N월·소정 미달 주 ----------
@@ -181,7 +200,7 @@ async function askBot(text, history, forceSearch) {
   const typing = M.push({ who: 'bot', kind: 'typing', charting });
   const redraw = () => globalThis.dispatchEvent(new Event('wh:render'));
   redraw();                                                  // 첫 이벤트가 오기 전까지 '생각 중' 표시
-  let m = null, proposal = null, fb = false;
+  let m = null, proposal = null, fb = false, board = null;
   const start = mode => {
     M.remove(typing.id);
     m = M.push({ who: 'bot', kind: 'text', text: '', streaming: true, charting, src: mode === 'claude' ? 'claude' : 'basic', route: 'system', searches: [], sources: [] });
@@ -203,6 +222,7 @@ async function askBot(text, history, forceSearch) {
       else if (ev.type === 'search_offer') { m.searchOffer = true; m.searchFor = ev.query || text; M.refresh(m); }
       else if (ev.type === 'sources') { for (const s of ev.items) if (!m.sources.some(x => x.url === s.url)) m.sources.push(s); M.refresh(m); }
       else if (ev.type === 'proposal') proposal = ev.proposal;
+      else if (ev.type === 'dashboard') board = ev.spec;                        // v5.0 AI 가 고른 본인 대시보드
       else if (ev.type === 'date_pick') { m.datePick = ev.pick; M.refresh(m); }
       else if (ev.type === 'note') M.sys(ev.text);
       else if (ev.type === 'error') { m.text += (m.text ? '\n\n' : '') + '⚠ ' + ev.message; M.refresh(m); }
@@ -225,6 +245,7 @@ async function askBot(text, history, forceSearch) {
     }
     const direct = fb ? localOf(text) : null;
     if (direct && m) { M.remove(m.id); M.save(); proposal = null; }         // AI 없이 직접 처리할 입력이면 일반 챗봇 답을 지우고 명령으로 실행
+    if (board) dash.show(board, m?.by || '');
     if (proposal && PUNCH_CMDS.includes(proposal.command)) { const cmd = proposal.command; proposal = null; redraw(); await run(cmd); }   // 출퇴근은 곧바로 위치 확인(예/아니오)으로
     else if (proposal && proposal.command === '/자동출퇴근' && !proposal.args) { proposal = null; redraw(); await run('/자동출퇴근'); }   // 설정 보기는 바꾸는 것이 없어 바로
     else if (proposal?.entry) EN.show(proposal.entry);                     // v4.96 일정·투두 등록 양식 카드
@@ -233,16 +254,20 @@ async function askBot(text, history, forceSearch) {
     else if (proposal) M.card({ type: 'proposal', ...proposal, state: '' });
     redraw();
     if (direct) await run(direct);
+    else if (fb && !proposal && !board) {                                   // AI 없이 답한 경우에만 예전 화면 규칙으로 조회
+      const fm = m;
+      if (await localRule(text)) { if (fm) M.remove(fm.id); M.save(); redraw(); }
+    }
   }
 }
 
-/** 제안 카드의 [실행]/[취소] */
-export async function proposalAction(mid, what) {
+/** 제안 카드의 [실행]/[취소]. byChat: 채팅의 "네"·"취소"로 확인한 경우(취소도 한 줄 답한다). */
+export async function proposalAction(mid, what, byChat = false) {
   const m = M.find(mid);
   if (!m || m.demo || m.card.state) return;
   if (what === 'run' && m.card.detail?.blocked) return M.bot('이 내용으로는 신청할 수 없습니다. ' + (m.card.detail.after?.[0] || ''));
   m.card.state = what === 'run' ? 'run' : 'cancel'; M.save();
-  if (what !== 'run') return;
+  if (what !== 'run') return byChat ? M.bot('진행하지 않았습니다.') : undefined;
   const line = m.card.command + (m.card.args ? ' ' + m.card.args : '');
   M.me(line);
   await run(line);

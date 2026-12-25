@@ -29,6 +29,11 @@ function rows(e) {
     ['함께할 사람', e.people], ['공개 범위', e.vis === '특정인' ? `특정인(${e.who})` : e.vis], ['상세', e.detail]].filter(r => r[1]);
 }
 
+/** v5.0 채팅으로 입력했을 때 답하는 한 줄(서버 entry_service.summary 와 같은 꼴) */
+export const summaryOf = e => e.type === 'todo'
+  ? `투두: ${e.title}${e.to ? ` · ${e.toName}에게` : ''}`
+  : `일정: ${md(e.start)} ${e.allDay ? '종일' : `${e.startTime}~${e.endTime}`} ${e.title}`;
+
 /** 대화 이력에 넣는 한 줄(말로 고칠 때 AI 가 현재 카드 내용을 알게) */
 export const historyText = c => `[등록 양식 · 입력 전] ${c.entry.type === 'todo' ? '투두' : '일정'}: ${rows(c.entry).map(([k, v]) => `${k}=${v}`).join(', ')}`;
 

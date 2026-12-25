@@ -89,7 +89,8 @@ export async function lookup() {
 export async function fromText(raw) {
   const t = String(raw || '').replace(/\s+/g, '');
   if (!t || t.length > 80) return false;
-  if (/^(PJT|프로젝트)(현황|조회|보여|알려|뭐)/i.test(t) || /내(PJT|프로젝트)/i.test(t) || /진행중(인)?(PJT|프로젝트)/.test(t)) {
+  if (/^(PJT|프로젝트)(현황|조회|보여|알려|뭐)/i.test(t) || /내(PJT|프로젝트)/i.test(t) || /(진행|참여|참가|투입)중(인)?(PJT|프로젝트)/i.test(t)
+      || (/(PJT|프로젝트)(들)?(의)?(상태|현황|상황)/i.test(t) && !/등록|신규|만들/.test(t))) {   // v5.0 AI 가 없을 때도 "참여 중인 프로젝트 상태 알려줘"
     await lookup();
     return true;
   }

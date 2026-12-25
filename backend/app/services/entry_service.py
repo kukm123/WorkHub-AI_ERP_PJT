@@ -1,5 +1,6 @@
 """my AI 일정·투두 등록(v4.96): AI 가 대화에서 알아낸 항목을 propose_entry 로 넘기면 서버가 다듬고 검사한다.
 - 빠진 필수 항목이 있으면 카드를 만들지 않고 missing 을 돌려줘 모델이 한두 개씩 되묻게 한다.
+  v5.0: 일정 구분·종류를 말하지 않았으면 묻지 않고 내부·일반으로 채운다(카드의 [수정]이나 다음 말로 바꾼다).
 - 규칙 위반(종류·시간 단위·연속 10일·회의실 중복·지시 권한)은 error 로 돌려줘 모델이 그대로 안내한다.
 - 다 갖춰지면 등록 양식(entry)을 돌려준다. 저장은 하지 않는다: 사용자가 카드에서 [입력]을 눌러야 기존 저장 API 로 들어간다.
 일정 규칙은 화면 calForm.js(checkForm)와 같다. 반복 일정은 다루지 않는다.
@@ -161,9 +162,14 @@ def _schedule(ctx, inp: dict, today: str) -> dict:
         et = f"{min(m, 1410) // 60:02d}:{min(m, 1410) % 60:02d}"
     scope = _s(inp.get("scope"), 4)
     kind = _s(inp.get("event_kind"), 20)
+    if scope not in KINDS:
+        scope = ""
+    filled = [n for n, v in (("구분 내부", scope or kind), ("종류 일반", kind)) if not v]   # 기본값으로 채운 것(모델에 알림)
     if not scope and kind:                                # 종류로 구분이 하나로 정해지면 채운다
         hits = [k for k, v in KINDS.items() if kind in v]
         scope = hits[0] if len(hits) == 1 else ""
+    scope = scope or "내부"                               # v5.0 말하지 않았으면 내부
+    kind = kind or "일반"                                 # v5.0 말하지 않았으면 일반(내부·외부 모두 있는 종류)
     room = _s(inp.get("room"), 40)
     if room and room not in ROOMS:                        # '그린룸'처럼 줄여 말해도 찾아 준다
         hit = [r for r in ROOMS if room.replace(" ", "") in r.replace(" ", "")]
@@ -172,7 +178,7 @@ def _schedule(ctx, inp: dict, today: str) -> dict:
          "startTime": st or "", "endTime": et or "", "allDay": all_day, "client": _s(inp.get("client")),
          "room": "" if kind in NO_ROOM else room, "vis": _s(inp.get("vis"), 20) or "전사", "who": _s(inp.get("who")),
          "people": _s(inp.get("people")), "detail": _s(inp.get("detail"), 500)}
-    missing = [k for k in ("scope", "kind", "title", "date") if not (f["start"] if k == "date" else f[k])]
+    missing = [k for k in ("title", "date") if not (f["start"] if k == "date" else f[k])]
     if f["start"] and not all_day and not st:
         missing.append("time")
     if kind in CLIENT_KINDS and not f["client"]:
@@ -186,7 +192,7 @@ def _schedule(ctx, inp: dict, today: str) -> dict:
         bad = "지난 날짜에는 일정을 등록하지 않습니다."
     if not bad:
         bad = room_clash(ctx, day_slices(f), f["room"])
-    return {"error": bad, "partial": f} if bad else {"entry": f}
+    return {"error": bad, "partial": f} if bad else {"entry": f, "filled": filled}
 
 
 def _find_assignee(ctx, user, name: str):
@@ -250,8 +256,9 @@ def propose(ctx, user, inp: dict, today: str) -> dict:
 def tool_result(r: dict) -> dict:
     """모델에 돌려줄 결과(다음 말을 정하게)."""
     if r.get("entry"):
-        return {"ok": True, "note": "등록 양식 카드를 사용자에게 보여 줌. 아직 저장 안 됨: 사용자가 카드의 [입력]을 눌러야 저장된다. "
-                                    "양식 내용을 다시 나열하지 말고 '아래 양식을 확인하고 [입력]을 눌러 주세요' 정도로 한 문장만 답할 것."}
+        filled = f"말하지 않은 값은 {'·'.join(r['filled'])}(으)로 채웠음(바꾸려면 말하거나 [수정]). " if r.get("filled") else ""
+        return {"ok": True, "note": "등록 양식 카드를 사용자에게 보여 줌. 아직 저장 안 됨: 사용자가 카드의 [입력]을 누르거나 '입력'·'응'이라고 답하면 저장된다. "
+                                    + filled + "양식 내용을 다시 나열하지 말고 '아래 양식을 확인하고 [입력]을 누르거나 \'입력\'이라고 답해 주세요' 정도로 한 문장만 답할 것."}
     if r.get("missing"):
         return {"ok": False, "missing": [LABEL.get(k, k) for k in r["missing"]],
                 "note": "카드를 만들지 않았다. 빠진 항목을 한 번에 한두 개만, 고를 수 있는 값이 있으면 보기와 함께 짧게 물어볼 것. 이미 받은 값은 다시 묻지 말 것."}

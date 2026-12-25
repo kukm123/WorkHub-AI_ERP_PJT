@@ -88,6 +88,30 @@ try {
   await say('이번 주 일정이랑 투두만 현황 분석', 300); await until(READY);
   ok(await ev(TOP) === '일정,투두', '말한 주제만 골라 보여 줌'); await click('#dash-x');
 
+  // v5.1 요청에 따라 형태·디자인·분석이 바뀜(키 없는 서버라 문장의 모양 말로 고름. AI 가 고르는 경로는 test_my_dash.py)
+  await say('이번 달 근태 추이를 지난달과 비교해서 파란색으로 대시보드', 300); await until(READY);
+  ok(await ev(`document.querySelectorAll('.d-attendance .dash-ln .lp').length`) === wk && !await ev(`!!document.querySelector('.dc')`), '"추이" → 막대 대신 추이 선(점 ' + wk + '개)');
+  ok(await ev(`!!document.querySelector('.dash-view.acc-blue') && getComputedStyle(document.querySelector('.ln-l')).stroke === 'rgb(35, 112, 205)'`), '"파란색" → 강조색 파랑');
+  ok(/지난 기간/.test(await ev(KPIS)) && /지난 기간 비교/.test(await ev(`document.querySelector('.dash-view .sheet-head').innerText`)), '"지난달과 비교" → 이번 달 기준으로 지난 기간 숫자와 증감 표시');
+  ok(/앱 사용 전이라 기록 없음/.test(await ev(KPIS)) && /지난 기간 0h · ▲ 2h/.test(await ev(KPIS)), '첫 기록 전 달은 0시간이 아니라 "기록 없음", 연장은 증감 표시');
+  ok(await wide(), '추이 선: 넘침 없음'); await shot('shape-line');
+  await ev(`document.querySelector('.lp').focus()`); ok(await ev(`getComputedStyle(document.querySelector('.lp'),'::after').content.includes('시간')`), '추이 점에 초점을 두면 값 안내');
+  await click('[data-p="week"]'); await until(READY);
+  ok(await ev(`document.querySelectorAll('.lp').length`) === 5 && await ev(`!!document.querySelector('.dash-view.acc-blue')`), '기간을 바꿔도 모양(선·색·비교)은 그대로'); await click('#dash-x');
+
+  await say('내 일정이랑 경비 비중 한눈에 대시보드', 300); await until(READY);
+  ok(await ev(`!!document.querySelector('.dash-view.lay-compact .d-schedule .dash-dn')`) && await ev(`document.querySelectorAll('.d-schedule .dn-lg li').length`) === 2, '"비중" → 일정 종류 구성비 도넛(범례에 이름·건수·비율)');
+  ok(await ev(`[...document.querySelectorAll('.dash-card')].every(e => e.classList.contains('sz-s'))`), '"한눈에" → 숫자 위주 배치(작은 블록)');
+  ok(/50%/.test(await ev(`document.querySelector('.d-schedule .dn-lg').innerText`)), '구성비는 글자로도 보임'); ok(await wide(), '도넛: 넘침 없음'); await shot('shape-donut');
+  await size(360, 740, true); await sleep(300); ok(await wide(), '360px 도넛: 넘침 없음'); await shot('m-donut'); await size(1500, 1000, false); await click('#dash-x');
+
+  await say('PJT 위주로 보고서처럼 대시보드', 300); await until(READY);
+  ok(await ev(`!!document.querySelector('.dash-view.lay-report') && [...document.querySelectorAll('.dash-card')].every(e => e.classList.contains('sz-l'))`), '"보고서처럼" → 한 줄씩 보고서형'); await shot('shape-report'); await click('#dash-x');
+
+  await say('이번 주 투두 표로 대시보드', 300); await until(READY);
+  ok(await ev(`!!document.querySelector('.d-todo table')`), '"표로" → 표'); await click('#dash-x');
+  ok(/투두 · 표/.test(await ev(`[...document.querySelectorAll('[data-act="dash-open"]')].pop().closest('.card').innerText`)), '대화 카드에 고른 모양 표시');
+
   for (const [w0, h] of [[360, 740], [820, 1100]]) {
     await size(w0, h, true); await ev(`document.querySelector('[data-act="dash-open"]').click()`); await until(READY); await sleep(400);
     ok(await wide(), `${w0}px: 넘침 없음`);

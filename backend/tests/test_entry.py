@@ -11,7 +11,7 @@ def _me(ctx, uid="u_me"):
 
 def test_schedule_missing_fields_are_asked_not_carded(ctx):
     r = E.propose(ctx, _me(ctx), {"type": "schedule", "date": "내일"}, TODAY)
-    assert "entry" not in r and set(r["missing"]) >= {"scope", "kind", "title", "time"}
+    assert "entry" not in r and set(r["missing"]) == {"title", "time"}      # v5.0 구분·종류는 내부·일반 기본값
     res = E.tool_result(r)
     assert res["ok"] is False and "제목" in res["missing"] and "한두 개" in res["note"]
 

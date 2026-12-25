@@ -96,3 +96,57 @@ def test_insight_needs_consent_and_keeps_only_given_numbers(client, auth, ctx):
     r = client.post("/me/dashboard/insight", headers=h, json=spec).json()
     assert r["lines"] == ["기한이 지난 투두가 1건 있습니다.", "승인 대기부터 확인해 주세요."], r
     assert "비밀 투두 제목" not in json.dumps(ctx.ai.calls, ensure_ascii=False)
+
+
+# ---------- v5.1 요청에 따라 바뀌는 모양 ----------
+def test_spec_design_is_cleaned_to_allowed_values():
+    s = MD.clean_spec({"topics": ["expense", "todo"], "blocks": [{"topic": "todo", "view": "donut", "size": "l"}, {"topic": "expense", "view": "line", "size": "xx"},
+                                                                 {"topic": "hack"}], "layout": "weird", "accent": "#f00", "compare": 1, "focus": " 예산  위험 " * 10}, T)
+    assert s["blocks"] == [{"topic": "todo", "view": "donut", "size": "l"}, {"topic": "expense", "view": "bar", "size": "m"}]   # 경비에 선은 없음 → 기본
+    assert s["topics"] == ["todo", "expense"] and s["layout"] == "grid" and s["accent"] == "green" and s["compare"] is True
+    assert len(s["focus"]) <= 60 and "  " not in s["focus"]
+    old = MD.clean_spec({"topics": ["leave"], "period": "week"}, T)                                       # 예전 카드(spec 에 topics 만)
+    assert old["blocks"] == [{"topic": "leave", "view": "summary", "size": "m"}]
+
+
+def test_rules_change_shape_without_ai():
+    s = MD.choose("이번 달 근태 추이를 지난달과 비교해서 파란색으로", None, T)
+    assert s["period"] == "month" and s["compare"] and s["accent"] == "blue" and s["blocks"][0] == {"topic": "attendance", "view": "line", "size": "m"}
+    s = MD.choose("내 일정이랑 경비 비중 한눈에", None, T)
+    assert s["layout"] == "compact" and [b["view"] for b in s["blocks"]] == ["donut", "donut"]
+    s = MD.choose("PJT 위주로 보고서처럼", None, T)
+    assert s["layout"] == "report" and s["topics"] == ["pjt"]
+    assert MD.choose("이번 주 투두 표로", None, T)["blocks"] == [{"topic": "todo", "view": "table", "size": "m"}]
+    assert MD.rule_spec("지난달 경비")["period"] == "last_month" and "compare" not in MD.rule_spec("지난달 경비")
+
+
+def test_ai_design_is_kept_and_explicit_words_win():
+    pick = {"topics": ["pjt", "todo"], "period": "month", "layout": "focus", "accent": "violet", "focus": "예산 소진 위험",
+            "blocks": [{"topic": "pjt", "view": "bar", "size": "m"}, {"topic": "todo", "view": "list", "size": "s"}]}
+    s = MD.choose("PJT 예산이랑 할 일 봐줘", pick, T)
+    assert s["layout"] == "focus" and s["accent"] == "violet" and s["focus"] == "예산 소진 위험"
+    assert s["blocks"][0] == {"topic": "pjt", "view": "bar", "size": "l"} and s["blocks"][1]["view"] == "list"   # focus 는 첫 블록을 크게
+    s = MD.choose("PJT 예산이랑 할 일 표로 초록색", pick, T)
+    assert all(b["view"] == "table" for b in s["blocks"]) and s["accent"] == "green"
+
+
+def test_compare_adds_previous_period_and_facts(client, auth, ctx):
+    h = auth("u_me")
+    me = ctx.repo.get("users", "u_me")
+    ctx.repo.add("ot_requests", {"uid": "u_me", "date": "2026-10-20", "from": "19:00", "to": "21:00", "reason": "x", "status": "승인"})
+    d = MD.build(ctx, me, {"topics": ["ot", "todo", "attendance"], "period": "month", "compare": True, "focus": "연장 추이"})
+    assert d["data"]["ot"]["prev"]["from"] == "2026-10-01" and d["data"]["ot"]["prev"]["to"] == "2026-10-31" and d["data"]["ot"]["prev"]["count"] == 1
+    assert "prev" not in d["data"]["todo"] and d["data"]["attendance"]["prev"]["no_record"] is True      # 시드 첫 근태는 11월: 10월은 기록 없음(0시간 아님)
+    f = MD.facts(d)
+    assert f["분석_관점"] == "연장 추이" and f["이전기간"]["기간"] == "2026-10-01~2026-10-31" and f["이전기간"]["연장"]["건수"] == 1
+    assert "기록 없음" in f["이전기간"]["근태"]
+    wk = MD.build(ctx, me, {"topics": ["attendance"], "period": "week", "compare": True})["data"]["attendance"]["prev"]
+    assert wk["from"] == "2026-11-16" and "no_record" not in wk and "hours" in wk                       # 지난주는 기록이 있는 기간
+    assert "prev" not in MD.build(ctx, me, {"topics": ["ot"], "period": "month"})["data"]["ot"]
+    assert MD.prev_range({"from": "2026-11-23", "to": "2026-11-29", "period": "week"}) == ("2026-11-16", "2026-11-22")
+    assert MD.prev_range({"from": "2026-09-01", "to": "2026-11-30", "period": "quarter"}) == ("2026-06-01", "2026-08-31")
+
+
+def test_endpoint_returns_design(client, auth):
+    r = client.post("/me/dashboard", headers=auth("u_me"), json={"topics": ["expense"], "blocks": [{"topic": "expense", "view": "donut", "size": "l"}], "layout": "report", "accent": "orange"})
+    assert r.status_code == 200 and r.json()["spec"]["blocks"][0]["view"] == "donut" and r.json()["spec"]["layout"] == "report"

@@ -225,10 +225,12 @@ export function mountScan() {
   })();
 }
 
-/** 채팅 문장이 재고 조회·등록·입고·불출이면 처리하고 true. */
+/** 채팅 문장이 재고 조회·등록·입고·불출이면 처리하고 true. v5.0: AI 를 쓸 수 없을 때만 불린다(commands.localRule).
+ *  끝의 '알려줘'·'보여줘'·'좀'·'주세요' 같은 말은 떼고 본다("재고 현황 알려줘" = "재고 현황"). */
+const TAIL = /(을|를|좀|은|는)?(알려|보여|조회해|확인해)?(줘|줄래|주세요|주실래요|봐|줘요)?[.?!~]*$/;
 export async function fromText(raw) {
   const t = String(raw || '').trim();
-  const sp = t.replace(/\s+/g, '');
+  const sp = t.replace(/\s+/g, '').replace(TAIL, '').replace(/좀$/, '');
   if (!sp || sp.length > 100 || t.startsWith('/')) return false;
   if (/^(재고현황|재고조회|재고보여|재고알려|현재재고|전체재고|재고)$/.test(sp)) { await lookup(); return true; }
   if (/^재고(등록|추가)$/.test(sp)) { openReg(); return true; }

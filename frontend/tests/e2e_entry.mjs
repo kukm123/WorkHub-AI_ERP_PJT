@@ -1,5 +1,6 @@
 // my AI 일정·투두 등록 양식 카드(v4.96) 점검(실제 Edge): AI 가 낸 양식(entry.show)을 카드로 보여 주고
 // [수정]으로 항목을 직접 고친 뒤 [입력]하면 기존 저장 API 로 들어간다. [취소]는 저장하지 않고, 새 양식이 오면 이전 양식은 '바뀜'.
+// v5.0: 버튼 대신 채팅 "입력해"·"취소"로도 확인, AI 를 못 쓸 때만 화면 규칙(재고·PJT·근무)으로 조회.
 // 사용: 키를 비운 개발 서버(DEV_MODE=1, 새 데이터, DEV_CLOCK=2026-11-27T09:00:00+09:00)를 띄운 뒤
 //   node frontend/tests/e2e_entry.mjs http://localhost:8000/ [스크린샷 폴더]
 import { spawn } from 'node:child_process';
@@ -34,6 +35,8 @@ const lastText = () => ev(`${LAST}?.innerText || ''`);
 const btn = async (what, wait = 900) => { const r = await ev(`(()=>{const b=${LAST}?.querySelector('[data-act="entry-do"][data-do="${what}"]'); if(!b) return false; b.click(); return true;})()`); if (!r) throw new Error('버튼 없음: ' + what); await sleep(wait); };
 const setField = (k, v) => ev(`(()=>{const e=${LAST}.querySelector('[data-ef="${k}"]'); if(!e) return false; if(e.type==='checkbox') e.checked=${JSON.stringify(!!v)}; else e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return true;})()`);
 const show = e => ev(`import('/js/chat/entry.js').then(E => { E.show(${JSON.stringify(e)}); dispatchEvent(new Event('wh:render')); return 1; })`);
+const say = async (t, wait = 2500) => { await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(t)}; e.dispatchEvent(new Event('input',{bubbles:true}));})()`); await sleep(150); await ev(`document.querySelector('[data-act="chat-send"]').click()`); await sleep(wait); };
+const botTexts = (k = 4) => ev(`import('/js/chat/messages.js').then(M => M.todayList().filter(m => m.who === 'bot').slice(-${k}).map(m => m.kind === 'card' ? '[card:' + m.card.type + ':' + (m.card.state || '') + ']' : (m.text || '')))`);
 const api = (path) => ev(`fetch(${JSON.stringify(path)},{headers:{Authorization:'Bearer '+localStorage.getItem('wh_token')}}).then(r=>r.json())`);
 
 const SCHED = { type: 'schedule', scope: '외부', kind: '거래처 미팅', title: '견적 협의', start: '2026-11-30', end: '2026-11-30', startTime: '14:00', endTime: '15:00',
@@ -106,6 +109,48 @@ try {
   await sleep(500);
   const hist = await ev(`import('/js/chat/entry.js').then(E => { const m=[...document.querySelectorAll('#m-chat .card.en')].length; return E.historyText({ entry: { type:'todo', title:'회의록 정리', date:'2026-11-27', due:'2026-11-27', to:'' } }); })`);
   ok(hist.startsWith('[등록 양식 · 입력 전] 투두:') && hist.includes('제목=회의록 정리'), '이력 한 줄: ' + hist);
+
+  // 6) v5.0 채팅 확인: 등록 양식이 떠 있을 때 "입력해" → [입력]과 같이 저장 + 한 줄 답
+  await show({ type: 'todo', title: '채팅 입력 테스트', date: '2026-11-27', due: '2026-11-28', detail: '', to: '', toName: '' });
+  await sleep(500);
+  await say('입력해');
+  t = await lastText();
+  let bt = await botTexts(2);
+  ok(t.includes('입력함') && bt.at(-1).startsWith('저장했습니다') && bt.at(-1).includes('채팅 입력 테스트'), '"입력해" → 입력함 + "저장했습니다 …" 한 줄: ' + bt.at(-1));
+  let tds = await api('/todos');
+  ok(tds.filter(x => x.title === '채팅 입력 테스트' && x.due === '2026-11-28').length === 1, '"입력해" → 서버 투두에 저장');
+  await say('입력', 2500);
+  tds = await api('/todos');
+  ok(tds.filter(x => x.title === '채팅 입력 테스트').length === 1, '이미 입력한 양식은 "입력"을 다시 해도 또 저장하지 않음');
+
+  // 7) "취소" → 저장하지 않음
+  await show({ type: 'todo', title: '채팅 취소 테스트', date: '2026-11-27', due: '2026-11-27', detail: '', to: '', toName: '' });
+  await sleep(500);
+  await say('취소');
+  bt = await botTexts(2);
+  ok((await lastText()).includes('취소함') && bt.at(-1) === '등록하지 않았습니다.', '"취소" → 취소함 + "등록하지 않았습니다."');
+  ok(!(await api('/todos')).some(x => x.title === '채팅 취소 테스트'), '"취소"한 투두는 저장 안 됨');
+
+  // 8) 제안 카드(휴가 등)도 "취소"로 접는다(근태·휴가는 확인 없이 저장하지 않음)
+  await ev(`import('/js/chat/messages.js').then(M => { M.card({ type: 'proposal', command: '/연차', args: '2026-12-03', summary: '12월 3일 연차 신청', state: '' }); dispatchEvent(new Event('wh:render')); })`);
+  await sleep(400);
+  await say('아니요');
+  bt = await botTexts(2);
+  ok(bt.at(-2) === '[card:proposal:cancel]' && bt.at(-1) === '진행하지 않았습니다.', '제안 카드에 "아니요" → 취소 + 한 줄 답');
+  const lv = await api('/leaves');
+  ok(!(Array.isArray(lv) ? lv : lv.items || []).some(x => x.date === '2026-12-03'), '취소한 휴가 제안은 신청 안 됨');
+
+  // 9) AI 가 없는 서버: 자연어는 먼저 서버로 가고, 기본 응답일 때만 화면 규칙으로 조회(말투가 달라도)
+  await say('재고 현황 알려줘', 3500);
+  bt = await botTexts(2);
+  ok(bt.some(x => x.includes('등록된 재고가 없습니다')) && !bt.some(x => x.includes("'재고 현황'이라고")), 'AI 없음 → "재고 현황 알려줘"도 재고 조회: ' + bt.join(' / '));
+  await say('참여 중인 프로젝트 상태 알려줘', 4000);
+  bt = await botTexts(3);
+  ok(bt.some(x => x.startsWith('현재 PJT')), 'AI 없음 → "참여 중인 프로젝트 상태 알려줘"도 PJT 조회');
+  await say('오늘 내 근태 알려줘', 3500);
+  bt = await botTexts(2);
+  ok(bt.at(-1) === '[card:work:]', 'AI 없음 → "오늘 내 근태 알려줘" → 근무 기록 카드');
+  await shot('entry-chat');
 
   ok(errors.length === 0, '페이지 오류 없음' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(n + '개 점검');

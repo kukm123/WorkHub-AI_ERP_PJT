@@ -1,5 +1,5 @@
-"""Claude 에 노출하는 도구. 시스템 질문 처리에는 '명령 제안' 하나뿐이다(읽기·제안 전용).
-실행은 사용자가 화면에서 [실행]을 눌러야 하며 사용자 본인의 권한으로 기존 API 를 통해 이루어진다. 쓰기 도구는 노출하지 않는다.
+"""Claude 에 노출하는 도구. 시스템 질문 처리는 읽기(lookup_*)와 제안(propose_*)뿐이다.
+실행은 사용자가 화면의 [실행]·[입력]을 누르거나 채팅으로 "네"·"입력"이라고 확인해야 하며 사용자 본인의 권한으로 기존 API 를 통해 이루어진다. 쓰기 도구는 노출하지 않는다.
 일반 질문(시스템 밖)은 웹 검색 도구만 쓰는 별도 호출로 처리한다(회사 데이터에 접근하는 도구 없음).
 구현 시점: Phase 6
 """
@@ -79,7 +79,24 @@ ENTRY_TOOL = {
         "required": ["type"],
     },
 }
-SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL, ENTRY_TOOL]
+# v5.0 재고·PJT 읽기 도구(API 우선): 화면 규칙이 놓친 말투도 모델이 서버 결과로 답한다. 쓰기는 없다.
+STOCK_TOOL = {
+    "name": "lookup_stock",
+    "description": "회사 재고(서버 원장)를 조회한다(읽기 전용). q 를 비우면 전체 품목 수량·안전재고 미달, q 에 품목 이름이나 바코드를 주면 그 품목. "
+                   "결과의 수량만 답하고 지어내지 말 것. 입고·불출·품목 등록은 저장하지 않는다(재고 버튼의 [입고]·[불출]·[등록] 안내).",
+    "input_schema": {"type": "object", "properties": {"q": {"type": "string", "description": "품목 이름 또는 바코드. 전체면 비움"}}},
+}
+PJT_TOOL = {
+    "name": "lookup_pjt",
+    "description": "사용자가 볼 수 있는 PJT(프로젝트) 현황을 조회한다(읽기 전용): 진행/완료, 단계, 내 역할, 예산 소진율, 내 할일·지연 할일, 내 승인 대기 건수. "
+                   "q 에 프로젝트 이름·코드·거래처 일부를 주면 그 프로젝트만. 결과에 없는 숫자는 지어내지 말 것.",
+    "input_schema": {"type": "object", "properties": {"q": {"type": "string", "description": "프로젝트 이름·코드·거래처 일부. 전체면 비움"}}},
+}
+# 본인 대시보드(모달): 주제·기간만 고르면 숫자는 서버가 계산한다(my_dash.TOOL 과 같은 이름·형식)
+from app.services.my_dash import TOOL as DASH_TOOL  # noqa: E402
+
+SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL, ENTRY_TOOL, STOCK_TOOL, PJT_TOOL, DASH_TOOL]
+READ_TOOLS = ("lookup_my_info", "propose_entry", "lookup_stock", "lookup_pjt", "make_dashboard")   # 결과를 모델에 돌려주고 한 번 더 도는 도구
 
 # 일반 질문 전용: Anthropic 서버 측 웹 검색(질문당 최대 4회). 회사 데이터에는 접근하지 않는다.
 # user_location: 날씨·교통처럼 지역이 필요한 검색이 미국 기준으로 나오지 않게 한국(국가·시간대만, 좌표 없음)

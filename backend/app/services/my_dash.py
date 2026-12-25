@@ -1,5 +1,7 @@
 """my AI 맞춤 대시보드: 말로 요청하면 본인 기준 데이터(근태·휴가·연장·일정·투두·PJT·경비)를 모아 모달로 보여 준다.
-- AI 는 '무엇을·어느 기간'(spec)만 고른다. 숫자는 모두 서버가 계산한다. AI 를 못 쓰면 규칙(rule_spec)으로 고른다.
+- AI 는 '무엇을·어느 기간·어떤 모양으로'(spec)만 고른다. 숫자는 모두 서버가 계산한다. AI 를 못 쓰면 규칙(rule_spec)으로 고른다.
+- v5.1 요청마다 형태가 바뀐다: 블록별 표현(views: 막대·선·도넛·표·숫자·목록), 크기, 배치(layout), 강조색(accent),
+  이전 기간 비교(compare), 분석 관점(focus). 모두 정해진 값 안에서만 고르고, 화면은 그 값으로 조립한다.
 - 대상은 항상 로그인한 본인이다. spec 에 사람을 넣는 자리가 없다. PJT 는 본인이 투입된 것만, 인건비·단가 금액은 내지 않는다.
 - 해설(insight)만 집계 숫자를 AI 로 보낸다. 'my AI 서버 조회 허용'을 켠 사람만, 일정·투두 제목은 빼고 보낸다.
   해설에 서버가 주지 않은 숫자가 있으면 그 줄은 버린다.
@@ -23,9 +25,19 @@ PERIODS = ("week", "last_week", "next_week", "month", "last_month", "quarter", "
 MAX_DAYS = 100
 DAILY_MAX = 14          # 이 일수까지는 날짜별, 넘으면 주별 막대
 
+# 주제별로 고를 수 있는 표현(첫 값이 기본). bar 막대 · line 추이 선 · donut 구성비 · table 표 · kpi 큰 숫자 · list 목록 · summary 요약+목록 · cards 카드
+VIEWS = {"attendance": ["bar", "line", "table", "kpi"], "leave": ["summary", "list", "table", "kpi"], "ot": ["summary", "bar", "list", "table", "kpi"],
+         "schedule": ["bar", "donut", "list", "table", "kpi"], "todo": ["summary", "donut", "list", "table", "kpi"],
+         "pjt": ["cards", "bar", "table", "kpi"], "expense": ["bar", "donut", "table", "kpi"]}
+SIZES = ("s", "m", "l")
+LAYOUTS = ("grid", "focus", "report", "compact")      # 바둑판 · 첫 블록 크게 · 보고서(한 줄씩) · 숫자 위주
+ACCENTS = ("green", "blue", "violet", "orange")
+NOW_TOPICS = ("todo", "pjt")                           # 기간과 무관하게 지금 기준(이전 기간 비교 없음)
+
 TOOL = {
     "name": "make_dashboard",
-    "description": "사용자 본인의 업무 데이터 대시보드에 넣을 주제와 기간을 고른다. 숫자는 서버가 계산하므로 넣지 않는다.",
+    "description": "사용자 본인의 업무 데이터 대시보드를 요청에 맞게 설계한다: 넣을 주제·기간과 함께 블록마다 표현·크기, 배치, 강조색, 이전 기간 비교, 분석 관점을 고른다. "
+                   "숫자는 서버가 계산하므로 넣지 않는다. 늘 같은 틀로 만들지 말고 요청의 목적(추이·구성비·비교·한눈에 요약·보고서)에 맞는 모양을 고를 것.",
     "input_schema": {
         "type": "object",
         "properties": {
@@ -35,6 +47,19 @@ TOOL = {
             "period": {"type": "string", "enum": list(PERIODS), "description": "말하지 않았으면 month. quarter 는 최근 3개월"},
             "from": {"type": "string", "description": "period 가 custom 일 때 시작일 YYYY-MM-DD"},
             "to": {"type": "string", "description": "period 가 custom 일 때 끝일 YYYY-MM-DD"},
+            "blocks": {"type": "array", "description": "보여 줄 순서대로 블록 설계(topics 와 같은 주제). 생략하면 기본 모양",
+                       "items": {"type": "object", "properties": {
+                           "topic": {"type": "string", "enum": list(TOPICS)},
+                           "view": {"type": "string", "enum": sorted({v for vs in VIEWS.values() for v in vs}),
+                                    "description": "attendance: bar·line(추이)·table·kpi / leave: summary·list·table·kpi / ot: summary·bar(날짜별)·list·table·kpi / "
+                                                   "schedule: bar(종류별)·donut(구성비)·list(다가오는 일정)·table·kpi / todo: summary·donut(상태 비율)·list·table·kpi / "
+                                                   "pjt: cards·bar(예산 소진율)·table·kpi / expense: bar(항목별)·donut(구성비)·table·kpi"},
+                           "size": {"type": "string", "enum": list(SIZES), "description": "s 작게 · m 보통 · l 한 줄 전체(가장 중요한 것)"}},
+                           "required": ["topic"]}},
+            "layout": {"type": "string", "enum": list(LAYOUTS), "description": "grid 바둑판(기본) · focus 첫 블록을 크게 · report 보고서처럼 한 줄씩 · compact 숫자 위주로 짧게"},
+            "accent": {"type": "string", "enum": list(ACCENTS), "description": "그래프 강조색. 말하지 않았으면 green"},
+            "compare": {"type": "boolean", "description": "지난 기간과 비교(증감)를 원하면 true"},
+            "focus": {"type": "string", "description": "AI 해설이 볼 분석 관점(40자 안팎, 사람 이름 없이). 예: 지각과 초과근무 패턴, 예산 소진 위험"},
         },
         "required": ["topics", "period"],
     },
@@ -78,7 +103,29 @@ def clean_spec(raw, today: str) -> dict:
     if period != "custom":
         a, b = period_range(period, today)
     title = re.sub(r"\s+", " ", str(raw.get("title") or "")).strip()[:40]
-    return {"title": title or default_title(topics, period), "topics": topics, "period": period, "from": a, "to": b}
+    blocks = clean_blocks(raw.get("blocks"), topics if isinstance(raw.get("topics"), list) and want else None)
+    topics = [x["topic"] for x in blocks]
+    layout = raw.get("layout") if raw.get("layout") in LAYOUTS else "grid"
+    accent = raw.get("accent") if raw.get("accent") in ACCENTS else "green"
+    focus = re.sub(r"\s+", " ", str(raw.get("focus") or "")).strip()[:60]
+    return {"title": title or default_title(topics, period), "topics": topics, "period": period, "from": a, "to": b,
+            "blocks": blocks, "layout": layout, "accent": accent, "compare": bool(raw.get("compare")), "focus": focus}
+
+
+def clean_blocks(raw, topics) -> list:
+    """블록 설계를 허용된 값으로. 주제 순서는 blocks → topics 순, 빠진 topics 는 뒤에 기본 모양으로 붙인다."""
+    out, seen = [], set()
+    for x in raw if isinstance(raw, list) else []:
+        t = x.get("topic") if isinstance(x, dict) else None
+        if t in TOPICS and t not in seen:
+            seen.add(t)
+            out.append({"topic": t, "view": x.get("view") if x.get("view") in VIEWS[t] else VIEWS[t][0],
+                        "size": x.get("size") if x.get("size") in SIZES else "m"})
+    for t in (topics if topics is not None else ([] if out else list(TOPICS))):
+        if t not in seen:
+            seen.add(t)
+            out.append({"topic": t, "view": VIEWS[t][0], "size": "m"})
+    return out[:len(TOPICS)]
 
 
 def default_title(topics, period) -> str:
@@ -86,15 +133,49 @@ def default_title(topics, period) -> str:
     return f"{when} {'업무' if len(topics) > 3 else '·'.join(TOPICS[t] for t in topics)} 현황"
 
 
+# v5.1 모양 말: 문장에 분명히 적힌 것은 AI 가 다르게 골라도 따른다(AI 가 없을 때도 요청에 따라 모양이 바뀐다).
+SHAPE = {"line": r"추이|흐름|트렌드|트랜드|변화|선\s*그래프|꺾은선", "donut": r"비율|비중|구성비?|도넛|파이|원\s*그래프|차지",
+         "table": r"표로|표\s*형태|테이블|엑셀처럼", "kpi": r"숫자만|숫자로만"}
+LAYOUT_WORDS = [("compact", r"한눈에|간단히|짧게|요약만|숫자만|숫자로만"), ("report", r"리포트|보고서|자세히|상세히"), ("focus", r"중점|위주로|집중|강조")]
+ACCENT_WORDS = [("blue", r"파란|파랑|푸른|블루"), ("violet", r"보라|퍼플"), ("orange", r"주황|오렌지"), ("green", r"초록|녹색|그린")]
+COMPARE = r"비교|대비|증감|늘었|줄었|보다\s*(많|적|늘|줄)|전\s*(주|월)\s*대비"
+
+
 def rule_spec(text: str) -> dict:
-    """문장에 분명히 적힌 주제·기간(없으면 키가 없다)."""
+    """문장에 분명히 적힌 주제·기간·모양(없으면 키가 없다)."""
     out = {}
     topics = [k for k, rx in RULES if re.search(rx, text, re.I)]
-    period = next((k for k, rx in WHEN if re.search(rx, text)), None)
+    base = text
+    if re.search(COMPARE, text):                      # "지난달과 비교"의 지난달은 비교 기준이지 볼 기간이 아니다
+        base = re.sub(r"(지난|저번|전)\s*(달|월|주)\s*(과|와|보다|대비|이랑|하고|랑)", " ", text)
+    period = next((k for k, rx in WHEN if re.search(rx, base)), None)
+    if period is None and base != text:
+        period = "week" if re.search(r"(지난|저번|전)\s*주", text) else "month"
     if topics:
         out["topics"] = topics
     if period:
         out["period"] = period
+    shape = next((v for v, rx in SHAPE.items() if re.search(rx, text)), None)
+    if shape:
+        out["shape"] = shape
+    if lay := next((k for k, rx in LAYOUT_WORDS if re.search(rx, text)), None):
+        out["layout"] = lay
+    if acc := next((k for k, rx in ACCENT_WORDS if re.search(rx, text)), None):
+        out["accent"] = acc
+    if re.search(COMPARE, text):
+        out["compare"] = True
+    return out
+
+
+def _shape_blocks(topics, blocks, shape) -> list:
+    """문장의 모양 말(추이·비율·표·숫자만)을 그 모양을 그릴 수 있는 블록에 입힌다."""
+    by = {b["topic"]: dict(b) for b in blocks or [] if isinstance(b, dict) and b.get("topic") in TOPICS}
+    out = []
+    for t in topics:
+        b = by.get(t) or {"topic": t}
+        if shape in VIEWS[t]:
+            b["view"] = shape
+        out.append(b)
     return out
 
 
@@ -108,6 +189,13 @@ def choose(text: str, picked, today: str) -> dict:
     if rule.get("period") and picked.get("period") != rule["period"]:
         picked["period"] = rule["period"]
         picked.pop("title", None)               # 제목에 다른 기간이 적혔을 수 있다
+    for k in ("layout", "accent", "compare"):
+        if k in rule:
+            picked[k] = rule[k]
+    if rule.get("shape"):
+        picked["blocks"] = _shape_blocks(picked.get("topics") or list(TOPICS), picked.get("blocks"), rule["shape"])
+    if picked.get("layout") == "focus" and isinstance(picked.get("blocks"), list) and picked["blocks"]:
+        picked["blocks"] = [{**picked["blocks"][0], "size": "l"}] + picked["blocks"][1:]
     return clean_spec(picked, today)
 
 
@@ -194,21 +282,65 @@ def _expense(ctx, user, a, b):
     return {"total": sum(by.values()), "count": len(rows), "by": out}
 
 
+def prev_range(spec: dict) -> tuple:
+    """비교할 바로 앞 기간: 달 단위는 앞 달(분기는 앞 3개월), 그 밖에는 같은 길이만큼 앞."""
+    a, b, p = spec["from"], spec["to"], spec["period"]
+    if p in ("month", "last_month"):
+        pa = add_days(a, -1)[:8] + "01"
+        return pa, add_days(a, -1)
+    if p == "quarter":
+        pa = add_days(add_days(add_days(a, -1)[:8] + "01", -1)[:8] + "01", -1)[:8] + "01"
+        return pa, add_days(a, -1)
+    n = 0
+    while add_days(a, n) < b:
+        n += 1
+    return add_days(a, -(n + 1)), add_days(a, -1)
+
+
+# 비교에 쓰는 숫자(이전 기간도 같은 함수로 계산)
+PREV_KEYS = {"attendance": ("hours", "ot_hours", "days", "late_days"), "leave": ("approved", "waiting"),
+             "ot": ("approved_hours", "waiting_hours", "count"), "schedule": ("count",), "expense": ("total", "count")}
+
+
+PREV_KO = {"hours": "실근무_시간", "ot_hours": "초과_시간", "days": "출근일", "late_days": "지각일", "approved": "승인", "waiting": "승인대기",
+           "approved_hours": "승인_시간", "waiting_hours": "대기_시간", "count": "건수", "total": "합계_원"}
+
+
 def build(ctx, user, raw) -> dict:
     today = ctx.clock.today()
     spec = clean_spec(raw, today)
-    a, b = spec["from"], spec["to"]
+    data = _collect(ctx, user, spec["topics"], spec["from"], spec["to"], today)
+    if spec["compare"]:
+        pa, pb = prev_range(spec)
+        old = _collect(ctx, user, [t for t in spec["topics"] if t in PREV_KEYS], pa, pb, today)
+        for t, v in old.items():
+            data[t]["prev"] = {"from": pa, "to": pb, **{k: v[k] for k in PREV_KEYS[t]}}
+        if "attendance" in old:                       # 첫 근태 기록 전 기간은 0시간이 아니라 '기록 없음'(앱 사용 전)
+            first = AR.first_day(att.user_punches(ctx, user["id"]))
+            if not first or pb < first:
+                data["attendance"]["prev"] = {"from": pa, "to": pb, "no_record": True}
+    return {"spec": spec, "today": today, "at": ctx.clock.now().isoformat(timespec="seconds"), "can_insight": bool(user.get("ai_share")),
+            "data": data}
+
+
+def _collect(ctx, user, topics, a, b, today) -> dict:
     make = {"attendance": lambda: _attendance(ctx, user, a, b, today), "leave": lambda: _leave(ctx, user, a, b, today), "ot": lambda: _ot(ctx, user, a, b),
             "schedule": lambda: _schedule(ctx, user, a, b, today), "todo": lambda: _todo(ctx, user, today), "pjt": lambda: _pjt(ctx, user, today),
             "expense": lambda: _expense(ctx, user, a, b)}
-    return {"spec": spec, "today": today, "at": ctx.clock.now().isoformat(timespec="seconds"), "can_insight": bool(user.get("ai_share")),
-            "data": {t: make[t]() for t in spec["topics"]}}
+    return {t: make[t]() for t in topics}
 
 
 # ---------- 해설 ----------
 def facts(d: dict) -> dict:
     """AI 로 보내는 값: 집계 숫자와 PJT 이름만. 일정·투두 제목, 연장 사유, 경비 가게 이름은 뺀다."""
     x, out = d["data"], {"기간": f"{d['spec']['from']}~{d['spec']['to']}", "오늘": d["today"]}
+    if d["spec"].get("focus"):
+        out["분석_관점"] = d["spec"]["focus"]
+    prev = {t: v["prev"] for t, v in x.items() if isinstance(v, dict) and v.get("prev")}
+    if prev:
+        p = next(iter(prev.values()))
+        out["이전기간"] = {"기간": f"{p['from']}~{p['to']}", **{TOPICS[t]: ("앱 사용 전이라 기록 없음(0시간 아님)" if pv.get("no_record") else {PREV_KO[k]: v for k, v in pv.items() if k in PREV_KO})
+                                                         for t, pv in prev.items()}}
     if v := x.get("attendance"):
         out["근태"] = {"실근무_시간": v["hours"], "초과_시간": v["ot_hours"], "출근일": v["days"], "지각일": v["late_days"],
                      ("일별" if v["unit"] == "day" else "주별(시작일)"): [{"날짜": r["d"], "시간": r["v"], **({"소정": r["goal"]} if r.get("goal") else {})} for r in v["bars"]]}
