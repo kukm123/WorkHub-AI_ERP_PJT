@@ -185,7 +185,7 @@ export function html(m) {
         <div class="small muted mt">${esc(c.name)}은(는) 해당 서버 API가 만들어지면 이 대화창에서 바로 사용할 수 있습니다.</div></div>`;
     case 'help':
       return `<div class="card" style="width:min(32rem,100%)"><div class="card-k">명령어</div><div class="col small">${CMDS.map(c2 => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><b style="min-width:4rem">${c2[0]}</b><span class="muted">${esc(c2[1])}${c2[2] ? '' : ' ' + chip('예정', 'warn')}</span></div>`).join('')}</div>
-        <div class="muted small mt">입력창에 / 를 치면 명령어가 나오고 Tab 으로 자동완성됩니다. 명령어 없이 말로 요청하면 AI가 이해해 명령을 제안하고, [실행]을 눌러야 처리됩니다. 근태·휴가와 무관한 질문은 웹을 검색해 원인 분석과 대응 방안을 알려 드립니다(한 사람당 하루 입력 200만·출력 100만 토큰, 둘 중 하나라도 모두 쓰면 일반 챗봇으로 전환).</div></div>`;
+        <div class="muted small mt">입력창에 / 를 치면 명령어가 나오고 Tab 으로 자동완성됩니다. 조회 명령(/근무 /PJT /재고 /경비 /대시보드, 인자 없는 /자동출퇴근)은 바로 보여 주고, 출퇴근은 위치를 확인한 뒤 기록합니다. 휴가·연장·자동 출퇴근 변경처럼 저장되는 명령은 제안 카드로 보여 주며 [실행]을 누르거나 '네'라고 답해야 처리됩니다. 말로 요청해도 AI가 이해해 조회하거나 같은 제안 카드를 띄웁니다. 근태·휴가와 무관한 질문은 웹을 검색해 답합니다(한 사람당 하루 입력 200만·출력 100만 토큰, 둘 중 하나라도 모두 쓰면 일반 챗봇으로 전환).</div></div>`;
     case 'dash': return dashCard(m);                      // 본인 맞춤 대시보드 [열기]
     case 'brief': return briefCard(c.data || {}, m.id);    // v4.83 오늘 안내(그날 첫 화면)
     case 'entry': return entryCard(m);                         // v4.96 일정·투두 등록 양식([입력][수정][취소])
@@ -220,7 +220,7 @@ function autoCard(m) {
     .map(e => `<button class="btn tiny" style="text-align:left" data-act="chat-chip" data-cmd="${esc(e.say)}" title="${esc('/자동출퇴근 ' + e.cmd)}">${esc(e.say)}</button>`).join('');
   const pushBtn = m.demo || c.push === 'unsupported' || c.push === 'denied' ? ''
     : `<button class="btn${c.push === 'on' ? '' : ' btn-p'}" data-act="auto-push" data-do="${c.push === 'on' ? 'off' : 'on'}" data-mid="${m.id}">${c.push === 'on' ? '이 기기 알림 끄기' : '이 기기 알림 켜기'}</button>`;
-  return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">자동 출퇴근</div>
+  return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">자동 출퇴근 · ${c.after ? '바꾼 설정' : '지금 설정'}</div>${c.after ? '' : '<div class="small muted">지금 적용 중인 자동 출퇴근 설정입니다.</div>'}
     <div class="col small" style="line-height:1.6">${(c.lines || []).map((l, i) => `<div${i ? '' : ' class="bold"'}>${esc(l)}</div>`).join('')}</div>${changed}
     <div class="small muted mt">${today}</div>
     <div class="small mt">${esc(PUSH_TXT[c.push] || '')}${c.devices ? ` · 알림 받는 기기 ${c.devices}대` : ''}</div>

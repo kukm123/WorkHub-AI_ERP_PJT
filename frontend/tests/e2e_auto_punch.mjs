@@ -62,6 +62,9 @@ try {
   // 2) 설정 저장(개인 절대 시각)
   await sendText('/자동출퇴근 켜기 출근=08:30~/10', 1500);
   c = await chat();
+  ok(c.includes('my AI 제안') && c.includes('아직 실행되지 않았습니다') && !c.includes('저장함'), '인자 있는 /자동출퇴근 → 바로 저장하지 않고 제안 카드(전 → 후)');
+  await sendText('네', 1500);
+  c = await chat();
   ok(c.includes('저장함') && c.includes('자동 출퇴근: 켜짐') && c.includes('출근 확인: 08:30~09:00 · 10분마다'), '/자동출퇴근 켜기 출근=08:30~/10 → 저장(전 → 후 표시)');
   await sendText('/자동출퇴근 출근=-30~0/7', 1200);
   ok((await chat()).includes('5~30분'), '잘못된 간격(7분)은 거절 + 이유 안내');

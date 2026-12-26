@@ -32,6 +32,7 @@ const clickIf = async sel => { if (await ev(`!!document.querySelector(${JSON.str
 // 설정 > 관리: 묶음(adm-grp) → 묶음 안 화면(adm-tab). 묶음에 화면이 하나면 화면 탭은 없다
 const admTab = async id => { await click(`[data-act="adm-grp"][data-leaves~="${id}"]`); await clickIf(`[data-act="adm-tab"][data-id="${id}"]`); };
 const type = async (v) => { await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true}));})()`); };
+const go = async () => { await type('네'); await enter(); await sleep(300); };   // v5.2 저장 슬래시는 제안 카드 → '네'
 const enter = async () => { await ev(`document.getElementById('inp').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))`); await sleep(900); };
 // 탭에는 긴 이름(.t-long)과 휴대폰용 짧은 이름(.t-short)이 함께 들어 있어 긴 이름만 읽는다
 const tabs = () => ev(`[...document.querySelectorAll('#nav .tab')].map(b=>(b.querySelector('.t-long')?.textContent || b.textContent).trim())`);
@@ -94,8 +95,12 @@ await click('[data-act="chat-ask"][data-do="yes"]');
 t = await text(); ok(t.includes('직퇴근하셨습니다') && t.includes('관리자 확인 대기') && t.includes('오늘 근태 요약'), '직퇴근 기록 → 확인대기 안내 + 오늘 근태 요약 카드');
 // 연차·반차·연장
 await type('/연차 12/24'); await enter();
+t = await text(); ok(t.includes('my AI 제안') && t.includes('12/24(목) 연차 1일 신청') && !(await ev(`document.querySelector('.m-right').innerText`)).includes('12/24(목) 연차'), '/연차 12/24 → 저장 전 제안 카드');
+await go();
 t = await text(); ok(t.includes('휴가 신청') && t.includes('연차') && t.includes('12/24(목)') && t.includes('승인 대기'), '/연차 12/24 → 휴가 신청(승인 대기) 카드');
 await type('/오전반차 12/28 보상'); await enter();
+ok((await text()).includes('12/28(월) 보상휴가 오전반차 0.5일 신청'), '반차 제안 제목은 0.5일');
+await go();
 t = await text(); ok(t.includes('12/28(월) 보상휴가 오전반차 (4시간)'), '/오전반차 12/28 보상 → 보상휴가 오전반차');
 await type('/반차 12/30'); await enter();
 ok((await text()).includes('반차는 오전·오후를 알려 주세요'), '/반차 는 오전·오후를 묻는다');
@@ -105,16 +110,19 @@ await type('/연차 내일'); await enter();                  // 2026-11-28 은 
 ok((await text()).includes('⚠ 휴일(주말·공휴일)에는 휴가를 등록할 수 없습니다'), '주말에는 휴가 등록 불가(서버 안내)');
 await type('/연차 12/24'); await enter();
 ok((await text()).includes('이미 휴가가 등록되어 있습니다'), '같은 날 중복 휴가는 서버 메시지 안내');
-await type('/연장 2'); await enter();
+await type('/연장 2'); await enter(); await go();
 t = await text(); ok(t.includes('연장근무 신청') && t.includes('19:00~21:00') && t.includes('승인 대기'), '/연장 2 → 퇴근 시각(19:00)부터 2시간 신청');
-await type('/연장 12/2 4시간'); await enter();
+await type('/연장 12/2 4시간'); await enter(); await go();
 t = await text(); ok(t.includes('12/2(수) 19:00~23:00'), '/연장 12/2 4시간 → 날짜·시간을 구분해 해석(12/2 19:00~23:00)');
-await type('/연장 11월29일 2시간'); await enter();
+await type('/연장 11월29일 2시간'); await enter(); await go();
 t = await text(); ok(t.includes('11/29(일) 19:00~21:00'), '/연장 11월29일 2시간 → 11/29 19:00~21:00 (예전에는 오늘 18:00~23:59 로 잘못 해석)');
-await type('/연장 12/3 18:00~21:00'); await enter();
+await type('/연장 12/3 18:00~21:00'); await enter(); await go();
 t = await text(); ok(t.includes('12/3(목) 18:00~21:00'), '/연장 12/3 18:00~21:00 → 시간 범위 그대로');
-await type('/연장 2시간 밥'); await enter();
-t = await text(); ok(t.includes("'밥' 은(는) 이해하지 못했습니다") && t.includes('사용법: /연장'), '알 수 없는 말이 섞이면 추측하지 않고 사용법 안내');
+await type('/연장 12/4 2시간 야간 배포'); await enter();
+t = await text(); ok(t.includes('사유: 야간 배포') && t.includes('사유 야간 배포'), "시간 뒤에 남은 글은 '사유' 없이도 사유(/연장 12/4 2시간 야간 배포)");
+await click('[data-act="chat-prop"][data-do="cancel"]');
+await type('/연장 밥'); await enter();
+t = await text(); ok(t.includes("'밥' 은(는) 이해하지 못했습니다") && t.includes('사용법: /연장'), '시간이 없으면 추측하지 않고 사용법 안내');
 ok((await ev(`document.querySelector('.m-right').innerText`)).includes('연장 19:00~21:00'), '우측 패널 신청 내역 갱신');
 // 경비: 날짜 없는 한 줄은 담지 않고 형식을 안내(다음 말이 형식에 안 맞으면 대기는 풀린다)
 await type('/경비 12500 식대'); await enter();

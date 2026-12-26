@@ -1,0 +1,487 @@
+"""my AI 답 정리(v5.2): 모델이 남긴 계획 문구·도구 이름·프롬프트 구역 이름·영어 문장을 거르고,
+날짜는 서버가 계산한 상대 기간(app.domain.relweek)으로 바로잡고, 조회 결과로 짧은 한국어 답을 만든다.
+저장은 하지 않는다(조회와 제안만). bot_service._system_rounds 가 쓴다.
+"""
+import re
+
+from app.domain import relweek as RW
+from app.domain.dates import add_days, is_date
+
+# ---------- 계획 문구 ----------
+# 예: [schedule 조회 필요: 2026-12-27 ~ 2026-12-27] · [lookup_stock 호출 필요 — 전체 재고 현황 조회] · [todo 조회 필요]
+PLAN = re.compile(r"\[[^\[\]\n]{0,200}?(?:조회|호출)\s*(?:이\s*)?필요[^\[\]\n]{0,200}\]")
+TOOL_NAMES = ("lookup_my_info", "lookup_stock", "lookup_pjt", "propose_entry", "propose_command", "make_dashboard", "route_general", "tool_choice", "tool_use", "tool_result")
+SECTIONS = ("현재 정보", "의도 판단", "할 수 있는 일", "할 수 없는 일", "일정·투두 등록", "my AI 에서 아직 처리하지 않는 일", "이번 턴", "이번 턴: 웹 검색 없음", "상대 날짜", "날짜표", "날짜 표", "상대 기간", "규칙", "답변 규칙", "답 규칙", "제안 규칙", "출력", "말투", "주의")
+_SECTION = re.compile(r"\[(?:" + "|".join(map(re.escape, SECTIONS)) + r")\]\s*(?:에\s*따르면|을\s*보면|를\s*보면|기준으로|에는|에 있는|에서|으로|의|에|을|를|로)?\s*,?\s*")
+_TOOL = re.compile(r"`?\b(?:" + "|".join(TOOL_NAMES) + r")\b`?(?:\s*\([^)\n]{0,80}\))?(?:\s*(?:도구|tool))?\s*(?:을|를|로|으로|에서|이|가|은|는)?\s*(?:호출|사용|조회)?(?:해서|하여|하고|해|합니다|했습니다|할게요|하겠습니다)?", re.I)
+TOPICS = ("punches", "week", "leave", "ot", "schedule", "todo", "expense")
+_TOPIC_KO = {"출퇴근": "punches", "출근": "punches", "퇴근": "punches", "근태": "punches", "주간": "week", "근무": "week", "지각": "week",
+             "휴가": "leave", "연차": "leave", "연장": "ot", "일정": "schedule", "캘린더": "schedule", "투두": "todo", "할 ?일": "todo", "경비": "expense"}
+# 조회를 미루는 말("조회해 드릴게요", "근태 탭을 보세요") — 조회 뒤에 이렇게 답하면 서버가 결과로 답을 만든다.
+BLOCKED = re.compile(r"조회해\s*드릴(?:게요|까요)|조회하겠습니다|확인해\s*드릴(?:게요|까요)|확인하겠습니다|찾아\s*드릴게요|살펴보겠습니다|잠시만\s*기다려|"
+                     r"(?:근태|캘린더|투두|경비|재고|PJT|일정)\s*(?:탭|화면|메뉴)(?:을|를|에서)?\s*(?:확인|보|열어)")
+
+
+def plans(text: str) -> list:
+    return PLAN.findall(text or "")
+
+
+def _english(line: str) -> bool:
+    letters = [c for c in line if c.isalpha()]
+    if len(letters) < 8:
+        return False
+    latin = sum(1 for c in letters if c.isascii())
+    return latin / len(letters) > 0.6 and len(re.findall(r"[A-Za-z]{2,}", line)) >= 3
+
+
+def scrub(text: str) -> str:
+    """계획 문구·도구 이름·구역 이름·영어 계획 문장을 지운 답."""
+    t = PLAN.sub("", text or "")
+    t = _SECTION.sub("", t)
+    t = _TOOL.sub("", t)
+    lines = [ln for ln in t.split("\n") if not _english(ln)]
+    t = "\n".join(re.sub(r"[ \t]{2,}", " ", ln).rstrip() for ln in lines)
+    t = re.sub(r"\n{3,}", "\n\n", t).strip()
+    return "" if re.fullmatch(r"[\s.,:;·—\-()\[\]]*", t) else t
+
+
+def blocked(text: str) -> bool:
+    t = (text or "").strip()
+    return not t or bool(BLOCKED.search(t)) or bool(PLAN.search(t))
+
+
+# ---------- 날짜 ----------
+_REL_RX = [rx for _, rx in RW._WEEK] + [r"지난\s*달|저번\s*달|전월", r"다음\s*달|담달", r"이번\s*달|이달|금월",
+                                       r"그저께|그제", r"어제", r"오늘|금일", r"내일", r"모레"]
+_NUMERIC = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일?|(?<![\d:])\d{1,2}\s*/\s*\d{1,2}(?![\d:])|"
+                      r"(?:^|(?<=\s))(?<!연차 )(?<!휴가 )(?<!반차 )\d{1,2}\s*일(?=\s|$|[에은는이부까,])(?!\s*(?:간|치|차|동안|만|씩))")
+
+
+def numeric_date(text: str) -> bool:
+    return bool(_NUMERIC.search(text or ""))
+
+
+def rel_count(text: str) -> int:
+    return sum(1 for rx in _REL_RX if re.search(rx, text or ""))
+
+
+def want(text: str, today: str):
+    """문장이 상대 기간 하나만 말했고 숫자 날짜는 없을 때 그 기간(from, to). 아니면 None(모델 값을 존중)."""
+    if not text or numeric_date(text) or rel_count(text) != 1:
+        return None
+    return RW.text_range(text, today)
+
+
+def md(d: str) -> str:
+    return f"{int(d[5:7])}월 {int(d[8:10])}일"
+
+
+def _day_rx(d: str) -> str:
+    m, dd = int(d[5:7]), int(d[8:10])
+    return (rf"{d}(?:\([월화수목금토일]\))?|(?<!\d){m}\s*월\s*{dd}\s*일(?:\s*\([월화수목금토일]\))?|"
+            rf"(?<![\d/]){m}/{dd}(?![\d/])(?:\s*\([월화수목금토일]\))?")
+
+
+def _like(s: str, right: str) -> str:
+    """s 와 같은 표기로 right 를 적는다."""
+    suf = f"({RW.DOW_KO[RW.dow_of(right)]})" if "(" in s else ""
+    gap = " " if suf and " (" in s else ""
+    if re.match(r"\d{4}-", s):
+        return right + suf
+    if "월" in s:
+        return f"{int(right[5:7])}월 {int(right[8:10])}일" + gap + suf
+    return f"{int(right[5:7])}/{int(right[8:10])}" + gap + suf
+
+
+def swap_dates(text: str, swaps) -> str:
+    """잘못 말한 날짜 → 서버 계산 날짜(같은 표기로). 한 번에 치환해 서로 바뀌는 경우에도 꼬이지 않게 한다."""
+    t = text or ""
+    seen = {}
+    for w, r in swaps or []:
+        if is_date(w or "") and is_date(r or "") and w != r and w not in seen:
+            seen[w] = r
+    if not seen:
+        return t
+    by_md = {(int(w[5:7]), int(w[8:10])): w for w in seen}
+
+    def rep(mt):
+        s = mt.group(0)
+        if re.match(r"\d{4}-", s):
+            w = s[:10]
+        else:
+            n = re.findall(r"\d+", s)
+            w = by_md.get((int(n[0]), int(n[1])))
+        r = seen.get(w)
+        return _like(s, r) if r else s
+    return re.sub("|".join(f"(?:{_day_rx(w)})" for w in seen), rep, t)
+
+
+_PAIR = re.compile(r"(\d{4}-\d{2}-\d{2})(?:\([월화수목금토일]\))?\s*~\s*(\d{4}-\d{2}-\d{2})(?:\([월화수목금토일]\))?|"
+                   r"(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*\([월화수목금토일]\))?\s*~\s*(?:(\d{1,2})\s*월\s*)?(\d{1,2})\s*일(?:\s*\([월화수목금토일]\))?|"
+                   r"(?<![\d/])(\d{1,2})/(\d{1,2})(?:\s*\([월화수목금토일]\))?\s*~\s*(\d{1,2})/(\d{1,2})(?![\d/])(?:\s*\([월화수목금토일]\))?")
+
+
+def _near(today: str, m: int, d: int):
+    y = int(today[:4])
+    best = None
+    for yy in (y - 1, y, y + 1):
+        s = f"{yy:04d}-{m:02d}-{d:02d}"
+        if is_date(s):
+            gap = abs((int(s[:4]) * 372 + int(s[5:7]) * 31 + int(s[8:10])) - (y * 372 + int(today[5:7]) * 31 + int(today[8:10])))
+            if best is None or gap < best[0]:
+                best = (gap, s)
+    return best[1] if best else None
+
+
+def fix_ranges(text: str, rng, today: str) -> str:
+    """답 속 날짜 범위가 문장의 상대 기간(여러 날)과 다르면 서버 계산으로 고친다."""
+    if not rng or rng[0] == rng[1]:
+        return text
+    a, b = rng
+
+    def rep(mt):
+        g = mt.groups()
+        if g[0]:
+            return mt.group(0) if (g[0], g[1]) == (a, b) else f"{a}~{b}"
+        if g[2]:
+            x = _near(today, int(g[2]), int(g[3]))
+            y = _near(today, int(g[4] or g[2]), int(g[5]))
+            if (x, y) == (a, b):
+                return mt.group(0)
+            return f"{md(a)} ~ {md(b)}"
+        x, y = _near(today, int(g[6]), int(g[7])), _near(today, int(g[8]), int(g[9]))
+        if (x, y) == (a, b):
+            return mt.group(0)
+        return f"{int(a[5:7])}/{int(a[8:10])}~{int(b[5:7])}/{int(b[8:10])}"
+    return _PAIR.sub(rep, text)
+
+
+# ---------- 도구 인자 보정 ----------
+def fix_lookup(inp: dict, said: str, today: str):
+    """lookup_my_info from/to 를 문장의 상대 기간으로. (새 입력, [(틀린, 맞는)])"""
+    inp = dict(inp or {})
+    rng = want(said, today)
+    if not rng or inp.get("topic") == "todo":
+        return inp, []
+    a, b = str(inp.get("from") or ""), str(inp.get("to") or inp.get("from") or "")
+    if (a, b) == rng:
+        return inp, []
+    inp["from"], inp["to"] = rng
+    return inp, [(a, rng[0]), (b, rng[1])] if is_date(a) and is_date(b) else []
+
+
+def fix_entry(inp: dict, said: str, today: str):
+    inp = dict(inp or {})
+    rng = want(said, today)
+    if not rng or rng[0] != rng[1]:
+        return inp, []
+    d, old = rng[0], str(inp.get("date") or "")
+    if old == d:
+        return inp, []
+    inp["date"] = d
+    if inp.get("end_date") and str(inp["end_date"]) < d:
+        inp.pop("end_date")
+    return inp, [(old, d)] if is_date(old) else []
+
+
+LEAVE_CMDS = ("/연차", "/오전반차", "/오후반차", "/보상휴가")
+HALF_CMDS = ("/오전반차", "/오후반차")
+_ARG_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|(?<![\d:])\d{1,2}/\d{1,2}(?![\d:])|오늘|내일|모레|어제")
+
+
+def _arg_day(tok: str, today: str):
+    if is_date(tok):
+        return tok
+    if "/" in tok:
+        m, d = tok.split("/")
+        return _near(today, int(m), int(d))
+    return add_days(today, {"오늘": 0, "내일": 1, "모레": 2, "어제": -1}[tok])
+
+
+def _ot_reason(args: str) -> str:
+    """/연장 인자: 날짜·시간 뒤에 남은 글이 있는데 '사유'가 없으면 앞에 '사유'를 붙인다."""
+    if not args or "사유" in args:
+        return args
+    m = re.match(r"^\s*((?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|오늘|어제|내일|그제)\s+)?"
+                 r"(\d{1,2}:\d{2}\s*~\s*\d{1,2}:\d{2}|\d+(?:\.\d+)?\s*시간(?:\s*\d+\s*분)?|\d+\s*분|\d+(?:\.\d+)?)(?=\s|$)\s*(.*)$", args)
+    if not m or not m.group(3).strip():
+        return args
+    return f"{(m.group(1) or '')}{m.group(2)} 사유 {m.group(3).strip()}".strip()
+
+
+def _half_text(t: str) -> str:
+    """반차 문구의 일수를 0.5일로."""
+    t = re.sub(r"(반차[^\n.]{0,12}?)(?<![\d.월/])1\s*일(?!\s*\()", r"\g<1>0.5일", t or "")
+    t = re.sub(r"(?<![\d.월/\s])\s?1\s*일\s*(차감|사용|신청)", r" 0.5일 \1", t)
+    return t
+
+
+def fix_command(inp: dict, said: str, today: str):
+    """propose_command 인자: 휴가·연장 날짜를 문장의 상대 날짜로, 반차 일수 0.5일, 연장 사유 형식. (새 입력, swaps)"""
+    inp = dict(inp or {})
+    cmd = str(inp.get("command") or "").strip()
+    args, summary, swaps = str(inp.get("args") or "").strip(), str(inp.get("summary") or ""), []
+    if cmd in LEAVE_CMDS + ("/연장",):
+        rng = want(said, today)
+        toks = _ARG_DATE.findall(args)
+        if rng and rng[0] == rng[1] and len(toks) <= 1:
+            d = rng[0]
+            if not toks:
+                args = f"{d} {args}".strip()
+            else:
+                old = _arg_day(toks[0], today)
+                if old != d:
+                    args = args.replace(toks[0], d, 1)
+                    if old:
+                        swaps.append((old, d))
+            if swaps:
+                summary = swap_dates(summary, swaps)
+            if d not in summary and md(d) not in summary and not re.search(r"\d", summary.split(" ")[0] if summary else ""):
+                summary = f"{md(d)} {summary}".strip()
+    if cmd == "/연장":
+        args = _ot_reason(args)
+    if cmd in HALF_CMDS:
+        summary = _half_text(summary)
+        if "0.5일" not in summary:
+            summary = (summary + " (0.5일)").strip()
+    inp["args"], inp["summary"] = args, summary
+    return inp, swaps
+
+
+def fix_reply(text: str, said: str, today: str, swaps=(), half: bool = False) -> str:
+    t = swap_dates(text, swaps)
+    t = fix_ranges(t, want(said, today), today)
+    if half:
+        t = _half_text(t)
+    return t
+
+
+# ---------- 계획 문구 → 조회 ----------
+def _range_of(s: str, said: str, today: str):
+    iso = re.findall(r"\d{4}-\d{2}-\d{2}", s)
+    if iso:
+        return iso[0], iso[-1]
+    r = RW.text_range(s, today)
+    if r:
+        return r
+    return want(said, today) or RW.text_range(said, today)
+
+
+def _q(s: str) -> str:
+    m = re.search(r"q\s*[=:]\s*([^\]\n,;—]+)", s)
+    return m.group(1).strip() if m else ""
+
+
+def plan_call(found: list, said: str, today: str):
+    """읽을 수 있는 계획 문구 → 도구 호출({name, input}). 등록·제안 계획은 None(모델에 다시 맡긴다)."""
+    for s in found:
+        body = s.strip("[]")
+        head = re.split(r"[\s:—\-(]", body.strip(), maxsplit=1)[0].strip()
+        if head in ("propose_entry", "propose_command", "make_dashboard", "route_general"):
+            continue                                   # 등록·제안 계획은 서버가 대신하지 않는다(모델에 다시 맡김)
+        if head == "lookup_stock" or (head not in TOOL_NAMES and re.search(r"재고|품목", body)):
+            return {"name": "lookup_stock", "input": {"q": _q(body)}}
+        if head == "lookup_pjt" or (head not in TOOL_NAMES and re.search(r"PJT|프로젝트", body, re.I)):
+            return {"name": "lookup_pjt", "input": {"q": _q(body)}}
+        topic = head if head in TOPICS else None
+        if head == "lookup_my_info" or topic is None:
+            for k, v in _TOPIC_KO.items():
+                if re.search(k, body):
+                    topic = v
+                    break
+            m = re.search(r"topic\s*[=:]\s*(\w+)", body)
+            if m and m.group(1) in TOPICS:
+                topic = m.group(1)
+            if topic is None and head == "lookup_my_info":
+                topic = guess_topic(said)
+        if topic:
+            inp = {"topic": topic}
+            if topic != "todo":
+                r = _range_of(body, said, today)
+                if r:
+                    inp["from"], inp["to"] = r
+            return {"name": "lookup_my_info", "input": inp}
+    return None
+
+
+REGISTER = re.compile(r"등록|잡아|추가|넣어|만들어|신청|올려|예약|기록해|입력해|찍어")
+
+
+def guess_topic(said: str):
+    s = said or ""
+    for rx, topic in ((r"경비|지출|영수증", "expense"), (r"할\s*일|투두|todo", "todo"), (r"일정|캘린더|스케줄|미팅|회의", "schedule"),
+                      (r"연장", "ot"), (r"지각|조퇴|근무\s*시간|주간|몇\s*시간\s*일했", "week"), (r"휴가|연차|반차|보상", "leave"),
+                      (r"출근|퇴근|외근|근태|기록", "punches")):
+        if re.search(rx, s, re.I):
+            return topic
+    return None
+
+
+def guess(said: str, today: str):
+    """마지막 수단: 사용자 문장에 맞는 조회(등록·신청 문장은 조회로 바꾸지 않는다)."""
+    s = said or ""
+    if REGISTER.search(s):
+        return None
+    if re.search(r"재고|품목|몇\s*개\s*남", s):
+        m = re.search(r"(.+?)\s*(?:재고|몇\s*개|남았|남은)", s)
+        q = (m.group(1).strip() if m else "")
+        q = "" if re.fullmatch(r"(전체|모든|우리|회사)?\s*", q) else q
+        return {"name": "lookup_stock", "input": {"q": q[:40]}}
+    if re.search(r"PJT|프로젝트", s, re.I):
+        return {"name": "lookup_pjt", "input": {}}
+    topic = guess_topic(s)
+    if not topic:
+        return None
+    inp = {"topic": topic}
+    if topic != "todo":
+        r = want(s, today) or RW.text_range(s, today)
+        if not r and topic in ("week", "schedule"):
+            r = RW.week_range(today, 0)
+        if not r and topic in ("expense", "ot", "leave"):
+            r = RW._month(today, 0)
+        if r:
+            inp["from"], inp["to"] = r
+    return {"name": "lookup_my_info", "input": inp}
+
+
+# ---------- 조회 결과 → 답 ----------
+def _short(d: str) -> str:
+    s = str(d or "")
+    return f"{int(s[5:7])}/{int(s[8:10])}{s[10:]}" if len(s) >= 10 and s[4] == "-" else s
+
+
+def _span(out: dict) -> str:
+    a, b = out.get("from"), out.get("to")
+    if not a:
+        return ""
+    return _short(a) if a == b else f"{_short(a)}~{_short(b)}"
+
+
+def _lines(rows, n=8) -> str:
+    rows = [r for r in rows if r]
+    more = f"\n외 {len(rows) - n}건" if len(rows) > n else ""
+    return "\n".join("· " + r for r in rows[:n]) + more
+
+
+def _hm(m) -> str:
+    m = int(m or 0)
+    return f"{m // 60}시간 {m % 60}분" if m % 60 else f"{m // 60}시간"
+
+
+def answer(reads: list, said: str = "") -> str:
+    """조회 결과로 짧게 답한다. 비었으면 '없습니다'."""
+    parts = []
+    for name, out in reads:
+        if not isinstance(out, dict):
+            continue
+        if out.get("error"):
+            parts.append(str(out["error"]))
+            continue
+        if name == "lookup_stock":
+            parts.append(_stock(out))
+        elif name == "lookup_pjt":
+            parts.append(_pjt(out))
+        elif name == "lookup_my_info":
+            parts.append(_mine(out, said))
+    parts = [p for p in parts if p]
+    return "\n\n".join(dict.fromkeys(parts)) or "조회 결과가 없습니다."
+
+
+def _stock(o):
+    if o.get("q"):
+        it = o.get("item")
+        if it:
+            return f"{it['name']} 재고 {it['qty']}{it.get('unit') or ''}입니다." + (" (안전 재고 미만)" if it.get("low") else "")
+        sim = o.get("similar") or []
+        if sim:
+            return f"'{o['q']}'와 같은 품목은 없고 비슷한 품목이 있습니다.\n" + _lines([f"{s['name']} {s['qty']}{s.get('unit') or ''}" for s in sim])
+        return o.get("note") or f"'{o['q']}' 품목이 없습니다."
+    if not o.get("count"):
+        return o.get("note") or "등록된 재고가 없습니다."
+    head = f"재고 품목 {o['count']}개" + (f"(부족 {o['low']}개)" if o.get("low") else "") + "입니다."
+    return head + "\n" + _lines([f"{r['name']} {r['qty']}{r.get('unit') or ''}" + (" ⚠부족" if r.get("low") else "") for r in o.get("items") or []], 10)
+
+
+def _pjt(o):
+    if not o.get("count"):
+        return o.get("note") or "참여 중인 프로젝트가 없습니다."
+    head = f"볼 수 있는 프로젝트 {o['count']}개(진행 {o.get('open', 0)}, 종료 {o.get('closed', 0)})입니다."
+    rows = [f"{p['code']} {p['name']} · {p.get('phase') or ''} · 예산 {p.get('budget_used_pct', 0)}%"
+            + (f" · 내 할일 {p['my_open_tasks']}" if p.get("my_open_tasks") else "") for p in o.get("projects") or []]
+    return head + "\n" + _lines(rows)
+
+
+def _mine(o, said):
+    topic, span = o.get("topic"), _span(o)
+    pre = f"{span} " if span else ""
+    items = o.get("items")
+    local = isinstance(items, list) and topic in ("week", "punches", "leave", "ot")
+    if topic == "punches" and not local:
+        rec = o.get("records") or []
+        if not rec:
+            return f"{pre}출퇴근 기록이 없습니다."
+        return f"{pre}출퇴근 기록 {len(rec)}건입니다.\n" + _lines([f"{_short(r['date'])} {r['time']} {r['kind']}" + (f" · {r['place']}" if r.get("place") else "") for r in rec])
+    if topic in ("week", "punches") and local:
+        if not items:
+            return f"{pre}근무 기록이 없습니다."
+        if re.search(r"지각", said or ""):
+            late = [x for x in items if x.get("late_min")]
+            return (f"{pre}지각 {len(late)}일(합계 {sum(int(x['late_min']) for x in late)}분)입니다." if late else f"{pre}지각이 없습니다.") + \
+                ("\n" + _lines([f"{_short(x['date'])} {x['late_min']}분" for x in late]) if late else "")
+        total = sum(int(x.get("work_min") or 0) for x in items)
+        return f"{pre}실근무 {_hm(total)}입니다.\n" + _lines([f"{_short(x['date'])} {x.get('in') or '-'}~{x.get('out') or '-'}" for x in items if x.get("in") or x.get("out")])
+    if topic == "week":
+        weeks = o.get("weeks") or []
+        if not weeks:
+            return f"{pre}근무 기록이 없습니다."
+        out = []
+        late_q = bool(re.search(r"지각", said or ""))
+        for w in weeks:
+            if w.get("no_record"):
+                out.append(f"{w['week']} 근무 기록이 없습니다(앱 사용 전).")
+                continue
+            days = w.get("days") or []
+            if late_q:
+                late = [d for d in days if d.get("late_min")]
+                if late:
+                    out.append(f"{pre}지각 {len(late)}일(합계 {sum(int(d['late_min']) for d in late)}분)입니다.\n" + _lines([f"{_short(d['day'])} {d['late_min']}분" for d in late]))
+                else:
+                    out.append(f"{pre}지각이 없습니다.")
+                continue
+            line = f"{pre}실근무 {w['worked']} / 소정 {w['scheduled']}" + (f", 초과 {w['overtime']}" if not str(w.get("overtime", "")).startswith("0.0h") else "")
+            line += f", 지각 {w.get('late_days', 0)}일" if w.get("late_days") else ""
+            out.append(line + "입니다.")
+        return "\n".join(out)
+    if topic == "leave":
+        bal = o.get("balance") or {}
+        left = o.get("annual_left_days", bal.get("annual_left"))
+        comp = o.get("comp_left_hours", bal.get("comp_balance"))
+        head = "연차 잔여 " + (f"{left}일" if left is not None else "확인 불가") + (f", 보상휴가 {comp}시간" if comp is not None else "") + "입니다."
+        rows = o.get("leaves") if not local else items
+        if rows:
+            head += f"\n{pre}휴가 {len(rows)}건\n" + _lines([f"{_short(r['date'])} {r.get('type') or ''}{(' ' + r['half']) if r.get('half') else ''} · {r.get('status') or ''}" for r in rows])
+        elif span:
+            head += f"\n{pre}휴가 신청 내역은 없습니다."
+        return head
+    if topic == "ot":
+        rows = o.get("requests") if not local else items
+        if not rows:
+            return f"{pre}연장근무 신청 내역이 없습니다."
+        return f"{pre}연장근무 신청 {len(rows)}건입니다.\n" + _lines([f"{_short(r['date'])} {r.get('time') or ''} · {r.get('status') or ''}" + (f" · {r['reason']}" if r.get("reason") else "") for r in rows])
+    if topic == "schedule":
+        rows = items or []
+        if not rows:
+            return f"{pre}일정이 없습니다."
+        return f"{pre}일정 {len(rows)}건입니다.\n" + _lines([f"{_short(r.get('date'))} " + ("종일" if r.get("all_day") or r.get("allDay") else (r.get("time") or "")) + f" {r.get('title') or ''}" for r in rows])
+    if topic == "todo":
+        rows = [t for t in items or [] if not t.get("done")]
+        if not rows:
+            return "남은 할 일이 없습니다."
+        return f"남은 할 일 {len(rows)}개입니다.\n" + _lines([f"{t.get('title') or ''}" + (f" (기한 {_short(t['due'])})" if t.get("due") else "") for t in rows])
+    if topic == "expense":
+        rows = items or []
+        if not rows:
+            return f"{pre}경비 내역이 없습니다."
+        tot = sum(int(float(r.get("amount") or r.get("amt") or 0)) for r in rows)
+        return f"{pre}경비 {len(rows)}건, 합계 {tot:,}원입니다.\n" + _lines([f"{_short(r.get('date'))} {r.get('label') or ''} {int(float(r.get('amount') or r.get('amt') or 0)):,}원" for r in rows])
+    return ""

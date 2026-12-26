@@ -33,6 +33,8 @@ const say = async (v, wait = 1800) => {
   await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`);
   await sleep(wait);
 };
+/** v5.2 저장되는 슬래시(/연차·/연장 등)는 제안 카드를 먼저 띄운다: 보내고 '네'로 확인 */
+const sayGo = async (v, wait = 1800) => { await say(v, wait); await say('네', wait); };
 const cards = `[...document.querySelectorAll('#m-chat .card')].filter(c => c.querySelector('.card-k')?.textContent.includes('휴가 신청'))`;
 const lastCard = () => ev(`(${cards}).pop()?.innerText || ''`);
 const chatText = () => ev(`document.getElementById('m-chat')?.innerText || ''`);
@@ -47,6 +49,8 @@ try {
 
   // 1) 여러 날 복합: 12/2(수) 오후반차 ~ 12/3·12/4 종일 ~ 12/7(월) 오전반차 (주말 12/5·12/6 빠짐) = 연차 3일
   await say('/연차 12/2 오후 ~ 12/7 오전');
+  ok((await chatText()).includes('my AI 제안') && !(await api('/leaves')).some(l => l.date === '2026-12-03'), '/연차 → 바로 저장하지 않고 제안 카드');
+  await say('네');
   let t = await lastCard();
   ok(t.includes('12/2(수) 오후반차 ~ 12/7(월) 오전반차 연차 4일간 (3일)'), '여러 날 복합 신청 요약: ' + t.split('\n')[1]);
   ok(t.includes('12/3(목) 종일') && t.includes('12/4(금) 종일') && !t.includes('12/5'), '날짜별 내역(주말 제외)');
@@ -55,7 +59,7 @@ try {
   await shot('leave-multi');
 
   // 2) 보상휴가 30분 단위
-  await say('/보상휴가 12/9 1.5시간 늦게출근');
+  await sayGo('/보상휴가 12/9 1.5시간 늦게출근');
   t = await lastCard();
   ok(t.includes('12/9(수) 보상휴가 1.5시간(출근 늦춤)') && t.includes('이번 신청 1.5시간'), '보상휴가 1.5시간(출근 늦춤) · 시간 단위 잔여');
   await say('/보상휴가 12/10 1.2시간');

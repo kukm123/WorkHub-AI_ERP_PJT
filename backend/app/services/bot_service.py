@@ -21,6 +21,7 @@ from app.errors import bad_request
 from app.services import analysis_service
 from app.services import attendance_service as att
 from app.services import leave_ot_service as lv
+from app.services import chat_guard as CG
 from app.services import chat_lookup, entry_service, my_info
 
 GENERAL_MAX_TOKENS = 2500
@@ -280,54 +281,119 @@ def _short_question(text: str) -> bool:
 LOOKUP_ROUNDS = 3       # 한 질문에서 조회 도구(lookup_my_info·lookup_stock·lookup_pjt 등)를 부를 수 있는 왕복 수(v4.76)
 
 
-def _system_rounds(ctx, user, ai, system, msgs, local, today, text=""):
+def _run_read(ctx, user, call, local, today, said):
+    """읽기 도구 하나 실행 → (화면 이벤트 목록, 도구 결과)."""
+    name, inp, evs = call.get("name"), call.get("input") or {}, []
+    if name == "lookup_my_info":
+        out = my_info.lookup(ctx, user, inp, local, today)
+    elif name == "propose_entry":                    # v4.96 일정·투두 등록: 다 갖춰지면 양식 카드, 아니면 되묻게
+        r = entry_service.propose(ctx, user, inp, today)
+        if r.get("entry"):
+            evs.append({"type": "entry", "entry": r["entry"]})
+        out = entry_service.tool_result(r)
+    elif name == "lookup_stock":
+        out = chat_lookup.stock(ctx, inp)
+    elif name == "lookup_pjt":
+        out = chat_lookup.pjt(ctx, user, inp, today)
+    elif name == "make_dashboard":                   # 본인 대시보드: 주제·기간만, 숫자는 화면이 /me/dashboard 로
+        evs.append({"type": "dashboard", "spec": my_dash.choose(said, inp, today)})
+        out = {"ok": True, "note": "대시보드를 화면에 띄웠다. 숫자를 나열하지 말고 '대시보드를 열었어요' 정도로 한 문장만 답할 것."}
+    elif name == "propose_command":
+        out = {"ok": True, "note": "제안으로 접수됨. 사용자가 [실행]을 눌러야 처리됩니다."}
+    else:
+        out = {"error": "알 수 없는 도구입니다."}
+    return evs, out
+
+
+def _fix_call(ev, said, today, prev=""):
+    """모델이 넘긴 날짜를 문장의 상대 날짜(서버 계산)로 바로잡는다. (고친 이벤트, [(틀린, 맞는)])"""
+    name, inp = ev.get("name"), ev.get("input") or {}
+    src = said if CG.want(said, today) or CG.numeric_date(said) else (prev or said)    # 이번 말에 날짜가 없으면 직전 사용자 말
+    if name == "lookup_my_info":
+        inp, sw = CG.fix_lookup(inp, said, today)
+    elif name == "propose_entry":
+        inp, sw = CG.fix_entry(inp, src, today)
+    elif name == "propose_command":
+        inp, sw = CG.fix_command(inp, src, today)
+    else:
+        return ev, []
+    return {**ev, "input": inp}, sw
+
+
+def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
     """시스템 답(v4.76): 모델이 문맥을 판단해 조회 도구를 부르면 서버가 조회해 돌려주고, 모델이 그 결과로 답한다.
     v5.0: 재고(lookup_stock)·PJT(lookup_pjt)·본인 대시보드(make_dashboard)도 같은 루프에서 처리한다.
-    조회 없이 답하거나 명령을 제안하면 한 번에 끝난다. 이벤트는 ai.stream 과 같은 모양(text·tool·usage)."""
-    msgs = list(msgs)
+    v5.2: 라운드의 글은 끝날 때까지 모았다가 정리해서 내보낸다(chat_guard).
+      - 도구를 부른 라운드의 앞말("조회해 볼게요")은 보내지 않는다.
+      - '[schedule 조회 필요: …]' 같은 계획 문구: 읽을 수 있으면 서버가 그 조회를 실행 → 아니면 tool_choice 로 한 번 다시 부름
+        → 그래도 안 되면 문장에 맞는 조회를 서버가 실행해 결과로 답한다. 제안·카드가 이미 나왔으면 문구만 지운다.
+      - 조회 뒤 답이 비었거나 '조회해 드릴게요'·'근태 탭을 보세요'·계획 문구면 서버가 결과로 답을 만든다.
+      - 모델이 넘긴 날짜(조회 기간·일정 날짜·휴가/연장 날짜)와 답 속 날짜는 서버가 계산한 상대 날짜로 바로잡는다.
+    이벤트는 ai.stream 과 같은 모양(text·tool·usage) + entry·dashboard."""
+    msgs, said = list(msgs), text
+    swaps, reads, carded, half, retry, forced = [], [], False, False, False, False
     for rnd in range(LOOKUP_ROUNDS + 1):
-        text, calls = "", []
-        for ev in ai.stream(system, msgs, SYSTEM_TOOLS if rnd < LOOKUP_ROUNDS else TOOLS, 700):
+        body, calls = "", []
+        tools = SYSTEM_TOOLS if rnd < LOOKUP_ROUNDS else TOOLS
+        for ev in ai.stream(system, msgs, tools, 700, tool_choice={"type": "any"} if retry else None):
             if ev["type"] == "text":
-                if rnd and not text and ev["text"].strip():
-                    ev = {**ev, "text": ev["text"].lstrip()}
-                text += ev["text"]
-                yield ev
+                body += ev["text"]
             elif ev["type"] == "tool":
+                ev, sw = _fix_call(ev, said, today, prev)
+                swaps += sw
                 calls.append(ev)
                 if ev.get("name") == "propose_command":
+                    carded = True
+                    half = half or (ev.get("input") or {}).get("command") in CG.HALF_CMDS
                     yield ev
             else:
                 yield ev
-        if not any(c.get("name") in READ_TOOLS for c in calls):
-            return
-        if text.strip():
-            yield {"type": "text", "text": "\n\n"}
-        ids = [c.get("id") or f"call_{rnd}_{i}" for i, c in enumerate(calls)]
-        msgs.append({"role": "assistant", "content": ([{"type": "text", "text": text}] if text else []) +
-                     [{"type": "tool_use", "id": ids[i], "name": c.get("name"), "input": c.get("input") or {}} for i, c in enumerate(calls)]})
-        results = []
-        for i, c in enumerate(calls):
-            if c.get("name") == "lookup_my_info":
-                out = my_info.lookup(ctx, user, c.get("input") or {}, local, today)
-            elif c.get("name") == "propose_entry":                    # v4.96 일정·투두 등록: 다 갖춰지면 양식 카드, 아니면 되묻게
-                r = entry_service.propose(ctx, user, c.get("input") or {}, today)
-                if r.get("entry"):
-                    yield {"type": "entry", "entry": r["entry"]}
-                out = entry_service.tool_result(r)
-            elif c.get("name") == "lookup_stock":
-                out = chat_lookup.stock(ctx, c.get("input") or {})
-            elif c.get("name") == "lookup_pjt":
-                out = chat_lookup.pjt(ctx, user, c.get("input") or {}, today)
-            elif c.get("name") == "make_dashboard":                    # 본인 대시보드: 주제·기간만, 숫자는 화면이 /me/dashboard 로
-                yield {"type": "dashboard", "spec": my_dash.choose(text, c.get("input") or {}, today)}
-                out = {"ok": True, "note": "대시보드를 화면에 띄웠다. 숫자를 나열하지 말고 '대시보드를 열었어요' 정도로 한 문장만 답할 것."}
-            elif c.get("name") == "propose_command":
-                out = {"ok": True, "note": "제안으로 접수됨. 사용자가 [실행]을 눌러야 처리됩니다."}
-            else:
-                out = {"error": "알 수 없는 도구입니다."}
-            results.append({"type": "tool_result", "tool_use_id": ids[i], "content": json.dumps(out, ensure_ascii=False)})
-        msgs.append({"role": "user", "content": results})
+        forced, retry = retry, False
+        found = CG.plans(body)
+        if any(c.get("name") in READ_TOOLS for c in calls):
+            ids = [c.get("id") or f"call_{rnd}_{i}" for i, c in enumerate(calls)]
+            clean = CG.scrub(body)                       # 앞말은 화면에 보내지 않지만 모델 이력에는 정리해서 남긴다
+            msgs.append({"role": "assistant", "content": ([{"type": "text", "text": clean}] if clean else []) +
+                         [{"type": "tool_use", "id": ids[i], "name": c.get("name"), "input": c.get("input") or {}} for i, c in enumerate(calls)]})
+            results = []
+            for i, c in enumerate(calls):
+                evs, out = _run_read(ctx, user, c, local, today, said)
+                for e in evs:
+                    carded = carded or e["type"] in ("entry", "dashboard")
+                    yield e
+                if c.get("name") in ("lookup_my_info", "lookup_stock", "lookup_pjt"):
+                    reads.append((c["name"], out))
+                results.append({"type": "tool_result", "tool_use_id": ids[i], "content": json.dumps(out, ensure_ascii=False)})
+            msgs.append({"role": "user", "content": results})
+            continue
+        clean = CG.scrub(body)
+        if found and not carded and not reads:          # 계획 문구만 남긴 경우(지원하지 않는 일의 '탭을 보세요' 안내는 그대로 둔다)
+            call = CG.plan_call(found, said, today) if found else None
+            if call and rnd < LOOKUP_ROUNDS:            # 1) 계획 문구를 읽을 수 있으면 서버가 그 조회를 실행하고 모델이 결과로 답하게
+                call, sw = _fix_call(call, said, today)
+                swaps += sw
+                _, out = _run_read(ctx, user, call, local, today, said)
+                reads.append((call["name"], out))
+                cid = f"srv_{rnd}"
+                msgs.append({"role": "assistant", "content": [{"type": "tool_use", "id": cid, "name": call["name"], "input": call["input"]}]})
+                msgs.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "content": json.dumps(out, ensure_ascii=False)}]})
+                continue
+            if not forced and rnd < LOOKUP_ROUNDS:      # 2) 못 읽으면 도구를 꼭 부르게 한 번 더
+                retry = True
+                continue
+            call = CG.guess(said, today)                 # 3) 그래도 안 되면 문장에 맞는 조회를 서버가 실행
+            if call:
+                call, sw = _fix_call(call, said, today)
+                swaps += sw
+                _, out = _run_read(ctx, user, call, local, today, said)
+                reads.append((call["name"], out))
+            clean = ""
+        if reads and (not clean or CG.blocked(clean) or found):
+            clean = CG.answer(reads, said)
+        clean = CG.fix_reply(clean, said, today, swaps, half)
+        if clean:
+            yield {"type": "text", "text": clean}
+        return
 
 
 def stream(ctx, user, text, history, force_search=False, local=None, dashboard=False):
@@ -477,6 +543,14 @@ def _holidays(ctx) -> set:
         return set()
 
 
+def _prev_user(history) -> str:
+    """직전 사용자 말(이번 말에 날짜가 없을 때 상대 날짜를 거기서 찾는다)."""
+    for h in reversed(history or []):
+        if h.get("role") != "assistant" and str(h.get("text") or "").strip():
+            return str(h["text"])[:300]
+    return ""
+
+
 def _events(ctx, user, text, history, truncated, force_search=False, local=None):
     st, today = ctx.settings, ctx.clock.today()
     uid = user["id"]
@@ -529,7 +603,7 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
     emitted, proposal, spoken = False, None, ""
     try:
         for ev in ([] if general else ai.stream(prompts.OTHER, msgs, None, 600) if route == "other"
-                   else _system_rounds(ctx, user, ai, _system(ctx, user, today), msgs, local, today, text)):   # 2단계(시스템): 답·조회 후 답·명령 제안 / (기타): 가벼운 답
+                   else _system_rounds(ctx, user, ai, _system(ctx, user, today), msgs, local, today, text, _prev_user(history))):   # 2단계(시스템): 답·조회 후 답·명령 제안 / (기타): 가벼운 답
             if ev["type"] == "usage":
                 usage.add_tokens(ctx, uid, route, ev["in"], ev["out"])
             elif ev["type"] == "text":

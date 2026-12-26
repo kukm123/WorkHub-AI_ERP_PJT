@@ -33,6 +33,8 @@ const say = async (v, wait = 1800) => {
   await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`);
   await sleep(wait);
 };
+/** v5.2 저장되는 슬래시(/연차·/연장 등)는 제안 카드를 먼저 띄운다: 보내고 '네'로 확인 */
+const sayGo = async (v, wait = 1800) => { await say(v, wait); await say('네', wait); };
 const chatText = () => ev(`document.getElementById('m-chat')?.innerText || ''`);
 const api = (path, method = 'GET', uid = null) => ev(`(async()=>{let tk=localStorage.getItem('wh_token'); const uid=${JSON.stringify(uid)};
   if(uid) tk=(await (await fetch('/auth/dev-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})})).json()).token;
@@ -57,31 +59,31 @@ try {
   // 1) 해석 규칙(화면 모듈을 그대로 불러 확인)
   const p = await ev(`Promise.all([import('/js/chat/commands.js'), import('/js/chat/expense.js')]).then(([c, x]) => { const b = '2026-11-27'; const o = a => c.parseOvertime(a, b); return {
     d: ['11/25', '12/24', '3/1', '어제', '11월 25일'].map(t => c.parseDate(t, b)), jan: c.parseDate('12/30', '2027-01-05'),
-    o: [o('30분'), o('1시간 30분'), o('12/2 18:00 ~ 21:00'), o('어제 2'), o('12/8 3시간 사유 배포 2차 작업'), o('2시간 밥'), o('12월 2일 4시간'), o('1.5'), o('12/2 1.5'), o('12.2 3')],
+    o: [o('30분'), o('1시간 30분'), o('12/2 18:00 ~ 21:00'), o('어제 2'), o('12/8 3시간 사유 배포 2차 작업'), o('밥'), o('12월 2일 4시간'), o('1.5'), o('12/2 1.5'), o('12.2 3'), o('2시간 야간 배포')],
     kb: x.parse('[KB]11/26 18:20\\n1*2*카드 승인\\n스타벅스\\n6,100원\\n누적 500,000원', b), sh: x.parse('[Web발신]\\n신한카드(1234)승인 김*연\\n45,000원 일시불\\n11/26 12:30\\n김밥천국\\n누적1,234,560원', b),
     c: x.parse('[Web발신]\\n신한카드(1234)승인취소 김*연\\n45,000원 일시불\\n11/26 13:30\\n김밥천국', b),
     y: x.parse('어제 택시비 2만원 경비 담아줘', b), w: x.parse('11/24 커피 5,500', b, true), n: x.parse('11/24 커피 5,500', b, false), z: x.parse('식대 45,000원 경비 신청', b) }; })`);
   ok(p.d.join() === '2026-11-25,2026-12-24,2027-03-01,2026-11-26,2026-11-25' && p.jan === '2026-12-30', '연도 없는 날짜: 최근 지난 날은 올해, 오래 지난 날만 다음 해');
   ok(p.o[0].hours === 0.5 && p.o[1].hours === 1.5 && p.o[2].range?.join() === '1080,1260' && p.o[3].date === '2026-11-26' && p.o[6].hours === 4, '연장: 30분 · 1시간 30분 · 띄어 쓴 시간 범위 · 어제');
-  ok(p.o[4].hours === 3 && p.o[4].reason === '배포 2차 작업' && /밥/.test(p.o[5].error || ''), '연장: 사유는 따로 읽고, 모르는 말은 추측하지 않음');
+  ok(p.o[4].hours === 3 && p.o[4].reason === '배포 2차 작업' && /밥/.test(p.o[5].error || '') && p.o[10].hours === 2 && p.o[10].reason === '야간 배포', "연장: 사유는 따로 읽고, 시간 뒤 남은 글은 '사유' 없이도 사유, 시간이 없으면 추측하지 않음");
   ok(p.o[7].hours === 1.5 && p.o[7].date === '2026-11-27' && p.o[8].hours === 1.5 && p.o[8].date === '2026-12-02' && p.o[9].hours === 3 && p.o[9].date === '2026-12-02', '연장: 1.5 는 1월 5일이 아니라 1.5시간');
   ok(p.kb.label === '스타벅스' && p.sh.label === '김밥천국' && p.c.cancelled === true && !p.sh.cancelled, '결제 문자: KB 형식 가게 이름, 승인취소 구분');
   ok(p.y.date === '2026-11-26' && p.y.amt === 20000 && p.y.label === '택시비' && p.w.amt === 5500 && !p.n && !p.z, '경비 한 줄: 어제 · 2만원 · "원" 생략은 /경비 뒤에서만, 날짜 없으면 담지 않음');
 
   // 2) 연장: 사유 저장 · 겹침 · 취소 · 승인 알림 · 근무시간 주의
-  await say('/연장 2 사유 배포 작업'); await seen('연장근무 신청');
+  await sayGo('/연장 2 사유 배포 작업'); await seen('연장근무 신청');
   let c = await last();
   ok(c.includes('11/27(금) 19:00~21:00') && c.includes('사유: 배포 작업') && c.includes('신청 취소'), '연장 카드에 사유와 [신청 취소]');
   ok((await api('/ot-requests'))[0].reason === '배포 작업', '사유가 서버에 저장됨');
-  await say('/연장 20:00~22:00');
+  await sayGo('/연장 20:00~22:00');
   ok(await seen('연장 신청이 이미 있습니다(대기)'), '겹치는 연장은 접수하지 않음'); await shot('ot');
   await press('[data-act="chat-otcancel"]');
-  ok((await last()).includes('취소함') && (await api('/ot-requests'))[0].status === '취소', '[신청 취소] → 서버도 취소');
-  await clear(); await say('/연장 20:00~22:00'); await seen('20:00~22:00');
+  ok((await chatText()).includes('취소함') && (await api('/ot-requests'))[0].status === '취소', '[신청 취소] → 서버도 취소');
+  await clear(); await sayGo('/연장 20:00~22:00'); await seen('20:00~22:00');
   const o = (await api('/ot-requests')).find(r => r.status === '대기');
   await api(`/admin/ot-requests/${o.id}/approve`, 'POST', 'u_fm');
   ok(await seen('연장근무 승인', 15000), '승인하면 신청자의 my AI 에 알림');
-  await clear(); await say('/연장 12/3 13:00~15:00');
+  await clear(); await sayGo('/연장 12/3 13:00~15:00');
   ok(await seen('정규 근무시간(10:00~19:00)과 겹칩니다'), '근무시간 안 연장은 받되 주의를 보여 줌');
 
   // 3) 예비 응답(AI 없음)이 말한 대로 제안
@@ -94,7 +96,7 @@ try {
   ok((await last()).includes('보상휴가 2시간(일찍 퇴근)'), '보상휴가 2시간을 종일로 바꾸지 않음'); await shot('proposal');
 
   // 4) 지난 날짜 휴가
-  await clear(); await say('/연차 11/25', 2500);
+  await clear(); await sayGo('/연차 11/25', 2500);
   ok((await last()).includes('지난 날짜 휴가입니다') && (await api('/leaves')).some(l => l.date === '2026-11-25'), '/연차 11/25 → 내년이 아니라 올해, 지난 날짜 주의'); await shot('past');
 
   // 5) 경비

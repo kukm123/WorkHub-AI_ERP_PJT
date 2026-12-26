@@ -440,9 +440,9 @@ def test_stream_endpoint_events_for_system_and_general(client, auth, ai):
     h = auth("u_me")
     ai.text, ai.tool = "안녕하세요 도와드릴게요", tool()
     ev = sse(client, h, "12월 1일 연차")
-    assert [e["type"] for e in ev] == ["meta", "route", "text", "text", "proposal", "done"]
+    assert [e["type"] for e in ev] == ["meta", "route", "text", "proposal", "done"]      # v5.2 라운드 글은 정리해서 한 번에
     assert "".join(e["text"] for e in ev if e["type"] == "text") == "안녕하세요 도와드릴게요"
-    assert ev[0]["mode"] == "claude" and ev[1]["route"] == "system" and ev[4]["proposal"]["command"] == "/연차" and ev[-1]["route"] == "system" and ev[-1]["usage"]["used"] == 1
+    assert ev[0]["mode"] == "claude" and ev[1]["route"] == "system" and ev[3]["proposal"]["command"] == "/연차" and ev[-1]["route"] == "system" and ev[-1]["usage"]["used"] == 1
     ai.route_general = True
     ev = sse(client, h, "nginx 502 최근 이슈")
     assert [e["type"] for e in ev] == ["meta", "route", "search", "sources", "text", "done"] and ev[1]["route"] == "general"   # 짧은 답은 첫 문단 판정 뒤 한 번에

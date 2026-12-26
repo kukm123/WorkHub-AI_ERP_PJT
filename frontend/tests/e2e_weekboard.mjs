@@ -32,6 +32,8 @@ const say = async (v, wait = 1800) => {
   await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`);
   await sleep(wait);
 };
+/** v5.2 저장되는 슬래시(/연차·/연장 등)는 제안 카드를 먼저 띄운다: 보내고 '네'로 확인 */
+const sayGo = async (v, wait = 1800) => { await say(v, wait); await say('네', wait); };
 const api = (path, method = 'GET', uid = null, body = null) => ev(`(async()=>{let tk=localStorage.getItem('wh_token'); const uid=${JSON.stringify(uid)}, body=${JSON.stringify(body)};
   if(uid) tk=(await (await fetch('/auth/dev-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})})).json()).token;
   return (await fetch(${JSON.stringify(path)},{method:'${method}',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tk},...(body?{body:JSON.stringify(body)}:{})})).json()})()`);
@@ -50,9 +52,9 @@ try {
   const btn = `document.querySelector('[data-act="login"][data-uid="u_me"]')`;
   await until('!!' + btn); await ev(btn + '.click()'); await until(`document.querySelectorAll('.m-week .wb-day').length === 14`); await sleep(1500);
 
-  await say('/연차 12/1'); ok(await shows('2026-12-01', '신청 휴가 연차'), '연차 신청 → 그 날짜에 [신청][휴가] 연차');
-  await say('/보상휴가 12/3 2시간'); ok(await shows('2026-12-03', '신청 보상휴가 2시간'), '보상휴가(시간) 신청 → [신청][보상휴가] 2시간');
-  await say('/연장 12/2 18:00~20:00 사유 배포 작업'); ok(await shows('2026-12-02', '신청 연장 18:00~20:00'), '연장 신청 → [신청][연장] 시간');
+  await sayGo('/연차 12/1'); ok(await shows('2026-12-01', '신청 휴가 연차'), '연차 신청 → 그 날짜에 [신청][휴가] 연차');
+  await sayGo('/보상휴가 12/3 2시간'); ok(await shows('2026-12-03', '신청 보상휴가 2시간'), '보상휴가(시간) 신청 → [신청][보상휴가] 2시간');
+  await sayGo('/연장 12/2 18:00~20:00 사유 배포 작업'); ok(await shows('2026-12-02', '신청 연장 18:00~20:00'), '연장 신청 → [신청][연장] 시간');
   await api('/calendar/events', 'POST', null, { events: [{ date: '2026-12-02', time: '14:00', title: '고객사 미팅' }] });
   await api('/todos', 'POST', null, { title: '회의록 정리', due: '2026-12-02' });
   await say('/도움말'); await shows('2026-12-02', '회의록 정리');
@@ -69,7 +71,7 @@ try {
   await api(`/admin/leaves/${id3}/reject`, 'POST', 'u_fm'); ok(await gone('2026-12-03', '보상휴가'), '반려된 보상휴가는 사라짐');
   await shot('approved');
 
-  await say('/오전반차 12/4'); ok(await shows('2026-12-04', '신청 반차 오전'), '반차 신청 → [신청][반차] 오전');
+  await sayGo('/오전반차 12/4'); ok(await shows('2026-12-04', '신청 반차 오전'), '반차 신청 → [신청][반차] 오전');
   const half = (await api('/leaves')).find(l => l.date === '2026-12-04').id;
   await api(`/leaves/${half}/cancel`, 'POST'); await say('/도움말'); ok(await gone('2026-12-04', '반차'), '취소한 신청은 사라짐');
 
@@ -106,7 +108,7 @@ try {
   await tap('.m-scrim'); ok(await ev(`!document.querySelector('.m-week.open')`), '바깥을 누르면 서랍 닫힘');
   await tap('.ws-day[data-d="2026-12-02"]'); ok(await ev(`!document.querySelector('.ws-open')`), '같은 날짜를 다시 누르면 접힘');
   await tap('.m-strip [data-act="wb-nav"][data-d="0"]', 1500); ok(await ev(`!!document.querySelector('.ws-day.today') && !document.querySelector('.ws-away')`), '[이번 주] → 오늘이 있는 주로');
-  await say('/연차 11/27'); ok(await until(`document.querySelector('.ws-day.today .ws-b').innerText.includes('휴가')`), '휴대폰에서 신청하면 띠에 바로 뱃지');
+  await sayGo('/연차 11/27'); ok(await until(`document.querySelector('.ws-day.today .ws-b').innerText.includes('휴가')`), '휴대폰에서 신청하면 띠에 바로 뱃지');
   ok(!errors.length, '화면 예외 없음 ' + errors.join(' | '));
 } finally {
   await send('Browser.close').catch(() => { }); proc.kill();

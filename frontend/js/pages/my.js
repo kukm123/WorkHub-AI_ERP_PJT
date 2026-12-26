@@ -110,7 +110,7 @@ function watchSync() {
 }
 
 /** 과거 대화는 읽기 전용(inert). 단, 내 문서 카드는 [원본·md 보기]·[원본 받기]로 다시 열 수 있게 둔다(v4.66). */
-const pastRow = m => (m.card?.type === 'myfile' || m.card?.type === 'dash' ? M.rowHtml(m) : `<div inert>${M.rowHtml(m)}</div>`);
+const pastRow = m => (m.card?.type === 'myfile' || m.card?.type === 'dash' ? M.rowHtml(m) : `<div inert class="past-row">${M.rowHtml(m)}</div>`);   // v5.2 지난 대화의 정정 요청·취소·실행 버튼은 숨긴다
 
 export function html() {
   const past = M.pastDays();
@@ -126,7 +126,7 @@ export function html() {
       <header class="m-head"><button class="btn m-narrow" data-act="chat-drawer" data-side="left" aria-label="채널 목록">≡</button>
         <button class="btn m-side-tog" data-act="side-fold" aria-expanded="false" aria-label="사이드바 펼치기" title="사이드바 펼치기">›</button>
         <div class="grow row m-title" style="min-width:0;flex-wrap:nowrap;gap:.4rem"><div class="bold nw">my AI</div>${panel.aiBadge()}</div>
-        <button class="btn m-dash" data-act="chat-chip" data-say="/대시보드" title="내 근태·휴가·연장·일정·투두·PJT·경비를 한 화면으로">대시보드</button>
+        <button class="btn m-dash" data-act="chat-chip" data-say="/대시보드" data-quiet="1" title="내 근태·휴가·연장·일정·투두·PJT·경비를 한 화면으로">대시보드</button>
         <button class="btn" data-act="mf-list" aria-label="내 문서" title="올린 문서 목록(원본·md 보기)"><span class="t-long">내 문서</span><span class="t-short" aria-hidden="true">📂</span></button>
         <button class="btn" data-act="chat-past" ${past.length ? '' : 'disabled'} aria-pressed="${showPast}" aria-label="${showPast ? '과거 대화 접기' : '과거 대화' + (past.length ? ` ${past.length}일` : '')}" title="${past.length ? '최근 10일 이내 지난 대화' : '불러올 과거 대화가 없습니다'}"><span class="t-long">${showPast ? '과거 대화 접기' : '과거 대화' + (past.length ? ` (${past.length}일)` : '')}</span><span class="t-short" aria-hidden="true">${showPast ? '접기' : '🕘' + (past.length ? ` ${past.length}일` : '')}</span></button>
         <button class="btn" data-act="chat-clear" aria-label="대화 지우기" title="대화 지우기" data-confirm="my AI 대화(오늘과 과거 대화 전체)를 모든 기기에서 지울까요? (근태·휴가 기록은 지워지지 않습니다)"><span class="t-long">대화 지우기</span><span class="t-short" aria-hidden="true">🗑</span></button>
@@ -290,7 +290,7 @@ export async function act(a, el) {
       const t = el.dataset.say.trim();
       if (!t) return false;
       const history = chatHistory();
-      M.me(t);
+      if (!el.dataset.quiet) M.me(t);                  // v5.2 머리말 [대시보드]는 '/대시보드' 말풍선을 남기지 않는다
       return task(() => cmd.runText(t, history));
     }
     if ('fill' in el.dataset) {

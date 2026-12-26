@@ -31,6 +31,8 @@ const say = async (v, wait = 1800) => {
   await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`);
   await sleep(wait);
 };
+/** v5.2 저장되는 슬래시(/연차·/연장 등)는 제안 카드를 먼저 띄운다: 보내고 '네'로 확인 */
+const sayGo = async (v, wait = 1800) => { await say(v, wait); await say('네', wait); };
 const chatText = () => ev(`document.getElementById('m-chat')?.innerText || ''`);
 const api = (path, method = 'GET', uid = null) => ev(`(async()=>{let tk=localStorage.getItem('wh_token'); const uid=${JSON.stringify(uid)};
   if(uid) tk=(await (await fetch('/auth/dev-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid})})).json()).token;
@@ -65,9 +67,9 @@ try {
   ok(await ev(`(() => { const t = document.getElementById('inp'), a = document.querySelector('#inp-guide'), g = a.querySelector('.gh-in'); return t.clientHeight > 40 && a.classList.contains('multi') && Math.abs(a.getBoundingClientRect().height - t.getBoundingClientRect().height) < 1 && g.getClientRects().length >= 2; })()`), '모바일에서 두 줄 이상이어도 입력한 글 뒤에 이어짐'); await shot('mobile-multi');
   const U = await ev(`import('/js/chat/cmddefs.js').then(m => ['/연장 (12/2) 2시간 사유 배포(2차)', '/연장 [12/2] [2시간] [사유 배포 작업]', '/경비 11/26 택시(왕복) 12800원', '/연차 [12/24] [~ 12/26] [보상]', '(12/2) 연장'].map(m.unwrap))`);
   ok(U.join('|') === '/연장 12/2 2시간 사유 배포(2차)|/연장 12/2 2시간 사유 배포 작업|/경비 11/26 택시(왕복) 12800원|/연차 12/24 ~ 12/26 보상|(12/2) 연장', '괄호 벗기기: 날짜·시간·사유만, 내용 안의 괄호는 그대로 ' + U.join('|'));
-  await say('/연장 (12/8) 3시간 [사유 점검]'); await seen('12/8(화)');
+  await sayGo('/연장 (12/8) 3시간 [사유 점검]'); await seen('12/8(화)');
   ok((await api('/ot-requests')).some(r => r.date === '2026-12-08' && r.reason === '점검'), '괄호째 보내도 그대로 신청됨');
-  await say('/연장 2'); await seen('19:00~21:00');
+  await sayGo('/연장 2'); await seen('19:00~21:00');
   const o = await api('/ot-requests');
   ok(o.some(r => r.date === '2026-11-27' && r.reason === 'my AI에서 신청') && await ev(`!document.querySelector('#inp-guide .gh')`), '보낸 글에 안내 문구가 섞이지 않고, 보낸 뒤 사라짐');
   ok(!errors.length, '화면 예외 없음 ' + errors.join(' | '));

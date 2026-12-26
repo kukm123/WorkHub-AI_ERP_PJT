@@ -1,5 +1,5 @@
 /**
- * 우측 정보 패널: 오늘 근태, 이번 주, 휴가 잔여, 신청 내역. 일정·수행 업무·경비는 예정.
+ * 우측 정보 패널: 오늘 근태, 이번 주, 휴가 잔여, 신청 내역. 일정·경비는 대화와 캘린더근태 탭, 수행 업무는 예정.
  * 데이터는 근태 API 에서 읽는다(서버가 정본).
  * 구현 시점: Phase 2
  */
@@ -73,6 +73,6 @@ export function html(open) {
     ${sec('휴가', `<div class="small">연차 잔여 <b>${b.annual_left.toFixed(2)}일</b>${b.annual_debt ? ' ' + chip('선사용 ' + b.annual_debt + '일', 'warn') : ''}</div><div class="small">보상휴가 잔여 <b>${b.comp_balance.toFixed(1)}시간</b></div>`)}
     ${sec('신청 내역', reqs || '<div class="muted small">신청 내역이 없습니다.</div>')}
     ${sec('my AI 사용량', aiBox(state.ai))}
-    ${sec('일정 · 수행 업무 · 경비', `<div class="small muted">${chip('예정', 'warn')} 캘린더 연동, 업무 기록, 경비 청구가 연결되면 오늘의 일정·업무·경비가 여기에 표시됩니다.</div>`)}
+    ${sec('일정 · 경비 · 수행 업무', `<div class="small muted">일정·투두는 대화로 등록·조회하고 [캘린더근태] 탭에서 봅니다. 경비는 [경비] 버튼이나 한 줄 입력으로 담습니다. 수행 업무 기록은 ${chip('예정', 'warn')}입니다.</div>`)}
   </aside>`;
 }

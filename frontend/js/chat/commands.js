@@ -73,17 +73,22 @@ export function pendingGo(raw) {
   const t = String(raw || '').trim();
   const go = GO_WORD.test(t), no = !go && NO_WORD.test(t);
   if (!go && !no) return null;
-  const last = [...M.todayList()].reverse().find(m => m.who === 'bot' && m.kind !== 'typing');
+  const last = [...M.todayList()].reverse().find(m => m.who === 'bot' && m.kind !== 'typing' && !m.hint);   // 수정 중 안내(hint)는 건너뛰고 그 카드를 본다
   if (!last || last.demo) return null;
   if (go && last.quick?.length === 1 && !last.quickUsed) return { mid: last.id, quick: last.quick[0] };
   if (last.kind === 'card' && last.card?.type === 'proposal' && !last.card.state) return { mid: last.id, proposal: true, cancel: no };
   if (last.kind === 'card' && last.card?.type === 'entry' && !last.card.state) return { mid: last.id, entry: true, cancel: no };
+  if (last.kind === 'card' && last.card?.type === 'entry' && last.card.state === 'edit') return { mid: last.id, entry: true, editing: true, cancel: no };   // v5.2 수정 중
   return null;
 }
 /** v5.0 등록 양식을 채팅으로 확인: [입력]과 같이 저장하고 결과를 한 줄로 답한다. "취소"면 저장하지 않는다. */
-async function entryByChat(mid, cancel) {
+async function entryByChat(mid, cancel, editing = false) {
   const m = M.find(mid);
   if (cancel) { await EN.action(mid, 'cancel'); return M.bot('등록하지 않았습니다.'); }
+  if (editing) {                              // v5.2 수정 중 "입력해": 고친 값이 맞으면 적용 후 저장, 아니면 한 줄 안내(값은 그대로 둔다)
+    await EN.action(mid, 'apply');
+    if (m?.card?.state === 'edit') { const h = M.bot(`아직 고치는 중이에요. ${m.card.err || ''} 값을 고친 뒤 [수정 적용]을 누르거나 다시 '입력'이라고 답해 주세요.`.replace(/\s+/g, ' ')); h.hint = true; M.save(); return h; }
+  }
   await EN.action(mid, 'run');
   const c = m?.card;
   if (c?.state === 'done') M.bot(`저장했습니다. ${c.entry ? EN.summaryOf(c.entry) : ''}`.trim());
@@ -107,10 +112,55 @@ export async function runText(raw, history = []) {
   const go = pendingGo(raw);                  // "실행"·"네"·"입력"·"취소": 직전 답의 [실행] 버튼·제안 카드·등록 양식을 그대로(같은 말을 다시 하지 않게)
   if (go?.quick) return quickRun(go.mid, go.quick, false);
   if (go?.proposal) return proposalAction(go.mid, go.cancel ? 'cancel' : 'run', true);
-  if (go?.entry) return entryByChat(go.mid, go.cancel);
-  if (/^\/(경비|재고|대시보드)(?:\s|$)/.test(raw)) return run(raw);
+  if (go?.entry) return entryByChat(go.mid, go.cancel, go.editing);
+  if (raw.startsWith('/')) { const done = await slash(raw, history); if (done !== false) return done; }
   if (expense.take(raw)) return;              // 결제 문자·"12/16 택시 12800원"처럼 형식이 분명한 경비 한 줄은 바로 담는다
   return askBot(raw, history, false);         // v5.0 그 밖의 자연어는 화면 규칙보다 서버 AI 가 먼저(재고·PJT·근무·경비 조회도 AI 도구로)
+}
+
+/** v5.2 슬래시 명령은 화면이 바로 처리한다(AI 를 거치지 않음, 토큰 없음). AI 에 맡길 것이면 false.
+ *  조회(/근무 /PJT /재고 /경비 /대시보드 /도움말, 인자 없는 /자동출퇴근)와 예정 카드(/업무 /일보)는 바로,
+ *  출퇴근은 지금처럼 위치 확인(예/아니오)으로, /일정 /캘린더 /투두 는 지금 흐름(등록 양식·조회) 그대로.
+ *  저장되는 명령(/연차 /반차 /오전반차 /오후반차 /보상휴가 /연장, 인자 있는 /자동출퇴근)은 확인 없이 저장하지 않는다:
+ *  제안 카드([실행]·'네')로 보여 주고, 날짜·시간이 없으면 묻는다. 읽지 못한 인자는 AI 에 넘긴다. */
+const VIEW_CMDS = ['/근무', '/PJT', '/재고', '/경비', '/대시보드', '/도움말', '/업무', '/일보', '/일정', '/캘린더', '/투두', ...PUNCH_CMDS];
+async function slash(raw, history) {
+  const sp = raw.indexOf(' '), cmd = sp < 0 ? raw : raw.slice(0, sp), arg = sp < 0 ? '' : raw.slice(sp + 1).trim();
+  if (!CMDS.some(c => c[0] === cmd)) return false;                       // 없는 명령은 AI 가 뜻을 판단
+  if (VIEW_CMDS.includes(cmd) || (cmd === '/자동출퇴근' && !arg)) return run(raw);
+  if (cmd === '/자동출퇴근') return autoCard(arg);
+  if (LEAVE_CMDS.includes(cmd)) {
+    if (!arg) return M.bot(cmd === '/반차' ? '오전반차인가요, 오후반차인가요? 날짜와 함께 알려 주세요. 예: /오전반차 12/28 , /오후반차 내일'
+      : `언제 쓰실지 날짜를 알려 주세요. 예: ${cmd} 내일${cmd === '/보상휴가' ? ' , /보상휴가 12/24 2시간 늦게출근' : ` , ${cmd} 12/28`}`);
+    const p = parseLeave(cmd, arg);
+    if (p.err) return /날짜|오전·오후/.test(p.err) ? M.bot(p.err) : false;   // 날짜·반차 구분이 없으면 묻고, 그 밖은 AI 에
+    const proposal = { command: cmd, args: arg, summary: leaveTitle(cmd, p.body) };
+    return M.card({ type: 'proposal', ...proposal, detail: await leaveDetail(proposal), state: '' });
+  }
+  if (cmd === '/연장') {
+    if (!arg) return M.bot('몇 시간 연장하실지 알려 주세요. 예: /연장 2 , /연장 12/2 19:00~21:00 사유 배포 작업');
+    const p = parseOvertime(arg);
+    if (p.error) return false;
+    const len = p.range ? `${hm2(p.range[0])}~${hm2(p.range[1])}` : `${Math.round(p.hours * 100) / 100}시간`;
+    const proposal = { command: '/연장', args: arg, summary: `${mdy(p.date, today())} 연장근무 ${len} 신청${p.reason ? ` · 사유 ${p.reason}` : ''}` };
+    return M.card({ type: 'proposal', ...proposal, detail: await otDetail(proposal), state: '' });
+  }
+  return false;
+}
+const hm2 = x => `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`;
+/** 휴가 제안 카드 제목: 반차는 0.5일 */
+function leaveTitle(cmd, b) {
+  const d = mdy(b.date, today()), kind = b.type === '보상휴가' ? '보상휴가' : '연차';
+  if (b.unit === 'hours') return `${d} 보상휴가 ${b.hours}시간(${b.pos === 'start' ? '늦게 출근' : '일찍 퇴근'}) 신청`;
+  if (b.end) return `${d}${b.part === 'pm' ? ' 오후' : ''} ~ ${mdy(b.end, today())}${b.end_part === 'am' ? ' 오전' : ''} ${kind} 신청`;
+  if (b.part === 'am' || b.part === 'pm') return `${d} ${kind === '보상휴가' ? '보상휴가 ' : ''}${b.part === 'am' ? '오전반차' : '오후반차'} 0.5일 신청`;
+  return `${d} ${kind} 1일 신청`;
+}
+/** 인자 있는 /자동출퇴근: 바로 저장하지 않고 바뀔 내용(전 → 후)을 제안 카드로. 잘못된 인자면 그 이유만 알린다. */
+async function autoCard(arg) {
+  let detail;
+  try { detail = await post('/attendance/auto/preview', { args: arg }); } catch (e) { if (e.status === 401) throw e; return M.bot('⚠ ' + e.message); }
+  return M.card({ type: 'proposal', command: '/자동출퇴근', args: arg, summary: `자동 출퇴근 설정 바꾸기: ${arg}`, detail, state: '' });
 }
 
 /** v5.0 AI 를 쓸 수 없을 때(연결 없음·한도 초과·장애)만 쓰는 화면 규칙: 예전에 AI 앞에서 가로채던 조회들. 처리하면 true. */
@@ -234,8 +284,9 @@ async function askBot(text, history, forceSearch) {
     });
   } catch (e) {
     if (e.status === 401) { M.remove(typing.id); throw e; }
+    fb = true;                                  // v5.2 요청이 실패해도(서버·네트워크) 화면 규칙으로 조회할 수 있는 것은 조회한다
     if (m) m.text += (m.text ? '\n\n' : '') + '⚠ ' + (e.status ? e.message : '응답이 중간에 끊겼습니다. 다시 시도해 주세요.');
-    else { M.remove(typing.id); M.bot('⚠ ' + e.message); }
+    else { M.remove(typing.id); m = M.bot('⚠ ' + e.message); m.src = 'basic'; }
   } finally {
     M.remove(typing.id);
     if (m) {
@@ -386,11 +437,12 @@ export function parseOvertime(arg, base = today()) {
   // '1.5' 는 날짜(1월 5일)로도 읽힌다: 시간을 따로 말하지 않았으면 1.5시간이다('12.2 3' 의 12.2 는 날짜)
   const dec = toks.find(t => /^\d{1,2}\.\d+$/.test(t));
   if (dec && hours == null && !toks.some(t => t.includes('~') || /^\d+(?:\.\d+)?h?$/i.test(t) && t !== dec)) { hours = +dec; toks.splice(toks.indexOf(dec), 1); }
-  for (const t of toks) {
+  for (const [i, t] of toks.entries()) {
     let m;
     if (!range && (m = t.match(/^(\d{1,2}):(\d{2})~(\d{1,2}):(\d{2})$/))) { range = [+m[1] * 60 + +m[2], +m[3] * 60 + +m[4]]; continue; }
     if (!date && parseDate(t, base)) { date = parseDate(t, base); continue; }
     if (hours == null && (m = t.match(/^(\d+(?:\.\d+)?)h?$/i))) { hours = parseFloat(m[1]); continue; }
+    if (range || hours != null) { reason = [toks.slice(i).join(' '), reason].filter(Boolean).join(' '); break; }   // v5.2 시간 뒤에 남은 글은 '사유' 없이도 사유
     return { error: `'${t}' 은(는) 이해하지 못했습니다.` };
   }
   const extra = reason ? { reason } : {};

@@ -302,6 +302,7 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .caret::after{content:"\25AE";margin-left:1px;color:var(--accent)}
 @media (prefers-reduced-motion:no-preference){.caret::after{animation:caret 1s steps(2,start) infinite}}
 @keyframes caret{to{visibility:hidden}}
+.past-row button[data-act]{display:none}
 .past{opacity:.82;border-bottom:1px dashed var(--line);margin-bottom:.5rem;padding-bottom:.5rem}
 
 /* ---- 캘린더근태: 1달·2주 캘린더 ---- */

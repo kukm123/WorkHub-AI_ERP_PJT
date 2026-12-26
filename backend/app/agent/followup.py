@@ -8,6 +8,7 @@ import re
 
 from app.domain.dates import add_days, dow_of, is_workday, near_date
 from app.domain.nlparse import parse_due
+from app.domain.relweek import week_day
 
 _DOW = "일월화수목금토"
 _LEAVE = re.compile(r"연차|반차|휴가|/연차|/오전반차|/오후반차|/반차|/보상휴가")
@@ -70,7 +71,7 @@ def _span_date(text: str, today: str, hints: list[str]) -> tuple[str | None, tup
         r"\d{4}-\d{2}-\d{2}",
         r"\d{1,2}\s*월\s*\d{1,2}\s*일?",
         r"\d{1,2}\s*[/.]\s*\d{1,2}",
-        r"(?:이번\s*주|다음\s*주|다다음\s*주)?\s*[월화수목금토일]요일",
+        r"(?:이번\s*주|금주|다음\s*주|담주|차주|다다음\s*주)?\s*[월화수목금토일]요일",
         r"오늘|내일|모레",
         r"(?<![월\d])(\d{1,2})\s*일(?!차)",
     ]
@@ -98,13 +99,10 @@ def _span_date(text: str, today: str, hints: list[str]) -> tuple[str | None, tup
         elif not day:
             day = _ymd(int(today[:4]), int(today[5:7]), dd, today)
     else:
-        wk = re.fullmatch(r"(이번주|다음주|다다음주)?([월화수목금토일])요일", raw)
-        if wk:
-            day = parse_due(wk.group(2) + "요일", today)
-            if day and wk.group(1) == "다음주":
-                day = add_days(day, 7)
-            elif day and wk.group(1) == "다다음주":
-                day = add_days(day, 14)
+        wk = re.fullmatch(r"(이번주|금주|다음주|담주|차주|다다음주)?([월화수목금토일])요일", raw)
+        if wk:                                          # v5.2 주 표현이 있으면 월요일 시작 주로 계산(다가오는 요일 + 7 은 토요일에 한 주 밀림)
+            off = {"이번주": 0, "금주": 0, "다음주": 1, "담주": 1, "차주": 1, "다다음주": 2}.get(wk.group(1) or "")
+            day = week_day(today, off, wk.group(2)) if off is not None else parse_due(wk.group(2) + "요일", today)
         else:
             md = re.fullmatch(r"(\d{1,2})(?:월|[/.])(\d{1,2})일?", raw)
             day = near_date(int(md[1]), int(md[2]), today) if md else parse_due(raw, today)
@@ -245,13 +243,13 @@ def resolve(text: str, history, today: str, holidays) -> dict | None:
     if comp_leave:
         cmd, name = "/보상휴가", "보상휴가"
         if kind == "am":
-            extra, name = " 오전", "보상휴가 오전반차"
+            extra, name = " 오전", "보상휴가 오전반차 0.5일"
         elif kind == "pm":
-            extra, name = " 오후", "보상휴가 오후반차"
+            extra, name = " 오후", "보상휴가 오후반차 0.5일"
     elif kind == "am":
-        cmd, name = "/오전반차", "오전반차"
+        cmd, name = "/오전반차", "오전반차 0.5일"
     elif kind == "pm":
-        cmd, name = "/오후반차", "오후반차"
+        cmd, name = "/오후반차", "오후반차 0.5일"
     elif comp:
         extra, name = " 보상", "보상휴가 1일"
         cmd = "/연차"

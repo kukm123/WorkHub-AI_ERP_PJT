@@ -1,5 +1,6 @@
 """자동 출퇴근 A안(개발 계획서 4.9) · 웹 푸시 구독 · 예약 작업(tick).
 - GET/PUT /attendance/auto : 내 설정 보기·바꾸기(PUT 은 /자동출퇴근 명령 인자, my AI 제안 카드 [실행] 또는 직접 입력)
+- POST /attendance/auto/preview : 저장하지 않고 바뀔 내용(전 → 후). v5.2 /자동출퇴근 인자를 바로 저장하지 않고 제안 카드로 보여 줄 때
 - POST /attendance/auto-punch : 확인 구간 + 사업장/거래처 판정 후 자동 기록(GPS 기록 조건은 수동과 같음: 휴대폰 설치 앱·위치 동의)
 - POST /attendance/punches/{id}/cancel-auto : 본인 자동 기록 취소
 - GET /push/key · POST/DELETE /push/subscribe : 웹 푸시(VAPID 공개키, 기기 구독)
@@ -35,6 +36,15 @@ def view(ctx=Depends(get_ctx), me=Depends(active_user)):
 @router.put("/attendance/auto")
 def set_auto(b: ArgsIn, ctx=Depends(get_ctx), me=Depends(active_user)):
     return svc.apply_settings(ctx, me, b.args[:200])
+
+
+@router.post("/attendance/auto/preview")
+def preview_auto(b: ArgsIn, ctx=Depends(get_ctx), me=Depends(active_user)):
+    try:
+        pv = svc.preview(ctx, me, b.args[:200])
+    except ValueError as e:
+        raise bad_request(str(e), "auto_args")
+    return {"scope": pv["scope"], "before": pv["before"], "after": pv["after"], "changed": pv["changed"]}
 
 
 @router.post("/attendance/auto-punch")
