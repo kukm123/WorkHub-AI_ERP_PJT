@@ -54,7 +54,21 @@ RULES = [
     ("daily_report", re.compile(r"(일일\s*)?업무\s*보고|일보")),
     ("worklog", re.compile(r"(업무|한\s*일|작업).{0,10}(기록|일지)|업무\s*일지")),
 ]
-_SPLIT = re.compile(r"(?:하고|그리고|한\s*다음|한\s*뒤에?|하면서)\s+|[,，]\s*")
+_SPLIT = re.compile(r"(?:하고|그리고|한\s*다음|한\s*뒤에?|하면서)\s+|[,，]\s*|(?<=[?？])\s*")      # v5.4c 물음표 뒤에 이어진 말도 나눈다
+
+# 카드의 실제 버튼 이름(화면 actions.js RUN_LABEL 과 같게). 없는 종류는 [실행].
+RUN_WORD = {"worklog": "[저장]", "daily_report": "[저장]", "expense_close": "[경비 내역으로 확정]", "expense_delete": "[빼기]",
+            "approval_ok": "[승인]", "approval_reject": "[반려]"}
+
+
+def run_word(kind: str) -> str:
+    w = RUN_WORD.get(kind, "[실행]")
+    return w + J.josa(w.strip("[]"), "을/를")[len(w.strip("[]")):]
+
+
+def guide(kind: str, title: str) -> str:
+    """카드가 실제로 나갔을 때의 안내 한 문장(버튼 이름은 카드와 같다)."""
+    return f"{title} 확인 카드를 띄웠어요. 확인하고 {run_word(kind)} 누르거나 '네'라고 답해 주세요."
 
 
 # v5.4b 조회인지 실행인지 먼저 정한다(이 한 곳에서). 실행 말이 있으면 실행, 없고 묻는 말·끝난 일 말이 있으면 조회.
@@ -65,10 +79,15 @@ _DO = re.compile(r"(완료|끝|삭제|취소)\s*처리\s*(해|좀|부탁)|처리
 _ASK = re.compile(r"보여\s*줘|보여\s*주|알려\s*줘|알려\s*주|조회|확인해\s*줘|확인\s*좀|뭐야|뭐\s*있|뭐였|있어\s*[?？]|있어\s*$|있나|있을까|"
                   r"없어\s*[?？]|목록|내역|상태|현황|몇\s*(개|건)|어떻게\s*(돼|됐)|대기\s*중")
 _PAST = re.compile(r"완료한|완료된|삭제한|삭제된|지운|지워진|취소한|취소된|신청한|끝낸|반려된|승인된")
+# v5.4c '할 일 끝났어?'·'다 했나요?'처럼 끝을 묻는 말은 조회('완료 처리해 줘'·'끝내 줘'는 실행)
+_ENDQ = re.compile(r"(끝났|끝냈|다\s*했)\S*\s*[?？]|(끝났|끝냈|다\s*했)(나|니|는지|을까)")
+_DO_STRONG = re.compile(r"처리해|끝내\s*줘|완료해|체크해|지워|삭제해|취소해")
 
 
 def is_query(text: str) -> bool:
     t = text or ""
+    if _ENDQ.search(t) and not _DO_STRONG.search(t):
+        return True
     return not _DO.search(t) and bool(_ASK.search(t) or _PAST.search(t))
 
 
@@ -80,7 +99,7 @@ def _view(t: str):
         return "expense_status"
     if re.search(r"결재|기안|품의", t):
         return "approval_view"
-    if re.search(_TD, t, re.I) and re.search(r"완료|끝낸|끝난|체크|삭제|지운|되돌", t):
+    if re.search(_TD, t, re.I) and re.search(r"완료|끝낸|끝난|끝났|끝냈|다\s*했|체크|삭제|지운|지워진|되돌", t):
         return "todo_view"
     if re.search(_EV, t) and re.search(r"삭제|지운|지워진|취소", t):
         return "event_deleted_view"
@@ -224,6 +243,25 @@ def _pick(items):
             "note": "대상을 고르세요." if len(items) > 1 else ""}
 
 
+def _rule_kind(t: str):
+    for kind, rx in RULES:
+        if rx.search(t or ""):
+            return kind
+    return None
+
+
+def _clause(said: str, kind: str) -> str:
+    """'투두 하나 완료 처리하고 오늘 일정 알려줘' + todo_done → '투두 하나 완료 처리'. 맞는 절이 없으면 문장 그대로."""
+    parts = [p.strip() for p in _SPLIT.split(said or "") if p and p.strip()]
+    if len(parts) < 2:
+        return said
+    for p in parts:
+        k = detect(p) if is_query(p) else _rule_kind(p)
+        if k == kind or VIEW_OF.get(kind) == k or _rule_kind(p) == kind:
+            return p
+    return said
+
+
 def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
     """propose_action → {"action": 카드} | {"none": 안내(조회 결과 포함)} | {"error": 안내}"""
     from app.services import leave_ot_service as lv
@@ -233,6 +271,7 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
     kind = inp.get("kind") or detect(said)
     if kind not in KINDS:
         return {"error": "할 일을 알아듣지 못했습니다. 예: '회의록 투두 완료', '내일 일정 지워 줘', '다음 주 월요일 연차 취소'."}
+    said = _clause(said, kind)                       # v5.4c 복합 문장은 이 종류의 절만 본다(조회 판정·대상 찾기)
     if kind not in VIEWS and kind != "pjt_screen" and said and is_query(said):      # v5.4b 조회 문장에는 카드를 띄우지 않는다
         kind = _view(said) or VIEW_OF.get(kind)
         if not kind:
@@ -450,10 +489,9 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
     # 업무 기록 · 일일 업무보고
     daily = kind == "daily_report" or bool(re.search(r"일보|업무\s*보고", said or ""))
     if kind in ("worklog_view", "worklog_edit", "worklog_delete"):
-        r = RW.text_range(said, today)
-        if not r:
-            d = str(inp.get("date") or "")[:10]
-            r = (d, d) if len(d) == 10 else ((today, today) if "오늘" in (said or "") else (add_days(today, -6), today))
+        r = RW.text_range(said, today) or ((RW.rel_day(said, today),) * 2 if RW.rel_day(said, today) else None)
+        if not r:                                    # v5.4c 문장에 날짜·기간이 없으면 모델이 넘긴 date 를 쓰지 않는다: 최근 7일
+            r = (today, today) if "오늘" in (said or "") else (add_days(today, -6), today)
         rows = WL.mine(ctx, user, r[0], r[1])
         if re.search(r"일보|업무\s*보고", said or ""):
             rows = [x for x in rows if x["kind"] == "daily"]
@@ -499,7 +537,9 @@ def _view_result(ctx, user, kind, said, today) -> dict:
     if kind == "event_deleted_view":
         return out("삭제된 일정 이력은 채팅에서 볼 수 없습니다. 지금 남아 있는 일정은 '이번 주 일정 보여줘'처럼 물어보거나 [캘린더근태] 화면에서 확인해 주세요.")
     if kind == "todo_view":
-        done = bool(re.search(r"완료|끝낸|끝난|체크", said or ""))
+        if re.search(r"삭제|지운|지워진|없앤", said or ""):
+            return out("삭제된 투두 이력은 채팅에서 볼 수 없습니다. 남은 투두는 '/투두', 완료한 투두는 '할 일 완료한 거 보여줘'로 볼 수 있어요.")
+        done = bool(re.search(r"완료|끝낸|끝난|끝났|끝냈|다\s*했|체크", said or ""))
         rows = [t for t in MI.todos(ctx, user) if bool(t.get("done")) == done]
         what = "완료한 투두" if done else "남은 투두"
         if not rows:
@@ -564,10 +604,11 @@ def tool_result(r: dict) -> dict:
     if r.get("action"):
         a = r["action"]
         n = len(a.get("items") or [])
+        w = RUN_WORD.get(a["kind"], "[실행]")
         return {"ok": True, "note": f"{a['title']} 확인 카드를 보여 줌" + (f"(대상 {n}건, 사용자가 고름)" if n > 1 else "") +
-                ". 아직 처리 안 됨: 사용자가 카드의 [실행]을 누르거나 '네'라고 답해야 처리된다. 처리했다고 말하지 말고 한 문장으로 안내할 것."}
+                f". 아직 처리 안 됨: 사용자가 카드의 {w} 버튼을 누르거나 '네'라고 답해야 처리된다. 처리했다고 말하지 말고 한 문장으로 안내할 것(버튼 이름은 {w})."}
     if r.get("none"):
-        return {"ok": True, "none": True, "note": r["none"] + " 그대로 짧게 전할 것."}
+        return {"ok": True, "none": True, "note": r["none"] + " 카드는 나가지 않았다. 이 문장만 그대로 짧게 전할 것(카드를 띄웠다·띄울까요·[실행]/[확인]을 누르라고 말하지 말 것, 제목을 다시 묻지 말 것)."}
     return {"error": r.get("error") or "처리할 수 없습니다."}
 
 

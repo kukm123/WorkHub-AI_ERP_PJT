@@ -144,6 +144,7 @@ def test_stock_name_keeps_digits(sun):
 # ---------- 5. 지난 날 출퇴근 조회(기본 응답) ----------
 def test_fallback_past_punch_query_uses_that_day(client, auth, sun):
     h = auth("u_me")
+    sun.repo.update("users", "u_me", {"ai_share": True})                 # v5.4c 서버 조회 허용을 켠 사람만 서버 기록
     assert sun.ai is None
     for iso, kind in (("2026-12-18T09:00:00+09:00", "in"), ("2026-12-18T18:27:00+09:00", "out")):
         sun.repo.add("punches", {"uid": "u_me", "t": iso, "kind": kind, "samples": [], "pos": None, "site": None, "site_name": "",

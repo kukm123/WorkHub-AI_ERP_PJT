@@ -227,7 +227,7 @@ const WORK_ASK = /기록|현황|내역|시간|내용|요약|상황|몇|얼마|�
 const NOT_ASK = /할게|할래|해\s*줘|하자|찍어|등록|신청|정정|연장|취소|켜|꺼|자동|님|씨|팀장|과장|부장|차장|대리|사원|대표|팀원/;
 const SHORT = /소정.*(못|미달|부족|모자|안된|덜)|(못|덜)채운주|미달/;
 const NTH = { 첫: 1, 첫째: 1, 첫번째: 1, 둘째: 2, 두번째: 2, 셋째: 3, 세번째: 3, 넷째: 4, 네번째: 4, 다섯째: 5, 다섯번째: 5 };
-const SLASH_SCOPE = { '오늘': 'today', '주간': 'week', '이번주': 'week', '월간': 'month', '이번달': 'month', '지난주': 'week:-1', '지난달': 'month:-1', '미달': 'short' };
+const SLASH_SCOPE = { '오늘': 'today', '주간': 'week', '이번주': 'week', '월간': 'month', '이번달': 'month', '지난주': 'week:-1', '지지난주': 'week:-2', '지난달': 'month:-1', '미달': 'short' };
 const q = (scope, o = {}) => ({ scope, ...o });
 /** 질문 → 조회 조건 {scope, off?, month?, nth?, weeks?, since?}. 다른 사람·명령형·근무와 무관한 말은 null(AI 로).
  *  "오늘 근무기록은?" · "지난주 근무 현황?" · "10월 마지막주 근무는?" · "지난달 근무" · "11월 근무 현황"
@@ -236,7 +236,9 @@ export function workScope(raw) {
   const t = String(raw || '').trim();
   const sl = t.match(/^\/근무(?:\s+(\S+))?$/);
   if (sl) {
-    const [s, off] = (SLASH_SCOPE[(sl[1] || '오늘').replace(/\s/g, '')] || 'today').split(':');
+    const key = (sl[1] || '오늘').replace(/\s/g, '');
+    if (!SLASH_SCOPE[key]) return q('bad', { arg: sl[1] });                   // v5.4c 모르는 기간을 오늘로 바꾸지 않는다
+    const [s, off] = SLASH_SCOPE[key].split(':');
     return q(s, off ? { off: +off } : {});
   }
   if (t.startsWith('/') || t.length > 50 || !WORK_TOPIC.test(t) || !WORK_ASK.test(t) || NOT_ASK.test(t)) return null;
@@ -400,7 +402,11 @@ export async function run(raw) {
   if (!def[2]) return M.card({ type: 'planned', name: PLANNED_NOTE[cmd] });
   if (KIND_OF[cmd]) return punch.start(KIND_OF[cmd]);
   if (cmd === '/퇴근정정') return punch.fixStart();
-  if (cmd === '/근무') return workReport(workScope(raw) || 'today');
+  if (cmd === '/근무') {
+    const ws = workScope(raw);
+    if (ws?.scope === 'bad') return M.bot(`알 수 없는 기간입니다: ${ws.arg}. /근무 뒤에는 ${Object.keys(SLASH_SCOPE).join('·')} 중 하나를 적어 주세요. 예: /근무 지지난주`);
+    return workReport(ws || 'today');
+  }
   if (cmd === '/자동출퇴근') {
     try { return arg ? await auto.apply(arg) : await auto.show(); } catch (e) { if (e.status === 401) throw e; return M.bot('⚠ ' + e.message); }
   }

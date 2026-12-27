@@ -59,6 +59,11 @@ try {
   ok(await cards() > c0 && (await chatText()).includes('이번 주') && await bot() === 0, '/근무 주간 → 근무 기록 카드, AI 호출 없음');
   c0 = await cards(); await say('/근무 지난주');
   ok(await cards() > c0 && await bot() === 0, '/근무 지난주 → 근무 기록 카드, AI 호출 없음');
+  c0 = await cards(); await say('/근무 지지난주');
+  const wk = await ev(`import('/js/chat/messages.js').then(M => { const c = M.todayList().filter(m => m.card?.type === 'work').pop()?.card?.data || {}; return c.scope + ' ' + c.rel + ' ' + c.mon; })`);
+  ok(await cards() > c0 && wk === 'week -2 2026-11-09' && await bot() === 0, '/근무 지지난주 → 지지난주(11/9 주) 카드(오늘 카드 아님), AI 호출 없음 ' + wk);
+  c0 = await cards(); await say('/근무 엊그제');
+  ok(await cards() === c0 && (await store()).includes('알 수 없는 기간입니다: 엊그제'), '/근무 모르는 기간 → 쓸 수 있는 기간 안내(오늘 카드로 바꾸지 않음)');
   await say('/업무 배포 점검', 2000); await say('/일보', 2000);
   t0 = await store();
   ok(t0.includes('업무 기록') && t0.includes('일일 업무보고') && t0.includes('2026-11-27(금) 일일 업무보고') && await bot() === 0, '/업무 · /일보 → 초안 확인 카드(AI 호출 없음)');

@@ -305,6 +305,8 @@ def _run_read(ctx, user, call, local, today, said):
         r = chat_actions.resolve(ctx, user, inp, today, said)
         if r.get("action"):
             evs.append({"type": "action", "action": r["action"]})
+        elif (r.get("none") or r.get("error")) and not r.get("lookup"):
+            evs.append({"type": "said", "text": r.get("none") or r.get("error")})      # 화면에 내지 않음: 최종 답을 맞출 때 쓴다
         out = chat_actions.tool_result(r)
     else:
         out = {"error": "알 수 없는 도구입니다."}
@@ -340,6 +342,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
     swaps, reads, carded, half, retry, forced = [], [], False, False, False, False
     prior = [m["content"] for m in msgs if m.get("role") == "assistant" and isinstance(m.get("content"), str)]   # 이전 답(섞임 제거용)
     shown = set()                                    # 이번 턴에 낸 카드: entry · proposal · action · dashboard
+    told = []                                        # v5.4c 모델이 부른 확인 작업의 서버 결과: 카드 안내 또는 대상 없음 문장
     punch = False
     for rnd in range(LOOKUP_ROUNDS + 1):
         body, calls = "", []
@@ -372,11 +375,17 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
             for i, c in enumerate(calls):
                 evs, out = _run_read(ctx, user, c, local, today, said)
                 for e in evs:
+                    if e["type"] == "said":
+                        told.append(e["text"])
+                        continue
                     carded = carded or e["type"] in ("entry", "dashboard", "action")
                     shown.add(e["type"])
+                    if e["type"] == "action":
+                        told.append(chat_actions.guide(e["action"]["kind"], e["action"]["title"]))
                     yield e
-                if c.get("name") == "propose_action":                # v5.4 이 종류는 모델이 이미 처리(서버가 다시 만들지 않음)
+                if c.get("name") == "propose_action":                # v5.4 이 종류는 서버가 이미 찾아봄(카드든 대상 없음이든 다시 만들지 않음)
                     shown.add("act:" + str((c.get("input") or {}).get("kind") or ""))
+                    shown.add("acted")
                 if c.get("name") in ("lookup_my_info", "lookup_stock", "lookup_pjt"):
                     reads.append((c["name"], out))
                 results.append({"type": "tool_result", "tool_use_id": ids[i], "content": json.dumps(out, ensure_ascii=False)})
@@ -406,7 +415,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
             clean = ""
         if reads and (not clean or CG.blocked(clean) or found):
             clean = CG.answer(reads, said)
-        for ev in _complete(ctx, user, said, today, local, clean, reads, shown):   # v5.3 서버 보완(아래)
+        for ev in _complete(ctx, user, said, today, local, clean, reads, shown, told):   # v5.3 서버 보완(아래)
             if ev["type"] == "text":
                 clean = ev["text"]
             else:
@@ -425,7 +434,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
 
 
 ENTRY_GUIDE = "아래 양식을 확인하고 [입력]을 누르거나 '입력'이라고 답해 주세요(항목은 [수정]이나 말로 고칠 수 있어요)."
-RUN_WORD = {"worklog": "[저장]", "daily_report": "[저장]", "expense_close": "[경비 내역으로 확정]"}
+RUN_WORD = chat_actions.RUN_WORD                   # 카드 버튼 이름(화면과 같게)
 
 
 def action_events(ctx, user, todo, today, said):
@@ -435,7 +444,7 @@ def action_events(ctx, user, todo, today, said):
         r = chat_actions.resolve(ctx, user, {"kind": k}, today, part if len(part) > 4 else said)
         if r.get("action"):
             yield {"type": "action", "action": r["action"]}
-            notes.append(f"{r['action']['title']} 확인 카드를 띄웠어요. 확인하고 {RUN_WORD.get(k, '[실행]')}을 누르거나 '네'라고 답해 주세요.")
+            notes.append(chat_actions.guide(k, r["action"]["title"]))
         elif r.get("none") or r.get("error"):
             notes.append(r.get("none") or r.get("error"))
     if notes:
@@ -458,7 +467,41 @@ def _stale_request(ev, said, prev) -> bool:
     return False
 
 
-def _complete(ctx, user, said, today, local, clean, reads, shown):
+# v5.4c 카드 안내·버튼·'네' 안내, 대상을 다시 묻는 말: 카드가 실제로 나갔을 때만 서버 문장으로 한 번 남긴다
+CARD_TALK = re.compile(r"확인\s*카드|카드를\s*띄|카드로\s*(준비|보여|띄|만들)|띄울까요|띄워\s*드릴|"
+                       r"\[(실행|저장|확인|확정|입력|빼기|승인|반려|예|경비 내역으로 확정)\]\s*(을|를)?\s*(누르|눌러)|'네'\s*라고\s*답|\"네\"\s*라고\s*답|"
+                       r"(제목|내용|품목|대상).{0,12}알려\s*주(시면|세요)|조회가\s*필요|(완료|삭제|취소|처리|진행|기록|저장|확정|입고|불출)할까요")
+TOPIC = [(re.compile(r"^todo_"), chat_actions._TD), (re.compile(r"^event_"), chat_actions._EV), (re.compile(r"^leave_"), r"연차|휴가|반차"),
+         (re.compile(r"^ot_"), r"연장|야근"), (re.compile(r"^expense_"), r"경비"), (re.compile(r"^approval_"), r"결재|기안|품의"),
+         (re.compile(r"^stock_"), r"재고|입고|불출|출고|품목"), (re.compile(r"^(worklog|daily_report)"), chat_actions._LOG + r"|업무\s*기록"),
+         (re.compile(r"^pjt_"), r"PJT|프로젝트")]
+
+
+def _sentences(s: str) -> list:
+    return [p for p in re.split(r"(?<=[.!?다요])\s+|\n+", s or "") if p.strip()]
+
+
+def _fit_reply(clean: str, said: str, kinds: list, server: list) -> str:
+    """최종 답을 이번 턴의 실제 카드·서버 결과에 맞춘다.
+    - 모든 절이 확인 작업·서버 조회 종류면 서버 문장(카드 안내·대상 없음·안내)만 남긴다(앞 대화 주제·되묻기 없이).
+    - 조회가 섞이면 모델 답에서 카드 안내·되묻기와 그 작업 주제 문장을 빼고 서버 문장을 붙인다.
+    - 같은 문장은 한 번만."""
+    server = list(dict.fromkeys(s for s in server if s))
+    if not server:
+        return clean
+    parts = [p.strip() for p in chat_actions._SPLIT.split(said or "") if p and p.strip()] or [said]
+    pure = all(chat_actions.detect(p) for p in parts) or \
+        (not chat_actions.detect_all(said) and not CG.guess_topic(said))
+    if pure:
+        return "\n".join(server)
+    topics = [rx for pat, rx in TOPIC for k in kinds if pat.search(k)]
+    keep = [s for s in _sentences(clean) if not CARD_TALK.search(s) and not any(re.search(t, s, re.I) for t in topics)]
+    body = " ".join(keep).strip()
+    rest = [s for s in server if s not in body]
+    return "\n\n".join([body] + ["\n".join(rest)] if body else ["\n".join(rest)]).strip()
+
+
+def _complete(ctx, user, said, today, local, clean, reads, shown, told=None):
     """v5.3 모델 답을 서버가 마무리한다. 카드·조회 이벤트를 내고, 마지막에 고친 답을 {"type":"text"} 로 낸다(저장은 하지 않음).
     1) 완료·삭제·취소·확정·기록 요청인데 확인 카드가 없으면 서버가 카드를 만든다(복합 문장의 빠진 쪽 포함). '지원하지 않습니다'는 지운다.
     2) '아래 양식'이라고 했는데 등록 양식이 없으면 문장에서 일정·시각·제목을 읽어 양식을 만든다. 못 만들면 '아래 양식' 문구를 빼고 빠진 것을 묻는다.
@@ -469,19 +512,24 @@ def _complete(ctx, user, said, today, local, clean, reads, shown):
     todo = [(k, p) for k, p in chat_actions.detect_all(said) if "act:" + k not in shown and not (k == "event_edit" and "entry" in shown)]
     views = [(k, p) for k, p in todo if k in chat_actions.VIEWS]       # v5.4b 조회 문장: 카드 없이 서버 조회 결과로 답한다
     todo = [(k, p) for k, p in todo if k not in chat_actions.VIEWS]
-    if views:
+    if views and not told:                                             # 모델이 부른 확인 작업의 결과가 있으면 그것으로(아래에서 맞춤)
         vt = "\n\n".join(ev["text"] for ev in action_events(ctx, user, views, today, said) if ev["type"] == "text")
         if vt:
             shown.add("view")
-            clean = vt if not todo else f"{clean}\n\n{vt}".strip()
+            clean = vt if not todo and not told else f"{clean}\n\n{vt}".strip()
     if todo:
         clean = " ".join(p for p in re.split(r"(?<=[.!?다요])\s+", clean or "") if p.strip() and not re.search(r"지원하지\s*않|아직\s*(처리|지원)|할\s*수\s*없|화면에서\s*(해|처리)", p)).strip()
+    server = list(told or [])
     for ev in action_events(ctx, user, todo, today, said):     # v5.4 절마다 카드(복합 요청은 카드 각각)
         if ev["type"] == "text":
-            clean = f"{clean}\n\n{ev['text']}".strip() if clean else ev["text"]
+            server += ev["text"].split("\n")
         else:
             shown.add("action")
             yield ev
+    if server and "entry" not in shown and "proposal" not in shown:     # v5.4c 답 글을 실제 카드·서버 결과에 맞춘다
+        kinds = [k for k, _ in chat_actions.detect_all(said)] + [s[4:] for s in shown if s.startswith("act:")]
+        clean = _fit_reply(clean, said, kinds, server)
+        shown.add("fitted")
     full = None
     if "entry" not in shown and "proposal" not in shown and CG.REGISTER.search(said) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|투두|할\s*일", said):
         full = CG.entry_from_text(said, today)               # v5.4 날짜·시각·제목이 다 있으면 회의실·참석자를 묻지 말고 양식
@@ -502,7 +550,7 @@ def _complete(ctx, user, said, today, local, clean, reads, shown):
             inp, _ = CG.fix_command({"command": p["command"], "args": p["args"], "summary": p["summary"]}, said, today)
             shown.add("proposal")
             yield {"type": "tool", "name": "propose_command", "input": inp}
-    if not shown:
+    if not (shown - {"fitted", "acted"}):
         call = CG.lookup_intent(said, today)
         names = {n for n, _ in reads}
         if call and (CG.FAIL.search(clean or "") or (call["name"] == "lookup_stock" and "lookup_stock" not in names) or not clean):
@@ -564,7 +612,7 @@ def _server_only(ctx, user, text, today, local=None):
             call = CG.lookup_intent(p, today)
             if call:
                 call, _ = _fix_call(call, p, today)
-                _, out = _run_read(ctx, {**user, "ai_share": True}, call, local, today, p)
+                _, out = _run_read(ctx, user, call, local, today, p)
                 texts.insert(0, CG.answer([(call["name"], out)], p))
         return texts, evs
     if CG.REGISTER.search(text) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|투두|할\s*일|경비|재고|PJT", text, re.I):
@@ -586,7 +634,7 @@ def _server_only(ctx, user, text, today, local=None):
         past = chat_actions.is_query(text) and inp.get("topic") in ("punches", "week", "leave", "ot") and \
             (inp.get("from") or today) != today                      # v5.4b '지난주 금요일 퇴근 기록 보여줘'는 그날 기록으로
         if past or not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|위치", text):
-            _, out = _run_read(ctx, {**user, "ai_share": True}, call, local, today, text)   # AI 없이 서버가 답하므로 서버 기록을 본다
+            _, out = _run_read(ctx, user, call, local, today, text)    # v5.4c AI 없이 답할 때도 '서버 조회 허용' 설정을 따른다
             return [CG.answer([(call["name"], out)], text)], []
     return None
 
