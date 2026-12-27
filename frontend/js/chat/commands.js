@@ -76,7 +76,13 @@ function isOpen(m) {
   if (!c || m.demo) return false;
   if (c.type === 'entry') return !c.state || c.state === 'edit';
   if (c.type === 'explist') return !!c.live && !c.confirmed && !c.state;
-  return ['proposal', 'action', 'ask'].includes(c.type) && !c.state;
+  return ['proposal', 'action', 'ask', 'consent', 'missout', 'fixout'].includes(c.type) && !c.state;   // v5.4b 동의·퇴근 누락·정정 카드도 '취소' 대상
+}
+/** 바로 앞 봇 말이 '방금 카드를 닫았다'는 안내인가(연속 '취소'는 그다음 열린 카드로 넘어간다) */
+const CANCEL_ACK = /^(진행하지 않았습니다|등록하지 않았습니다|알겠습니다\. 진행하지 않을게요|취소했습니다\.|퇴근 정정을 취소했습니다|\d+월 경비 목록을 닫았습니다)/;
+function isCancelAck(m) {
+  if (m.kind === 'card') return ['cancel', 'no'].includes(m.card?.state);   // 버튼으로 막 닫은 카드
+  return m.kind === 'text' && (m.cancelAck || CANCEL_ACK.test(String(m.text || '').trim()));
 }
 function targetOf(m, no) {
   const c = m.card;
@@ -85,6 +91,8 @@ function targetOf(m, no) {
   if (c.type === 'action') return { mid: m.id, action: true, cancel: no };
   if (c.type === 'ask') return { mid: m.id, ask: true, cancel: no };
   if (c.type === 'explist') return no ? { mid: m.id, explist: true } : null;
+  if (c.type === 'consent' || c.type === 'missout') return no ? { mid: m.id, punchAsk: true } : null;
+  if (c.type === 'fixout') return no ? { mid: m.id, fixout: true } : null;
   return null;
 }
 export function pendingGo(raw) {
@@ -94,9 +102,10 @@ export function pendingGo(raw) {
   const bots = [...M.todayList()].reverse().filter(m => m.who === 'bot' && m.kind !== 'typing' && !m.hint);   // 수정 중 안내(hint)는 건너뛰고 그 카드를 본다
   const last = bots[0];
   if (!last || last.demo) return null;
-  if (no) {                                   // v5.4 '취소': 바로 앞 카드 → 묻던 질문 → 아직 열려 있는 가장 최근 카드 하나(한 번에 하나만)
+  if (no) {                                   // v5.4b '취소': 바로 앞 카드 → 묻던 질문 → (바로 앞이 '방금 닫았다'는 안내일 때만) 아직 열린 가장 최근 카드 하나
     if (isOpen(last)) return targetOf(last, true);
     if (last.kind === 'text' && ASKING.test(String(last.text || '').trim())) return { mid: last.id, question: true };
+    if (!isCancelAck(last)) return { none: true };   // 카드 없는 새 답(조회 결과·안내·못 알아들음) 뒤의 '취소'는 앞의 오래된 카드를 닫지 않는다
     const open = bots.find(isOpen);
     return open ? targetOf(open, true) : { none: true };
   }
@@ -147,7 +156,9 @@ export async function runText(raw, history = []) {
   if (go?.ask) return punch.answer(go.mid, !go.cancel);
   if (go?.question) return M.bot('알겠습니다. 진행하지 않을게요.');
   if (go?.explist) return expense.cancelList(go.mid);
-  if (go?.none) return M.bot('지금 취소할 열린 카드가 없습니다. 이미 저장된 신청을 취소하려면 \'다음 주 월요일 연차 취소\'처럼 말해 주세요.');      // '취소'는 지금 묻던 것만 접는다(앞의 다른 요청을 꺼내지 않는다)
+  if (go?.punchAsk) return punch.closeAsk(go.mid);
+  if (go?.fixout) return punch.fixAnswer(go.mid, 'cancel');
+  if (go?.none) return M.bot('지금 취소할 열린 카드가 없습니다. 이미 저장된 신청을 취소하려면 \'다음 주 월요일 연차 취소해 줘\'처럼 말해 주세요.');      // '취소'는 지금 묻던 것만 접는다(앞의 다른 요청을 꺼내지 않는다)
   if (raw.startsWith('/')) { const done = await slash(raw, history); if (done !== false) return done; }
   if (expense.take(raw)) return;              // 결제 문자·"12/16 택시 12800원"처럼 형식이 분명한 경비 한 줄은 바로 담는다
   return askBot(raw, history, false);         // v5.0 그 밖의 자연어는 화면 규칙보다 서버 AI 가 먼저(재고·PJT·근무·경비 조회도 AI 도구로)

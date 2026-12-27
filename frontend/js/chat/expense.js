@@ -97,6 +97,7 @@ export function armAdd() {
 }
 
 export function take(text, force = arm) {
+  if (/고쳐|고치|수정|바꿔|변경|빼\s*(줘|주)|빼줘|지워|삭제|취소해/.test(String(text || ''))) { arm = false; return false; }   // 고치기·빼기 말은 새 경비로 담지 않는다
   const row = parse(text, today(), force);
   if (!row) { arm = false; return false; }
   arm = false;

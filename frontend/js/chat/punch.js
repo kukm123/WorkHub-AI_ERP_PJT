@@ -348,6 +348,14 @@ export async function fixAnswer(mid, what) {
 }
 
 /** 위치정보 동의 카드의 (동의)/(동의 안 함). 동의하면 이어서 GPS 기록, 안 하면 시간만 기록으로. */
+/** v5.4b 채팅 '취소': 위치 동의·퇴근 누락 카드를 닫는다(아무것도 기록하지 않는다). */
+export function closeAsk(mid) {
+  const m = M.find(mid);
+  if (!m || m.card.state) return;
+  m.card.state = 'cancel'; M.save();
+  return M.bot(m.card.type === 'missout' ? '취소했습니다. 출근을 기록하지 않았습니다.' : '취소했습니다. 출퇴근을 기록하지 않았습니다.');
+}
+
 export async function consent(mid, yes) {
   const m = M.find(mid);
   if (!m || m.card.state) return;

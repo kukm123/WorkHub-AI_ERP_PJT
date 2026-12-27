@@ -37,7 +37,7 @@ export function html(m) {
     case 'consent': {           // 위치정보 수집·이용 동의(운영, 첫 GPS 기록 전)
       const done = c.state;
       return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">위치정보 수집·이용 동의</div><div class="small" style="line-height:1.6">${esc(c.text)}</div>
-        <div class="row mt">${done ? chip(done === 'yes' ? '동의함' : '동의 안 함', done === 'yes' ? 'ok' : '')
+        <div class="row mt">${done ? chip(done === 'yes' ? '동의함' : done === 'cancel' ? '취소함' : '동의 안 함', done === 'yes' ? 'ok' : '')
           : `<button class="btn btn-p" data-act="chat-consent" data-do="yes" data-mid="${m.id}">동의</button><button class="btn" data-act="chat-consent" data-do="no" data-mid="${m.id}">동의 안 함(시간만 기록)</button>`}</div></div>`;
     }
     case 'punch': {
@@ -66,14 +66,14 @@ export function html(m) {
         <div class="sum-times"><div><div class="small muted">출근</div><div class="row" style="align-items:center;gap:.35rem"><div class="bold tabular">${c.in ? hm(c.in) : '-'}</div>${mapBtn('in', c.in)}</div></div><div><div class="small muted">퇴근</div><div class="row" style="align-items:center;gap:.35rem"><div class="bold tabular">${c.out ? hm(c.out) : '-'}</div>${mapBtn('out', c.out)}</div></div>${mapRow()}<div><div class="small muted">오늘 근무</div><div class="bold tabular">${c.worked == null ? '…' : hh(c.worked)}</div></div></div>
         ${many ? `<div class="small mb">오늘 기록 ${c.pairs.map(([a, b]) => `<span class="chip tabular">${span(a, b)}</span>`).join(' ')}</div>` : ''}
         <div class="small">${c.week_worked == null ? '이번 주 실근무 집계 중…' : `이번 주 실근무 <b>${hh(c.week_worked)}</b> / 소정 <b>${hh(c.week_sched)}</b>${c.week_ot ? ` · 초과 ${hh(c.week_ot)}` : ''}`}</div>
-        <div class="small muted mt">업무 기록·일정·경비가 연동되면 일일 업무보고 초안이 여기에 함께 만들어집니다(예정).</div></div>`;
+        <div class="small muted mt">일일 업무보고는 '일일 업무보고 만들어 줘'라고 말하면 오늘 업무 기록·일정으로 초안을 만들어 드려요(저장은 확인 카드 뒤에).</div></div>`;
     }
     case 'missout': {        // 지난 날 출근이 열린 채로 출근하려 할 때(v4.51)
       const done = c.state, at = `${md(c.in.t.slice(0, 10))} ${hm(c.in.t)}`;
       return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">퇴근 기록 없음</div>
         <div class="bold" style="line-height:1.5">${at} ${esc(c.in.kind_name)} 후 퇴근 기록이 없습니다. 철야 근무였나요, 퇴근을 못 찍었나요?</div>
         <div class="small muted mt">철야: 지금 퇴근으로 기록하고(출근~지금이 ${md(c.in.t.slice(0, 10))} 근무) 이어서 출근합니다. · 퇴근 누락: 실제 퇴근 시각을 입력하면 관리자 확인 후 반영되고, 이어서 출근합니다.</div>
-        <div class="row mt">${done ? chip(done === 'night' ? '철야 → 지금 퇴근' : '퇴근 누락 → 시각 입력', 'ok')
+        <div class="row mt">${done ? (done === 'cancel' ? chip('취소함') : chip(done === 'night' ? '철야 → 지금 퇴근' : '퇴근 누락 → 시각 입력', 'ok'))
           : `<button class="btn" data-act="chat-miss" data-do="night" data-mid="${m.id}">철야였어요 (지금 퇴근)</button><button class="btn btn-p" data-act="chat-miss" data-do="miss" data-mid="${m.id}">퇴근을 못 찍었어요</button>`}</div></div>`;
     }
     case 'fixout': {         // 퇴근 시각 입력 → 관리자 확인(v4.51)

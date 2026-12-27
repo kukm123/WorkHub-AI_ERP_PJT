@@ -161,6 +161,17 @@ try {
   ok((await openCards()).includes('action') && !(await api('/todos')).some(x => x.done), "AI 없이 '투두 하나 완료 처리해 줘' → 완료 확인 카드(완료 안 됨)");
   await say('취소');
 
+  // 11) v5.4b 카드 없는 새 답 뒤의 '취소'는 앞의 오래된 카드를 닫지 않는다 · 조회 문장은 카드 없이 · 고치기 말은 경비로 담지 않음
+  await clear(); await say('/연차 2026-11-30', 2500);
+  await say('업무 기록 있어?', 2500);
+  ok(JSON.stringify(await openCards()) === '["proposal"]', "'업무 기록 있어?' → 새 카드 없음(조회 답) " + JSON.stringify(await openCards()));
+  await say('취소', 1200); t = await store();
+  ok(t.includes('지금 취소할 열린 카드가 없습니다') && JSON.stringify(await openCards()) === '["proposal"]', "조회 답 뒤 '취소' → 앞의 연차 제안은 그대로(닫았다고 하지 않음)");
+  const e0 = ((await api('/expenses')).items || []).length;
+  await say('11/16 택시 경비를 15000원으로 고쳐 줘', 2500);
+  ok(((await api('/expenses')).items || []).length === e0 && !(await openCards()).includes('action'), "'…15000원으로 고쳐 줘' → 새 경비로 담지 않음, 카드 없음");
+  ok(!(await api('/leaves')).some(l => l.date === '2026-11-30'), '연차 저장 없음');
+
   ok(!errors.length, '화면 예외 없음 ' + errors.join(' | '));
   console.log(`\n점검 ${n}건`);
 } finally { ws.close(); proc.kill(); }

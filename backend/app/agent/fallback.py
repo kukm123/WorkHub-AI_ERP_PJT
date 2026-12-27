@@ -5,6 +5,7 @@
 import re
 
 from app.domain.dates import add_days, near_date
+from app.domain.josa import josa
 
 HELP = ("사용할 수 있는 명령: /출근 /퇴근 /직출근 /직퇴근 /외근 /퇴근정정 · /연차 12/24 · /반차 내일 · /연장 2 · /도움말. "
         "/업무 내용 · /일보 는 초안 확인 카드로 저장합니다. 경비는 경비 버튼에서 서버에 담습니다.")
@@ -220,7 +221,7 @@ def reply(text: str, today: str, state: dict | None = None) -> dict:
             return {"reply": "오전반차인가요, 오후반차인가요? 예: '내일 오전반차'", "proposal": None}
         kind = ("/오전반차" if "오전" in t else "/오후반차") if half else "/연차"
         label = ("보상휴가 " if boo else "") + (("오전반차" if "오전" in t else "오후반차") if half else "종일" if boo else "연차")
-        return {"reply": f"{d} {label}을(를) 신청할까요? 아래 [실행]을 눌러 주세요.", "proposal": prop(kind, d + (" 보상" if boo else ""), f"{d} {label} 등록")}
+        return {"reply": f"{d} {josa(label, '을/를')} 신청할까요? 아래 [실행]을 눌러 주세요.", "proposal": prop(kind, d + (" 보상" if boo else ""), f"{d} {label} 등록")}
     if ot:
         rs = REASON.search(t)                               # 사유는 따로 떼어 내 시간·질문 판단에 섞이지 않게 한다
         body = (t[:rs.start()] if rs else t).strip(" ,.")

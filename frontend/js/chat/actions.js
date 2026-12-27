@@ -8,7 +8,13 @@ import { del, patch, post } from '../core/api.js';
 import { chip, esc } from '../core/util.js';
 import * as M from './messages.js';
 
-const RUN_LABEL = { worklog: '저장', daily_report: '저장', expense_close: '확정', approval_ok: '승인', approval_reject: '반려' };
+/** 받침이 있으면 '을', 없으면 '를': 업무 기록을 · 일일 업무보고를 */
+function josa(w) {
+  const c = String(w || '').trim().slice(-1).charCodeAt(0);
+  return c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 ? '을' : '를';
+}
+
+const RUN_LABEL = { worklog: '저장', daily_report: '저장', expense_close: '경비 내역으로 확정', expense_delete: '빼기', approval_ok: '승인', approval_reject: '반려' };
 
 export function show(a) {
   return M.card({ type: 'action', ...a, pick: a.pick ?? null, state: '' });
@@ -89,6 +95,7 @@ export async function act(mid, what, byChat = false) {
       if (!ok && !note) { c.err = '반려 사유를 적어 주세요.'; M.save(); return byChat ? M.bot('반려 사유를 카드에 적은 뒤 [반려]를 눌러 주세요.') : undefined; }
       await post(`/approvals/${it.id}/decide`, { ok, note }); return done(m, `${ok ? '승인' : '반려'}했습니다. ${it.label}`);
     }
+    if (c.kind === 'expense_delete') { await del(`/expenses/${it.id}`); return done(m, `경비에서 뺐습니다. ${it.label}`); }
     if (c.kind === 'stock_in' || c.kind === 'stock_out') { await post('/stock/moves', it.patch); return done(m, `${it.label} 처리했습니다.`); }
     if (c.kind === 'expense_close') {                       // v5.4 카드에서 그달 체크된 건·합계를 보고 [확정](또는 '네') 뒤에만 확정
       await post('/expenses/months', { month: c.month });
@@ -98,7 +105,7 @@ export async function act(mid, what, byChat = false) {
       const text = String(c.text || '').trim();
       if (!text) { c.err = '내용을 적어 주세요.'; M.save(); return; }
       await post('/worklogs', { date: c.date, kind: c.wk, text });
-      return done(m, `${c.title}을(를) 저장했습니다(${c.date}).`);
+      return done(m, `${c.title}${josa(c.title)} 저장했습니다(${c.date}).`);
     }
   } catch (e) {
     if (e.status === 401) throw e;

@@ -425,7 +425,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
 
 
 ENTRY_GUIDE = "아래 양식을 확인하고 [입력]을 누르거나 '입력'이라고 답해 주세요(항목은 [수정]이나 말로 고칠 수 있어요)."
-RUN_WORD = {"worklog": "[저장]", "daily_report": "[저장]", "expense_close": "[확정]"}
+RUN_WORD = {"worklog": "[저장]", "daily_report": "[저장]", "expense_close": "[경비 내역으로 확정]"}
 
 
 def action_events(ctx, user, todo, today, said):
@@ -467,6 +467,13 @@ def _complete(ctx, user, said, today, local, clean, reads, shown):
        빈 결과는 '없습니다'로, 실제 서버 오류(error)만 실패로 말한다.
     5) 일정 질문에는 근무시간 줄을 붙이지 않는다."""
     todo = [(k, p) for k, p in chat_actions.detect_all(said) if "act:" + k not in shown and not (k == "event_edit" and "entry" in shown)]
+    views = [(k, p) for k, p in todo if k in chat_actions.VIEWS]       # v5.4b 조회 문장: 카드 없이 서버 조회 결과로 답한다
+    todo = [(k, p) for k, p in todo if k not in chat_actions.VIEWS]
+    if views:
+        vt = "\n\n".join(ev["text"] for ev in action_events(ctx, user, views, today, said) if ev["type"] == "text")
+        if vt:
+            shown.add("view")
+            clean = vt if not todo else f"{clean}\n\n{vt}".strip()
     if todo:
         clean = " ".join(p for p in re.split(r"(?<=[.!?다요])\s+", clean or "") if p.strip() and not re.search(r"지원하지\s*않|아직\s*(처리|지원)|할\s*수\s*없|화면에서\s*(해|처리)", p)).strip()
     for ev in action_events(ctx, user, todo, today, said):     # v5.4 절마다 카드(복합 요청은 카드 각각)
@@ -487,7 +494,7 @@ def _complete(ctx, user, said, today, local, clean, reads, shown):
             yield {"type": "entry", "entry": r["entry"]}
             clean = ENTRY_GUIDE
         elif CG.CARD_CLAIM.search(clean or "") or not clean:
-            ask = r.get("error") or ("일정의 " + "·".join(entry_service.LABEL.get(k, k) for k in r.get("missing") or []) + "을(를) 알려 주세요." if r.get("missing") else "")
+            ask = r.get("error") or (_ask_missing(r["missing"]) if r.get("missing") else "")
             clean = ask or "등록 양식을 만들지 못했습니다. 날짜·시각·제목을 함께 말해 주세요."
     if "proposal" not in shown and "action" not in shown and CG.PROP_CLAIM.search(clean or ""):
         p = CG.proposal_from_text(said, today)
@@ -557,7 +564,7 @@ def _server_only(ctx, user, text, today, local=None):
             call = CG.lookup_intent(p, today)
             if call:
                 call, _ = _fix_call(call, p, today)
-                _, out = _run_read(ctx, user, call, local, today, p)
+                _, out = _run_read(ctx, {**user, "ai_share": True}, call, local, today, p)
                 texts.insert(0, CG.answer([(call["name"], out)], p))
         return texts, evs
     if CG.REGISTER.search(text) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|투두|할\s*일|경비|재고|PJT", text, re.I):
@@ -569,16 +576,29 @@ def _server_only(ctx, user, text, today, local=None):
                         [{"type": "proposal", "proposal": {"entry": r["entry"], "summary": entry_service.summary(r["entry"])}}])
             miss = r.get("missing") or []
             if miss:
-                return [("일정의 " + "·".join(entry_service.LABEL.get(k, k) for k in miss) + "을(를) 알려 주세요."
-                         + (" 반복은 끝나는 날이 필요해요. 예: '매주 월요일 10시 주간 회의, 1월 말까지'" if "repeat_until" in miss else ""))], []
+                return [_ask_missing(miss)], []
             if r.get("error"):
                 return [r["error"]], []
     call = CG.lookup_intent(text, today)
-    if call and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|위치", text):
+    if call:
         call, _ = _fix_call(call, text, today)
-        _, out = _run_read(ctx, user, call, local, today, text)
-        return [CG.answer([(call["name"], out)], text)], []
+        inp = call.get("input") or {}
+        past = chat_actions.is_query(text) and inp.get("topic") in ("punches", "week", "leave", "ot") and \
+            (inp.get("from") or today) != today                      # v5.4b '지난주 금요일 퇴근 기록 보여줘'는 그날 기록으로
+        if past or not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|위치", text):
+            _, out = _run_read(ctx, {**user, "ai_share": True}, call, local, today, text)   # AI 없이 서버가 답하므로 서버 기록을 본다
+            return [CG.answer([(call["name"], out)], text)], []
     return None
+
+
+def _ask_missing(miss) -> str:
+    """빠진 것만 자연스럽게 묻는다: '반복 끝 날짜와 시간을 알려 주세요.' (을(를) 같은 겹 조사 없이)"""
+    from app.domain.josa import ask_list
+    order = sorted(miss, key=lambda k: 0 if k == "repeat_until" else 1)
+    s = ask_list([entry_service.LABEL.get(k, k) for k in order])
+    if "repeat_until" in miss:
+        s += " 반복은 끝나는 날이 있어야 만들 수 있어요. 예: '1월 말까지', '4주 동안'."
+    return s
 
 
 def _fallback_events(ctx, user, text, today, reason, local=None):
