@@ -70,12 +70,36 @@ const GO_WORD = /^(실행|실행해(줘|요|주세요)?|진행(해줘|해요|해
 const NO_WORD = /^(취소|취소해(줘|요|주세요)?|아니(요|야|오)?|아뇨|안\s*해|하지\s*마|됐어|ㄴㄴ|노)[.!~]?$/;
 /** 짧은 대답이면 직전 my AI 답에서 실행(또는 취소)할 것 하나를 찾는다: 말풍선 [실행] 버튼(하나일 때), 아직 누르지 않은 제안 카드,
  *  v5.0 아직 입력 전인 일정·투두 등록 양식 카드. 이미 실행·입력·취소한 것은 다시 하지 않는다. */
+/** v5.4 아직 열려 있는(확인·취소 전) 카드인가: 제안·등록 양식·확인 카드·출퇴근 확인·경비 확정 목록 */
+function isOpen(m) {
+  const c = m.kind === 'card' ? m.card : null;
+  if (!c || m.demo) return false;
+  if (c.type === 'entry') return !c.state || c.state === 'edit';
+  if (c.type === 'explist') return !!c.live && !c.confirmed && !c.state;
+  return ['proposal', 'action', 'ask'].includes(c.type) && !c.state;
+}
+function targetOf(m, no) {
+  const c = m.card;
+  if (c.type === 'proposal') return { mid: m.id, proposal: true, cancel: no };
+  if (c.type === 'entry') return { mid: m.id, entry: true, editing: c.state === 'edit', cancel: no };
+  if (c.type === 'action') return { mid: m.id, action: true, cancel: no };
+  if (c.type === 'ask') return { mid: m.id, ask: true, cancel: no };
+  if (c.type === 'explist') return no ? { mid: m.id, explist: true } : null;
+  return null;
+}
 export function pendingGo(raw) {
   const t = String(raw || '').trim();
   const go = GO_WORD.test(t), no = !go && NO_WORD.test(t);
   if (!go && !no) return null;
-  const last = [...M.todayList()].reverse().find(m => m.who === 'bot' && m.kind !== 'typing' && !m.hint);   // 수정 중 안내(hint)는 건너뛰고 그 카드를 본다
+  const bots = [...M.todayList()].reverse().filter(m => m.who === 'bot' && m.kind !== 'typing' && !m.hint);   // 수정 중 안내(hint)는 건너뛰고 그 카드를 본다
+  const last = bots[0];
   if (!last || last.demo) return null;
+  if (no) {                                   // v5.4 '취소': 바로 앞 카드 → 묻던 질문 → 아직 열려 있는 가장 최근 카드 하나(한 번에 하나만)
+    if (isOpen(last)) return targetOf(last, true);
+    if (last.kind === 'text' && ASKING.test(String(last.text || '').trim())) return { mid: last.id, question: true };
+    const open = bots.find(isOpen);
+    return open ? targetOf(open, true) : { none: true };
+  }
   if (go && last.quick?.length === 1 && !last.quickUsed) return { mid: last.id, quick: last.quick[0] };
   if (last.kind === 'card' && last.card?.type === 'proposal' && !last.card.state) return { mid: last.id, proposal: true, cancel: no };
   if (last.kind === 'card' && last.card?.type === 'entry' && !last.card.state) return { mid: last.id, entry: true, cancel: no };
@@ -90,7 +114,7 @@ const ASKING = /[?？]\s*$|알려\s*주세요[.!]?\s*$|골라\s*주세요[.!]?\s
 /** v5.0 등록 양식을 채팅으로 확인: [입력]과 같이 저장하고 결과를 한 줄로 답한다. "취소"면 저장하지 않는다. */
 async function entryByChat(mid, cancel, editing = false) {
   const m = M.find(mid);
-  if (cancel) { await EN.action(mid, 'cancel'); return M.bot('등록하지 않았습니다.'); }
+  if (cancel) { await EN.action(mid, 'cancel'); return M.bot(`등록하지 않았습니다.${m?.card?.entry ? ' ' + EN.summaryOf(m.card.entry) : ''}`); }
   if (editing) {                              // v5.2 수정 중 "입력해": 고친 값이 맞으면 적용 후 저장, 아니면 한 줄 안내(값은 그대로 둔다)
     await EN.action(mid, 'apply');
     if (m?.card?.state === 'edit') { const h = M.bot(`아직 고치는 중이에요. ${m.card.err || ''} 값을 고친 뒤 [수정 적용]을 누르거나 다시 '입력'이라고 답해 주세요.`.replace(/\s+/g, ' ')); h.hint = true; M.save(); return h; }
@@ -121,7 +145,9 @@ export async function runText(raw, history = []) {
   if (go?.entry) return entryByChat(go.mid, go.cancel, go.editing);
   if (go?.action) return ACT.act(go.mid, go.cancel ? 'cancel' : 'run', true);
   if (go?.ask) return punch.answer(go.mid, !go.cancel);
-  if (go?.question) return M.bot('알겠습니다. 진행하지 않을게요.');      // '취소'는 지금 묻던 것만 접는다(앞의 다른 요청을 꺼내지 않는다)
+  if (go?.question) return M.bot('알겠습니다. 진행하지 않을게요.');
+  if (go?.explist) return expense.cancelList(go.mid);
+  if (go?.none) return M.bot('지금 취소할 열린 카드가 없습니다. 이미 저장된 신청을 취소하려면 \'다음 주 월요일 연차 취소\'처럼 말해 주세요.');      // '취소'는 지금 묻던 것만 접는다(앞의 다른 요청을 꺼내지 않는다)
   if (raw.startsWith('/')) { const done = await slash(raw, history); if (done !== false) return done; }
   if (expense.take(raw)) return;              // 결제 문자·"12/16 택시 12800원"처럼 형식이 분명한 경비 한 줄은 바로 담는다
   return askBot(raw, history, false);         // v5.0 그 밖의 자연어는 화면 규칙보다 서버 AI 가 먼저(재고·PJT·근무·경비 조회도 AI 도구로)
@@ -331,7 +357,7 @@ export async function proposalAction(mid, what, byChat = false) {
   if (!m || m.demo || m.card.state) return;
   if (what === 'run' && m.card.detail?.blocked) return M.bot('이 내용으로는 신청할 수 없습니다. ' + (m.card.detail.after?.[0] || ''));
   m.card.state = what === 'run' ? 'run' : 'cancel'; M.save();
-  if (what !== 'run') return byChat ? M.bot('진행하지 않았습니다.') : undefined;
+  if (what !== 'run') return byChat ? M.bot(`진행하지 않았습니다. ${m.card.summary || ''}`.trim()) : undefined;
   const line = m.card.command + (m.card.args ? ' ' + m.card.args : '');
   M.me(line);
   await run(line);
@@ -356,7 +382,7 @@ export async function run(raw) {
     return stock.lookup(arg);
   }
   if (cmd === '/캘린더' || cmd === '/일정') return askBot(arg ? `일정 ${arg}` : '내일 일정 등록', [], false);
-  if (cmd === '/투두') return askBot(arg ? `투두 ${arg}` : '내 투두 뭐 남았어', [], false);
+  if (cmd === '/투두') return arg ? askBot(`투두 ${arg}`, [], false) : todoList();      // v5.4 인자 없는 /투두 는 서버 목록을 바로(AI 없음)
   if (cmd === '/업무' || cmd === '/일보') {                                  // v5.3 초안 확인 카드(저장은 [저장] 뒤)
     try { return await ACT.preview(cmd === '/업무' ? 'worklog' : 'daily_report', arg); } catch (e) { if (e.status === 401) throw e; return M.bot('⚠ ' + e.message); }
   }
@@ -369,6 +395,17 @@ export async function run(raw) {
   }
   if (LEAVE_CMDS.includes(cmd)) return leave(cmd, arg);
   if (cmd === '/연장') return overtime(arg);
+}
+
+/** v5.4 남은 투두(서버 GET /todos). AI 한도와 관계없이 보여 준다. */
+async function todoList() {
+  try {
+    const left = (await get('/todos')).filter(t => !t.done);
+    if (!left.length) return M.bot('남은 투두가 없습니다.');
+    const due = t => (t.due ? ` (기한 ${mdy(t.due, today())})` : '');
+    return M.bot(`남은 투두 ${left.length}건입니다.\n` + left.slice(0, 15).map(t => `- ${t.title || '(제목 없음)'}${due(t)}${t.kind === 'assigned' ? ' · 지시받음' : ''}`).join('\n')
+      + (left.length > 15 ? `\n… 외 ${left.length - 15}건` : '') + "\n완료는 '○○ 투두 완료'처럼 말하면 확인 카드로 처리해요.");
+  } catch (e) { if (e.status === 401) throw e; return M.bot('⚠ ' + e.message); }
 }
 
 export const LEAVE_CMDS = ['/연차', '/반차', '/오전반차', '/오후반차', '/보상휴가'];

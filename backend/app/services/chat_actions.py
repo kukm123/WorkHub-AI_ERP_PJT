@@ -1,30 +1,52 @@
-"""my AI 확인 카드(v5.3): 투두 완료 · 일정 삭제 · 휴가/연장 신청 취소 · 경비 확정 · 업무 기록 · 일일 업무보고.
-서버는 대상을 찾아 카드(action)만 만든다. 저장·삭제·완료·취소는 사용자가 카드의 [실행](또는 '네') 뒤에
-화면이 기존 API(본인 권한)로 한다: POST /todos/{id}/toggle · DELETE /calendar/events/{id} · POST /leaves/{id}/cancel ·
-POST /ot-requests/{id}/cancel · 경비 목록 카드의 [확정](POST /expenses/months) · POST /worklogs.
-다른 사람 것은 찾지 않는다.
+"""my AI 확인 카드(v5.3 → v5.4).
+v5.3: 투두 완료 · 일정 삭제 · 휴가/연장 신청 취소 · 경비 확정 · 업무 기록 · 일일 업무보고.
+v5.4: 투두 수정·삭제·완료 되돌리기 · 저장된 일정 시각·제목 수정 · 업무 기록/일보 조회·수정·삭제 ·
+      경비 확정 카드에 그달 대상·합계 · 결재 승인·반려 · 재고 입고·불출 · 한 문장에 둘이면 카드 각각(detect_all).
+서버는 대상을 찾아 카드(action)만 만든다. 저장·삭제·완료·취소·확정은 사용자가 카드의 [실행](또는 '네') 뒤에
+화면이 기존 API(본인 권한)로 한다. 다른 사람 것은 찾지 않는다. API 가 없는 일(PJT 등록·할 일·발주 등)은 화면을 안내한다.
 """
 import re
 
 from app.domain import relweek as RW
 from app.domain.dates import add_days, dow_of
 
-KINDS = ("todo_done", "event_delete", "leave_cancel", "ot_cancel", "expense_close", "worklog", "daily_report")
-TITLE = {"todo_done": "투두 완료", "event_delete": "일정 삭제", "leave_cancel": "휴가 신청 취소", "ot_cancel": "연장 신청 취소",
-         "expense_close": "경비 확정(결재)", "worklog": "업무 기록", "daily_report": "일일 업무보고"}
+KINDS = ("todo_done", "todo_undone", "todo_delete", "todo_edit", "event_delete", "event_edit", "leave_cancel", "ot_cancel",
+         "expense_close", "worklog", "daily_report", "worklog_view", "worklog_edit", "worklog_delete",
+         "approval_ok", "approval_reject", "stock_in", "stock_out", "pjt_screen")
+TITLE = {"todo_done": "투두 완료", "todo_undone": "투두 완료 되돌리기", "todo_delete": "투두 삭제", "todo_edit": "투두 수정",
+         "event_delete": "일정 삭제", "event_edit": "일정 수정", "leave_cancel": "휴가 신청 취소", "ot_cancel": "연장 신청 취소",
+         "expense_close": "경비 확정(결재)", "worklog": "업무 기록", "daily_report": "일일 업무보고", "worklog_view": "업무 기록 조회",
+         "worklog_edit": "업무 기록 수정", "worklog_delete": "업무 기록 삭제", "approval_ok": "결재 승인", "approval_reject": "결재 반려",
+         "stock_in": "재고 입고", "stock_out": "재고 불출", "pjt_screen": "PJT"}
 MAX_ITEMS = 8
 DOW = "일월화수목금토"
+_LOG = r"(업무\s*기록|업무\s*일지|일보|업무\s*보고)"
+_TD = r"(투두|할\s*일|todo)"
+_EV = r"(일정|미팅|회의|스케줄|약속)"
 
-# 문장 → 확인 카드 종류(모델이 도구를 부르지 않았을 때 서버가 찾는다)
+# 문장(또는 절) → 확인 카드 종류. 위에서부터 먼저 맞는 것.
 RULES = [
-    ("todo_done", re.compile(r"(투두|할\s*일|todo).{0,20}(완료|끝냈|끝났|끝내|다\s*했|체크)|(완료|끝)\s*처리.{0,8}(투두|할\s*일)", re.I)),
-    ("event_delete", re.compile(r"(일정|미팅|회의|스케줄|약속).{0,16}(지워|지우|삭제|빼\s*줘|없애)")),
+    ("worklog_view", re.compile(_LOG + r".{0,12}(보여|조회|확인해|뭐\s*(썼|있)|목록|내역|찾아)")),
+    ("worklog_delete", re.compile(_LOG + r".{0,16}(지워|지우|삭제)")),
+    ("worklog_edit", re.compile(_LOG + r".{0,16}(고쳐|수정|바꿔)")),
+    ("pjt_screen", re.compile(r"(PJT|프로젝트).{0,16}(등록해|만들어|개설|할\s*일\s*(줘|지시|등록)|발주|지시)", re.I)),
+    ("todo_undone", re.compile(_TD + r".{0,20}(되돌|완료\s*취소|미완료로|다시\s*열)", re.I)),
+    ("todo_delete", re.compile(_TD + r".{0,16}(지워|지우|삭제|빼\s*줘|없애)", re.I)),
+    ("todo_edit", re.compile(_TD + r".{0,24}(바꿔|변경|수정|미뤄|고쳐)", re.I)),
+    ("todo_done", re.compile(_TD + r".{0,20}(완료|끝냈|끝났|끝내|다\s*했|체크)|(완료|끝)\s*처리.{0,8}" + _TD, re.I)),
+    ("event_delete", re.compile(_EV + r".{0,16}(지워|지우|삭제|빼\s*줘|없애)")),
+    ("event_edit", re.compile(_EV + r".{0,24}(바꿔|변경|옮겨|미뤄|당겨|수정)")),
     ("leave_cancel", re.compile(r"(연차|휴가|반차|보상휴가).{0,16}(취소)")),
     ("ot_cancel", re.compile(r"(연장|야근|초과\s*근무).{0,16}(취소)")),
     ("expense_close", re.compile(r"경비.{0,16}(결재|상신|올려|확정|청구|제출)")),
+    ("approval_reject", re.compile(r"(결재|기안|품의|문서).{0,16}반려")),
+    ("approval_ok", re.compile(r"(결재|기안|품의|문서).{0,16}승인")),
+    ("stock_in", re.compile(r"\d+\s*\S{0,3}\s*입고|입고\s*(해|처리|등록|좀)")),
+    ("stock_out", re.compile(r"\d+\s*\S{0,3}\s*(불출|출고)|(불출|출고)\s*(해|처리|등록|좀)")),
     ("daily_report", re.compile(r"(일일\s*)?업무\s*보고|일보")),
     ("worklog", re.compile(r"(업무|한\s*일|작업).{0,10}(기록|일지)|업무\s*일지")),
 ]
+_SPLIT = re.compile(r"(?:하고|그리고|한\s*다음|한\s*뒤에?|하면서)\s+|[,，]\s*")
 
 
 def detect(text: str):
@@ -35,13 +57,40 @@ def detect(text: str):
     return None
 
 
+def detect_all(text: str) -> list:
+    """'투두 완료하고 내일 일정 지워줘' → [('todo_done', '투두 완료'), ('event_delete', '내일 일정 지워줘')]. 절마다 하나."""
+    parts = [p.strip() for p in _SPLIT.split(text or "") if p and p.strip()]
+    out, seen = [], set()
+    for p in parts if len(parts) > 1 else [text or ""]:
+        k = detect(p)
+        if k and k not in seen:
+            seen.add(k)
+            out.append((k, p))
+    if not out:
+        k = detect(text)
+        if k:
+            out.append((k, text))
+    return out
+
+
 def _day(d):
     return f"{int(d[5:7])}/{int(d[8:10])}({DOW[dow_of(d)]})"
 
 
+_STOP = (r"투두|할\s*일|todo|일정|스케줄|하나|좀|완료|처리|해\s*줘|해줘|주세요|지워|지우|삭제|취소|바꿔|변경|수정|옮겨|미뤄|당겨|고쳐|되돌려|되돌리기|"
+         r"미완료로|다시\s*열어|빼\s*줘|없애|등록한|잡은|만든|어제|그제|그저께|오늘|내일|모레|글피|다다음\s*주|다음\s*주|담주|이번\s*주|지난\s*주|저번\s*주|"
+         r"[월화수목금토일]요일|(오전|오후|저녁|아침|밤)?\s*\d{1,2}\s*시(\s*\d{1,2}\s*분|\s*반)?|\d{1,2}:\d{2}|\d{1,2}/\d{1,2}|\d{4}-\d{2}-\d{2}|"
+         r"결재|기안|품의|문서|승인|반려|사유.*$|기한|마감|제목|내\s|나의|전부|모두")
+_PART = re.compile(r"(으로|에서|까지|부터|을|를|은|는|이|가|의|에|도|로|랑|하고)$")
+
+
 def _words(q: str) -> list:
-    stop = r"투두|할\s*일|일정|하나|좀|완료|처리|해\s*줘|해줘|지워|삭제|취소|해|줘|등록한|잡은|어제|오늘|내일|모레|다음\s*주|이번\s*주|지난\s*주|[월화수목금토일]요일|\d{1,2}/\d{1,2}|\d{4}-\d{2}-\d{2}|[은는이가을를의에도]$"
-    return [w for w in re.sub(stop, " ", q or "").split() if len(w) >= 2]
+    out = []
+    for w in re.sub(_STOP, " ", q or "", flags=re.I).split():
+        w = _PART.sub("", w) if len(w) > 2 else w
+        if len(w) >= 2 and w not in ("하고", "처리", "그리고"):
+            out.append(w)
+    return out
 
 
 def _match(title: str, words: list) -> bool:
@@ -57,8 +106,76 @@ def _range(inp: dict, said: str, today: str, default):
     return r or default
 
 
+_TIME = re.compile(r"(오전|아침|오후|저녁|밤)?\s*(\d{1,2})\s*(?:시(?!\s*간)(?:\s*(\d{1,2})\s*분|\s*(반))?|:(\d{2}))")
+_NEWVAL = r"\s*(?:으로|로)\s*(?:바꿔|변경|수정|옮겨|미뤄|당겨|고쳐)"
+
+
+def _hm(t) -> str:
+    h = int(t[2]) + (12 if t[1] in ("오후", "저녁", "밤") and int(t[2]) < 12 else 0)
+    mi = int(t[3] or t[5] or (30 if t[4] else 0))
+    return f"{h:02d}:{mi:02d}" if h < 24 and mi < 60 else ""
+
+
+def _mins(hm: str) -> int:
+    return int(hm[:2]) * 60 + int(hm[3:5])
+
+
+def _fmt(m: int) -> str:
+    m = min(m, 1440)
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def _new_time(said: str):
+    """'3시 테스트 일정을 4시로 바꿔' → ('15:00', '16:00')  (이전 시각, 새 시각). 새 시각이 없으면 (old, '')"""
+    s = said or ""
+    new = ""
+    m = re.search(_TIME.pattern + _NEWVAL, s)
+    if m:
+        t = _TIME.match(m.group(0).strip()) or _TIME.search(m.group(0))
+        new = _hm(t) if t else ""
+        s = s[:m.start()] + " " + s[m.end():]
+    o = _TIME.search(s)
+    old = _hm(o) if o else ""
+    if new and old and not re.search(r"오전|오후|저녁|아침|밤", m.group(0)) and _mins(new) < _mins(old) and _mins(new) + 720 < 1440:
+        new = _fmt(_mins(new) + 720)                       # '오후 3시 … 4시로' 는 16시
+    return old, new
+
+
+def _new_title(said: str) -> str:
+    m = re.search(r"제목(?:을|를|은)?\s*['\"“]?(.+?)['\"”]?" + _NEWVAL, said or "")
+    return m.group(1).strip()[:80] if m else ""
+
+
+def _new_due(said: str, today: str) -> str:
+    m = re.search(r"(?:기한|마감)?(?:을|를|은)?\s*(\S+(?:\s*[월화수목금토일]요일)?)" + _NEWVAL, said or "")
+    if not m:
+        return ""
+    w = m.group(1)
+    d = RW.rel_day(w, today)
+    if d:
+        return d
+    r = RW.text_range(w, today)
+    if r and r[0] == r[1]:
+        return r[0]
+    from app.agent.fallback import _date as fdate
+    return fdate(w, today) or ""
+
+
+def _strip_new(said: str) -> str:
+    """대상 찾기용: '…로 바꿔' 새 값 부분을 뺀다."""
+    s = re.sub(r"제목(?:을|를|은)?\s*['\"“]?(.+?)['\"”]?" + _NEWVAL + r"\S*", " ", said or "")
+    s = re.sub(r"\S+" + _NEWVAL + r"\S*", " ", s)
+    return s
+
+
+def _pick(items):
+    items = items[:MAX_ITEMS]
+    return {"items": items, "pick": 0 if len(items) == 1 and not items[0].get("blocked") else None,
+            "note": "대상을 고르세요." if len(items) > 1 else ""}
+
+
 def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
-    """propose_action → {"action": 카드} | {"none": 안내} | {"error": 안내}"""
+    """propose_action → {"action": 카드} | {"none": 안내(조회 결과 포함)} | {"error": 안내}"""
     from app.services import leave_ot_service as lv
     from app.services import my_items as MI
     from app.services import worklog_service as WL
@@ -66,19 +183,50 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
     kind = inp.get("kind") or detect(said)
     if kind not in KINDS:
         return {"error": "할 일을 알아듣지 못했습니다. 예: '회의록 투두 완료', '내일 일정 지워 줘', '다음 주 월요일 연차 취소'."}
-    words = _words(inp.get("query") or ("" if inp.get("kind") else said))
+    edit = kind in ("todo_edit", "event_edit", "worklog_edit")
+    words = _words(inp.get("query") or ("" if inp.get("kind") else (_strip_new(said) if edit else said)))
     base = {"kind": kind, "title": TITLE[kind]}
-    if kind == "todo_done":
-        rows = [t for t in MI.todos(ctx, user) if not t.get("done") and _match(t.get("title"), words)]
+
+    if kind == "pjt_screen":
+        return {"none": "PJT 등록·할 일 지시·발주는 채팅에서 저장하지 않습니다. 새 PJT 는 [PJT등록] 화면(또는 /PJT 등록), "
+                        "진행 중인 PJT 의 할 일·발주는 [PJT수행] 화면에서 해 주세요. PJT 현황 조회는 여기서 할 수 있어요."}
+
+    if kind in ("todo_done", "todo_undone", "todo_delete", "todo_edit"):
+        want_done = kind == "todo_undone"
+        pool = [t for t in MI.todos(ctx, user) if bool(t.get("done")) == want_done or kind in ("todo_delete", "todo_edit")]
+        if kind in ("todo_delete", "todo_edit"):
+            pool = [t for t in pool if not t.get("done")] or pool
+        rows = [t for t in pool if _match(t.get("title"), words)]
         if not rows and words:
-            rows = [t for t in MI.todos(ctx, user) if not t.get("done")]
-            words = []
+            rows = pool
         if not rows:
-            return {"none": "완료할 남은 투두가 없습니다."}
-        items = [{"id": t["id"], "label": t.get("title") or "(제목 없음)", "sub": f"기한 {t['due']}" if t.get("due") else ""} for t in rows[-MAX_ITEMS:]]
-        return {"action": {**base, "items": items, "pick": 0 if len(items) == 1 else None,
-                           "note": "완료로 바꿀 투두를 고르세요." if len(items) > 1 else ""}}
-    if kind == "event_delete":
+            return {"none": {"todo_done": "완료할 남은 투두가 없습니다.", "todo_undone": "되돌릴 완료 투두가 없습니다.",
+                             "todo_delete": "지울 투두가 없습니다.", "todo_edit": "고칠 투두가 없습니다."}[kind]}
+        patch = {}
+        if kind == "todo_edit":
+            nt = str(inp.get("text") or "").strip()[:80] or _new_title(said)
+            nd = str(inp.get("date") or "")[:10] if len(str(inp.get("date") or "")) >= 10 else _new_due(said, today)
+            if not nt and not nd:
+                m = re.search(r"(?:을|를)\s*['\"“]?(.+?)['\"”]?" + _NEWVAL, said or "")
+                nt = m.group(1).strip()[:80] if m and not _new_due(m.group(1) + "로 바꿔", today) else ""
+            if nd:
+                patch["due"] = nd
+            if nt:
+                patch["title"] = nt
+            if not patch:
+                return {"error": "무엇으로 고칠지 알려 주세요. 예: '회의록 정리 투두 기한 내일로 바꿔 줘', '투두 제목을 회의록 검토로 바꿔 줘'."}
+        items = []
+        for t in rows[-MAX_ITEMS:]:
+            it = {"id": t["id"], "label": t.get("title") or "(제목 없음)", "sub": f"기한 {t['due']}" if t.get("due") else ""}
+            if t.get("kind") == "assigned" and kind in ("todo_delete", "todo_edit"):
+                it["blocked"] = "지시받은 투두는 완료 체크만 할 수 있습니다."
+            if patch:
+                it["patch"] = patch
+                it["after"] = " · ".join(([f"제목 → {patch['title']}"] if "title" in patch else []) + ([f"기한 → {patch['due']}"] if "due" in patch else []))
+            items.append(it)
+        return {"action": {**base, **_pick(items)}}
+
+    if kind in ("event_delete", "event_edit"):
         a, b = _range(inp, said, today, (today, add_days(today, 30)))
         if re.search(r"(어제|그제|그저께)\s*(등록|잡|만든|넣)", said or ""):           # '어제 등록한 일정' = 등록한 날 기준
             day = add_days(today, -1 if "어제" in said else -2)
@@ -86,6 +234,18 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
             rows = [MI._pub(e) for e in sorted(rows, key=lambda e: (e["date"], e.get("time") or ""))]
         else:
             rows = MI.events(ctx, user, user["id"], a, b)
+        old, new = ("", "")
+        patch = {}
+        if kind == "event_edit":
+            old, new = _new_time(said)
+            new = str(inp.get("time") or "")[:5] or new
+            nt = str(inp.get("title") or inp.get("text") or "").strip()[:80] or _new_title(said)
+            if nt:
+                patch["title"] = nt
+            if not new and not nt:
+                return {"error": "무엇으로 바꿀지 알려 주세요. 예: '내일 3시 테스트 일정을 4시로 바꿔 줘', '일정 제목을 고객 미팅으로 바꿔 줘'."}
+            if old:
+                rows = [e for e in rows if (e.get("time") or "") == old] or rows
         rows = [e for e in rows if _match(e.get("title"), words)]
         seen, items = set(), []
         for e in rows:                                             # 여러 날 일정(series)은 한 줄로
@@ -93,12 +253,23 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
             if key in seen:
                 continue
             seen.add(key)
-            items.append({"id": e["id"], "label": f"{_day(e['date'])} {e.get('time') or '종일'} {e.get('title') or ''}".strip(),
-                          "sub": "여러 날 일정 전체가 지워집니다" if e.get("series") else ""})
+            it = {"id": e["id"], "label": f"{_day(e['date'])} {e.get('time') or '종일'} {e.get('title') or ''}".strip(),
+                  "sub": "여러 날 일정 전체가 지워집니다" if e.get("series") and kind == "event_delete" else ""}
+            if kind == "event_edit":
+                p = dict(patch)
+                if new:
+                    if e.get("series"):
+                        it["blocked"] = "여러 날 일정의 시각은 캘린더근태 화면에서 고쳐 주세요."
+                    else:
+                        dur = (_mins(e["end"]) - _mins(e["time"])) if e.get("time") and e.get("end") and e["end"] > e["time"] else 60
+                        p.update(time=new, end=_fmt(_mins(new) + dur))
+                it["patch"] = p
+                it["after"] = " · ".join(([f"{p['time']}~{p['end']}"] if "time" in p else []) + ([f"제목 → {p['title']}"] if "title" in p else []))
+            items.append(it)
         if not items:
-            return {"none": "지울 내 일정이 없습니다(다른 사람 일정은 지우지 않습니다)."}
-        items = items[:MAX_ITEMS]
-        return {"action": {**base, "items": items, "pick": 0 if len(items) == 1 else None, "note": "지울 일정을 고르세요." if len(items) > 1 else ""}}
+            return {"none": "고칠 내 일정이 없습니다." if kind == "event_edit" else "지울 내 일정이 없습니다(다른 사람 일정은 지우지 않습니다)."}
+        return {"action": {**base, **_pick(items)}}
+
     if kind == "leave_cancel":
         a, b = _range(inp, said, today, (add_days(today, -31), add_days(today, 365)))
         seen, items = set(), []
@@ -113,24 +284,107 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
                           "blocked": "" if l["can_cancel"] else "지난 승인 건·마감된 주는 관리자에게 요청하세요."})
         if not items:
             return {"none": "그 기간에 취소할 휴가 신청이 없습니다."}
-        items = items[:MAX_ITEMS]
-        return {"action": {**base, "items": items, "pick": 0 if len(items) == 1 else None, "note": "취소할 신청을 고르세요." if len(items) > 1 else ""}}
+        return {"action": {**base, **_pick(items)}}
+
     if kind == "ot_cancel":
         a, b = _range(inp, said, today, (add_days(today, -31), add_days(today, 365)))
         items = [{"id": r["id"], "label": f"{_day(r['date'])} {r['from']}~{r['to']}" + (f" · {r['reason']}" if r.get("reason") else ""), "sub": r.get("status") or "",
                   "blocked": "" if r["can_cancel"] else "취소할 수 없는 신청입니다(지난 승인 건은 관리자에게)."}
-                 for r in lv.my_ot(ctx, user["id"]) if a <= r["date"] <= b and r.get("status") in ("대기", "승인")][:MAX_ITEMS]
+                 for r in lv.my_ot(ctx, user["id"]) if a <= r["date"] <= b and r.get("status") in ("대기", "승인")]
         if not items:
             return {"none": "그 기간에 취소할 연장 신청이 없습니다."}
-        return {"action": {**base, "items": items, "pick": 0 if len(items) == 1 else None, "note": "취소할 신청을 고르세요." if len(items) > 1 else ""}}
+        return {"action": {**base, **_pick(items)}}
+
     if kind == "expense_close":
+        from app.services import expense_service as EX
         month = str(inp.get("month") or "")[:7]
         if len(month) != 7:
             r = RW.text_range(said, today)
             month = (r[0] if r else today)[:7]
-        return {"action": {**base, "month": month,
-                           "note": f"{int(month[5:])}월 경비 목록에서 올릴 건을 체크하고 [확정]을 누르면 그달 경비 내역으로 확정됩니다(이것이 경비 결재 상신입니다)."}}
-    # 업무 기록 · 일일 업무보고: 초안을 카드에서 고쳐 저장
+        bd = EX.board(ctx, user)
+        rows = [x for x in bd["items"] if (x["date"] or "")[:7] == month]
+        on = [x for x in rows if x["on"]]
+        mo = int(month[5:])
+        if bd["months"].get(month):
+            return {"none": f"{mo}월 경비는 이미 확정했습니다. 체크를 바꾸면 내역이 같이 수정됩니다(/경비 로 목록을 볼 수 있어요)."}
+        if not rows:
+            return {"none": f"{mo}월에 모아 둔 경비가 없습니다. '12/16 택시 12800원'처럼 한 줄로 담아 주세요."}
+        if not on:
+            return {"none": f"{mo}월 경비 {len(rows)}건 중 체크된 건이 없습니다. /경비 목록에서 올릴 건을 체크한 뒤 다시 말해 주세요."}
+        total = sum(x["amt"] for x in on)
+        items = [{"id": x["id"], "label": f"{x['date'][5:].replace('-', '/')} {x['label']} {x['amt']:,}원"} for x in on[:20]]
+        return {"action": {**base, "month": month, "info": True, "items": items, "pick": None, "total": total,
+                           "note": f"{mo}월 체크된 {len(on)}건, 합계 {total:,}원을 경비 내역으로 확정합니다" +
+                                   (f"(체크 안 된 {len(rows) - len(on)}건은 빠집니다)" if len(rows) > len(on) else "") + ". [확정]을 누르거나 '네'라고 답하면 확정됩니다."}}
+
+    if kind in ("approval_ok", "approval_reject"):
+        from app.services import approval_service as AP
+        docs = AP.inbox(ctx, user)["todo"]
+        rows = [d for d in docs if _match(f"{d.get('no') or ''} {d.get('title') or ''} {d.get('drafter_name') or ''}", words)] or docs
+        if not rows:
+            return {"none": "지금 내 차례인 결재 문서가 없습니다."}
+        items = [{"id": d["id"], "label": f"{d.get('no') or ''} {d.get('title') or ''}".strip(), "sub": f"{d.get('kind_name') or ''} · 기안 {d.get('drafter_name') or ''}"} for d in rows]
+        out = {**base, **_pick(items)}
+        if kind == "approval_reject":
+            m = re.search(r"(?:사유|이유)\s*(?:는|은)?\s*[:：]?\s*(.+)$", said or "")
+            out.update(textBox=True, textLabel="반려 사유", text=(m.group(1).strip()[:200] if m else ""),
+                       note=(out["note"] + " " if out["note"] else "") + "반려 사유를 적은 뒤 [실행]을 눌러 주세요.")
+        return {"action": out}
+
+    if kind in ("stock_in", "stock_out"):
+        from app.services import stock_service as ST
+        from app.errors import AppError
+        m = re.search(r"(\d+)\s*(개|박스|box|ea|권|장|롤|팩|병|통|세트|묶음|대|EA)?\s*(?:을|를)?\s*(?:입고|불출|출고)", said or "", re.I) or re.search(r"(\d+)\s*(개|박스|ea|권|장|롤|팩|병|통|세트|묶음|대)", said or "", re.I)
+        qty = int(inp.get("qty") or (m.group(1) if m else 0) or 0)
+        name = str(inp.get("query") or "").strip()
+        if not name:
+            name = re.sub(r"(\d+)\s*(개|박스|box|ea|권|장|롤|팩|병|통|세트|묶음|대)?|입고|불출|출고|재고|해\s*줘|해줘|처리|등록|좀|주세요|[은는이가을를]\s", " ", said or "", flags=re.I)
+            name = re.sub(r"\s+", " ", name).strip(" ,.을를")
+        if not qty or not name:
+            return {"error": "품목과 수량을 함께 말해 주세요. 예: 'A4 용지 10개 입고', '토너 2개 불출'."}
+        try:
+            r = ST.lookup(ctx, name)
+        except AppError as e:
+            return {"error": e.message}
+        cands = [r["item"]] if r.get("item") else r.get("similar") or []
+        if not cands:
+            return {"none": f"'{name}' 품목이 없습니다. 바코드로 먼저 등록해 주세요(/재고 등록)."}
+        out_ = kind == "stock_out"
+        items = []
+        for it in cands[:5]:
+            after = it["qty"] - qty if out_ else it["qty"] + qty
+            items.append({"id": it["id"], "label": f"{it['name']} {'불출' if out_ else '입고'} {qty}{it['unit']}",
+                          "sub": f"현재 {it['qty']}{it['unit']} → {after}{it['unit']}", "patch": {"kind": "out" if out_ else "in", "item_id": it["id"], "qty": qty},
+                          "blocked": f"현재 {it['qty']}{it['unit']}이라 {qty}{it['unit']}을 불출할 수 없습니다." if out_ and after < 0 else ""})
+        return {"action": {**base, **_pick(items)}}
+
+    # 업무 기록 · 일일 업무보고
+    daily = kind == "daily_report" or bool(re.search(r"일보|업무\s*보고", said or ""))
+    if kind in ("worklog_view", "worklog_edit", "worklog_delete"):
+        r = RW.text_range(said, today)
+        if not r:
+            d = str(inp.get("date") or "")[:10]
+            r = (d, d) if len(d) == 10 else ((today, today) if "오늘" in (said or "") else (add_days(today, -6), today))
+        rows = WL.mine(ctx, user, r[0], r[1])
+        if re.search(r"일보|업무\s*보고", said or ""):
+            rows = [x for x in rows if x["kind"] == "daily"]
+        elif re.search(r"업무\s*기록|업무\s*일지", said or ""):
+            rows = [x for x in rows if x["kind"] == "log"]
+        span = _day(r[0]) if r[0] == r[1] else f"{_day(r[0])}~{_day(r[1])}"
+        if not rows:
+            return {"none": f"{span}에 저장된 {'일일 업무보고' if daily else '업무 기록'}가 없습니다."}
+        if kind == "worklog_view":
+            lines = [f"{span} 저장된 기록 {len(rows)}건입니다."]
+            for x in rows[-10:]:
+                lines.append(f"- {_day(x['date'])} {WL.KINDS[x['kind']]}: " + x["text"].replace("\n", " / ")[:200])
+            return {"none": "\n".join(lines), "view": True}
+        items = [{"id": x["id"], "label": f"{_day(x['date'])} {WL.KINDS[x['kind']]}", "sub": x["text"].split("\n")[-1][:60], "text": x["text"]} for x in rows[-MAX_ITEMS:]]
+        out = {**base, **_pick(items)}
+        if kind == "worklog_edit":
+            nt = str(inp.get("text") or "").strip()
+            out.update(textBox=True, textLabel="고친 내용", text=nt or items[-1]["text"], pick=out["pick"] if out["pick"] is not None else len(items) - 1,
+                       note="내용을 고친 뒤 [실행]을 누르거나 '네'라고 답하면 저장됩니다.")
+        return {"action": out}
     date = str(inp.get("date") or "")[:10]
     if len(date) != 10:
         r = RW.text_range(said, today)
@@ -139,11 +393,18 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
         return {"error": "앞날의 업무는 기록하지 않습니다. 오늘이나 지난 날짜로 말해 주세요."}
     wk = "daily" if kind == "daily_report" else "log"
     note = str(inp.get("text") or "")[:2000]
-    return {"action": {**base, "date": date, "text": WL.draft(ctx, user, wk, date, note), "wk": wk,
+    return {"action": {**base, "date": date, "text": WL.draft(ctx, user, wk, date, note), "wk": wk, "textBox": True,
                        "note": "내용을 고친 뒤 [저장]을 누르거나 '네'라고 답하면 저장됩니다."}}
 
 
+def resolve_all(ctx, user, said: str, today: str) -> list:
+    """문장의 확인 작업 전부(절마다 하나) → [(kind, 결과)]"""
+    return [(k, resolve(ctx, user, {"kind": k}, today, part if len(part) > 4 else said)) for k, part in detect_all(said)]
+
+
 def tool_result(r: dict) -> dict:
+    if r.get("view"):
+        return {"ok": True, "result": r["none"], "note": "저장된 기록 조회 결과. 이 내용을 그대로 짧게 전할 것(새 초안을 만들지 말 것)."}
     if r.get("action"):
         a = r["action"]
         n = len(a.get("items") or [])

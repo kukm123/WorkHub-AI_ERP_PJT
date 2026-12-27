@@ -52,6 +52,11 @@ def remove_event(eid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
     return svc.remove_event(ctx, user, eid)
 
 
+@router.patch("/calendar/events/{eid}")
+def patch_event(eid: str, b: dict, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return svc.patch_event(ctx, user, eid, b or {})
+
+
 @router.get("/todos")
 def list_todos(ctx=Depends(get_ctx), user=Depends(active_user)):
     return svc.todos(ctx, user)

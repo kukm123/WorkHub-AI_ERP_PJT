@@ -151,7 +151,7 @@ export function openList() {
 
 export function toggle(mid, index) {
   const m = M.find(mid);
-  const it = m?.card?.type === 'explist' && m.card.live ? m.card.items?.[index] : null;
+  const it = m?.card?.type === 'explist' && m.card.live && !m.card.state ? m.card.items?.[index] : null;
   if (!it?.id) return;
   const on = !it.on;
   it.on = on;
@@ -164,9 +164,18 @@ export function toggle(mid, index) {
   });
 }
 
+/** v5.4 채팅 '취소': 경비 목록 카드를 닫는다(확정하지 않음, 체크·[경비 내역으로 확정] 잠금) */
+export function cancelList(mid) {
+  const m = M.find(mid);
+  if (m?.card?.type !== 'explist' || m.card.confirmed || m.card.state) return;
+  m.card.state = 'cancel'; M.save();
+  M.bot(`${+(m.card.month || monthOf(today())).slice(5)}월 경비 목록을 닫았습니다. 확정하지 않았습니다.`);
+  paint();
+}
+
 export function confirm(mid) {
   const m = M.find(mid);
-  if (m?.card?.type !== 'explist' || !m.card.live || m.card.confirmed) return;
+  if (m?.card?.type !== 'explist' || !m.card.live || m.card.confirmed || m.card.state) return;
   if (!(m.card.items || []).some(it => it.on)) { M.bot('체크한 건이 없습니다. 확정할 건을 먼저 체크해 주세요.'); paint(); return; }
   const month = m.card.month || monthOf(today());
   void (async () => {

@@ -48,7 +48,7 @@ def test_prompt_no_longer_redirects_stock_and_pjt_to_fixed_phrases():
     assert "'재고 현황'이라고 말하면" not in SYS and "'PJT 현황'이라고 말하면" not in SYS        # 7·8번의 원인 문구
     assert "lookup_stock" in SYS and "lookup_pjt" in SYS
     assert "'조회해 드릴까요?'라고 되묻지 말고" in SYS                                           # 2번
-    assert "한 문장에 요청이 둘 이상이면 각각 처리" in SYS and "확인 카드와 조회를 둘 다 하고 둘 다 답합니다" in SYS   # 9번 · v5.3
+    assert "한 문장에 요청이 둘 이상이면 각각 처리" in SYS and "둘 다 하고 둘 다 답합니다" in SYS and "종류마다 propose_action 을 따로" in SYS   # 9번 · v5.3 · v5.4
     assert "'연차'라고 말했으면 종일 연차 1일" in SYS and "모자라도 신청 제안은 그대로" in SYS        # 6번
     assert "구분(내부·외부)과 종류는 사용자가 말하지 않았으면 묻지 말고" in SYS                      # 3번
     assert "'네'라고 답해 주세요" in SYS

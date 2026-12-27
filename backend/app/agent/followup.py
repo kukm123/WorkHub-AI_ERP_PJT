@@ -202,7 +202,7 @@ def asks_date(text: str) -> bool:
 
 
 def picker_for(text: str, today: str, holidays, leave: bool | None = None, focus: str | None = None) -> dict:
-    marks = mentioned(text, today)
+    marks = [d for d in mentioned(text, today) if today <= d <= add_days(today, 62)]   # v5.4 예시 날짜로 1년 뒤 달을 열지 않는다
     named = text_holidays(text, today)
     if focus:
         y, m = int(focus[:4]), int(focus[5:7])

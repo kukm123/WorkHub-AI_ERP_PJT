@@ -120,8 +120,13 @@ def test_actions_resolve_without_saving(client, auth, sun):
     a = CA.resolve(sun, me, {}, TODAY, "다음 주 월요일 연차 취소")["action"]
     assert a["kind"] == "leave_cancel" and len(a["items"]) == 1
 
+    assert "모아 둔 경비가 없습니다" in CA.resolve(sun, me, {}, TODAY, "이번 달 경비 상신해 줘")["none"]
+    client.post("/expenses", headers=h, json={"date": "2026-12-16", "label": "택시", "amt": 12800, "on": True})
+    client.post("/expenses", headers=h, json={"date": "2026-12-17", "label": "식대", "amt": 9000, "on": False})
     a = CA.resolve(sun, me, {}, TODAY, "이번 달 경비 상신해 줘")["action"]
-    assert a["kind"] == "expense_close" and a["month"] == "2026-12"
+    assert a["kind"] == "expense_close" and a["month"] == "2026-12" and a["total"] == 12800 and len(a["items"]) == 1
+    assert "12,800원" in a["note"] and "체크 안 된 1건" in a["note"]
+    assert not client.get("/expenses", headers=h).json()["months"]                                  # 확인 전 확정 없음
     a = CA.resolve(sun, me, {"kind": "worklog", "text": "배포 점검"}, TODAY)["action"]
     assert a["wk"] == "log" and a["date"] == TODAY and "배포 점검" in a["text"]
     a = CA.resolve(sun, me, {}, TODAY, "오늘 일일 업무보고 써 줘")["action"]

@@ -38,6 +38,10 @@ REASON = re.compile(r"(?:사유|이유)\s*(?:는|은)?\s*[:：]?\s*(.+)$")
 
 
 def _date(text: str, today: str):
+    from app.domain import relweek as RW
+    rd = RW.rel_day(text, today)                          # v5.4 '다음 주 금요일'·'담주 화요일'
+    if rd:
+        return rd
     if re.search(r"그저께|그제", text):
         return add_days(today, -2)
     if "어제" in text:

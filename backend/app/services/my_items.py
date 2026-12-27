@@ -114,6 +114,44 @@ def remove_event(ctx, user: dict, eid: str) -> dict:
     return {"removed": len(gone)}
 
 
+def patch_event(ctx, user: dict, eid: str, body: dict) -> dict:
+    """v5.4 저장된 내 일정의 제목·시각 수정(my AI 확인 카드 [실행] 뒤). 여러 날 일정(series)은 제목만 함께 바꾼다."""
+    import re
+    from app.services.entry_service import _occ
+    hit = ctx.repo.get(EV, eid)
+    if not hit or hit.get("uid") != user["id"]:
+        raise not_found("일정을 찾을 수 없습니다.")
+    upd = {}
+    if body.get("title") is not None:
+        t = _cut(body["title"], 80)
+        if not t:
+            raise bad_request("일정 제목을 입력하세요.")
+        upd["title"] = t
+    tm, en = body.get("time"), body.get("end")
+    if tm is not None or en is not None:
+        if hit.get("series"):
+            raise bad_request("여러 날 일정의 시각은 캘린더근태 화면에서 고쳐 주세요.")
+        tm, en = _cut(tm if tm is not None else hit.get("time"), 5), _cut(en if en is not None else hit.get("end"), 5)
+        if not (re.fullmatch(r"\d{2}:\d{2}", tm or "") and re.fullmatch(r"\d{2}:\d{2}", en or "")) or en <= tm:
+            raise bad_request("시작·끝 시각(HH:MM)을 확인하세요. 끝이 시작보다 늦어야 합니다.")
+        upd.update(time=tm, end=en, allDay=False, spanStart=tm, spanEnd=en, spanAll=False)
+        room = hit.get("room") or ""
+        if room:
+            me = _occ({**hit, **upd})
+            for e in ctx.repo.find(EV):
+                if e["id"] != eid and (e.get("room") or "") == room and e.get("date") == hit["date"]:
+                    o = _occ(e)
+                    if me and o and me[0] < o[1] and o[0] < me[1]:
+                        raise AppError(409, "room_taken", f"{room}은 같은 시간에 이미 예약되어 있습니다.")
+    if not upd:
+        return _pub(hit)
+    ids = [x["id"] for x in ctx.repo.find(EV, where={"uid": user["id"]}) if hit.get("series") and x.get("series") == hit["series"]] or [eid]
+    with ctx.repo.atomic():
+        for i in ids:
+            ctx.repo.update(EV, i, upd)
+    return _pub(ctx.repo.get(EV, eid))
+
+
 # ---------- 투두 ----------
 def _label(u):
     rank = (u.get("hr") or {}).get("rank") or ""

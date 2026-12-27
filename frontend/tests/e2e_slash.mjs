@@ -135,6 +135,32 @@ try {
     ok(t.includes('취소했습니다. 기록하지 않았습니다.') && await bot() === b0, "출근 확인 카드에 '취소' → 기록하지 않음(AI 호출 없음)");
   } else ok(true, '출근 확인 카드가 뜨지 않는 환경(건너뜀)');
 
+  // 8) v5.4 '취소'는 아직 열린 가장 최근 카드 하나씩: 연차 제안 → 일정 양식 / 일보 → 업무 기록 초안
+  const openCards = () => ev(`import('/js/chat/messages.js').then(M => M.todayList().filter(m => m.kind === 'card' && ['entry','proposal','action','explist'].includes(m.card.type) && (!m.card.state || m.card.state === 'edit') && !(m.card.type === 'explist' && m.card.confirmed)).map(m => m.card.type))`);
+  await clear(); await say('내일 오후 3시에 테스트 일정 잡아줘', 2500); await say('/연차 2026-11-30', 2500);
+  ok(JSON.stringify(await openCards()) === '["entry","proposal"]', '일정 양식 + 연차 제안 카드가 열림 ' + JSON.stringify(await openCards()));
+  await say('취소'); ok(JSON.stringify(await openCards()) === '["entry"]', "첫 '취소' → 연차 제안만 닫힘");
+  await say('취소'); t = await store();
+  ok(!(await openCards()).length && t.includes('등록하지 않았습니다'), "두 번째 '취소' → 일정 양식도 닫힘(앞 카드)");
+  ok(!(await api('/leaves')).some(l => l.date === '2026-11-30') && !(await api('/calendar/events?start=2026-11-28&end=2026-11-28')).length, '두 카드 모두 저장 없음');
+  await shot('cancel-two');
+  await clear(); await say('/업무 배포 점검', 2000); await say('/일보', 2000); await say('취소'); await say('취소');
+  ok(!(await openCards()).length && !(await api('/worklogs')).length, "/업무 · /일보 뒤 '취소' 두 번 → 두 초안 모두 닫힘, 저장 없음");
+  await say('취소'); ok((await store()).includes('지금 취소할 열린 카드가 없습니다'), "열린 카드가 없으면 '취소'는 그렇게 말한다(이전 신청을 취소했다고 하지 않음)");
+
+  // 9) /경비 목록 카드 '취소' → 확정 버튼 잠김, 확정 없음
+  await clear(); await say('/경비', 2000); await say('취소', 1200);
+  t = await chatText();
+  ok((await store()).includes('경비 목록을 닫았습니다') && !(await ev(`!!document.querySelector('#m-chat [data-act="exp-ok"]')`)), "/경비 뒤 '취소' → [경비 내역으로 확정] 사라짐");
+  ok(!Object.keys((await api('/expenses')).months || {}).length, '경비 확정 없음');
+
+  // 10) AI 없이도: /투두 바로 목록, 자연어 투두 완료 → 확인 카드
+  await clear(); const b1 = await bot(); await say('/투두', 1500);
+  ok((await store()).includes('남은 투두') && await bot() === b1, '/투두 → 서버 목록 바로(AI 호출 없음)');
+  await say('투두 하나 완료 처리해 줘', 2500);
+  ok((await openCards()).includes('action') && !(await api('/todos')).some(x => x.done), "AI 없이 '투두 하나 완료 처리해 줘' → 완료 확인 카드(완료 안 됨)");
+  await say('취소');
+
   ok(!errors.length, '화면 예외 없음 ' + errors.join(' | '));
   console.log(`\n점검 ${n}건`);
 } finally { ws.close(); proc.kill(); }

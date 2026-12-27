@@ -181,7 +181,7 @@ def _schedule(ctx, inp: dict, today: str) -> dict:
          "people": _s(inp.get("people")), "detail": _s(inp.get("detail"), 500)}
     rep = _s(inp.get("repeat"), 10)
     if rep in ("daily", "weekly") and not f["start"]:     # '매주 월요일 회의' 처럼 시작일이 없으면 다가오는 그 요일부터
-        wds = [w for w in _s(inp.get("repeat_weekdays"), 20) if w in WD]
+        wds = [w for w in _s(inp.get("repeat_weekdays"), 20) if w in WD] or (list("월화수목금") if rep == "daily" else [])
         if wds:
             d = today
             while WD[(dow_of(d) + 6) % 7] not in wds:

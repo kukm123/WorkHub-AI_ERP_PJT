@@ -138,11 +138,12 @@ export function html(m) {
       const total = items.reduce((s, it) => s + it.amt, 0);
       const picked = items.filter(it => it.on);
       const pickedSum = picked.reduce((s, it) => s + it.amt, 0);
-      const lock = !!c.confirmed && !c.live;
+      const lock = (!!c.confirmed && !c.live) || c.state === 'cancel';
       const done = c.confirmed
         ? `<div class="small mt">${c.live ? `체크된 ${picked.length}건을 이달 경비 내역으로 확정했습니다. 체크를 바꾸면 내역이 수정됩니다.` : `체크된 ${picked.length}건으로 확정 양식을 만들었습니다. 양식에서 확인, 수정, 취소를 고릅니다.`}</div>`
+        : c.state === 'cancel' ? `<div class="row mt">${chip('취소함')}<span class="small muted">확정하지 않았습니다.</span></div>`
         : `<div class="row mt"><button type="button" class="btn btn-p" data-act="exp-ok" data-mid="${m.id}">경비 내역으로 확정</button></div>`;
-      const checks = items.map((it, i) => `<div class="row" style="justify-content:space-between;gap:.75rem"><span class="tabular">${i + 1}. ${it.date ? esc(md(it.date)) + ' ' : ''}${esc(it.label)} ${won(it.amt)}</span><span class="row" style="gap:.35rem;flex-wrap:nowrap">${c.live && it.id ? `<button type="button" class="btn tiny" data-act="exp-del" data-mid="${m.id}" data-id="${esc(it.id)}" data-confirm="${it.date ? esc(md(it.date)) + ' ' : ''}${esc(it.label)} ${won(it.amt)}을 경비에서 뺄까요?" aria-label="${i + 1}번 빼기">빼기</button>` : ''}<button type="button" class="btn" data-act="exp-check" data-mid="${m.id}" data-i="${i}" aria-pressed="${it.on ? 'true' : 'false'}" aria-label="${i + 1}번 ${it.on ? '체크 해제' : '체크'}" ${lock ? 'disabled' : ''}>${it.on ? 'V' : '□'}</button></span></div>`).join('')
+      const checks = items.map((it, i) => `<div class="row" style="justify-content:space-between;gap:.75rem"><span class="tabular">${i + 1}. ${it.date ? esc(md(it.date)) + ' ' : ''}${esc(it.label)} ${won(it.amt)}</span><span class="row" style="gap:.35rem;flex-wrap:nowrap">${c.live && it.id && !c.state ? `<button type="button" class="btn tiny" data-act="exp-del" data-mid="${m.id}" data-id="${esc(it.id)}" data-confirm="${it.date ? esc(md(it.date)) + ' ' : ''}${esc(it.label)} ${won(it.amt)}을 경비에서 뺄까요?" aria-label="${i + 1}번 빼기">빼기</button>` : ''}<button type="button" class="btn" data-act="exp-check" data-mid="${m.id}" data-i="${i}" aria-pressed="${it.on ? 'true' : 'false'}" aria-label="${i + 1}번 ${it.on ? '체크 해제' : '체크'}" ${lock ? 'disabled' : ''}>${it.on ? 'V' : '□'}</button></span></div>`).join('')
         || '<div class="muted">이 달 모아 둔 내역이 없습니다.</div>';
       return `<div class="card" style="width:min(32rem,100%)"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:.75rem"><div class="bold">${esc(c.lead || '모아 둔 내역입니다. 결산으로 넘길 건만 체크해 주세요.')}</div><span class="small muted">체크</span></div>
         <div class="col small mt">${checks}</div>

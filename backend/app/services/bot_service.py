@@ -350,6 +350,8 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
             elif ev["type"] == "tool":
                 ev, sw = _fix_call(ev, said, today, prev)
                 swaps += sw
+                if ev.get("name") == "propose_command" and _stale_request(ev, said, prev):
+                    continue                             # v5.4 이번 말이 연장·휴가가 아니면 이전 신청을 다시 제안하지 않는다(미리 보기 409 방지)
                 calls.append(ev)
                 if ev.get("name") == "propose_command":
                     carded = True
@@ -373,6 +375,8 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
                     carded = carded or e["type"] in ("entry", "dashboard", "action")
                     shown.add(e["type"])
                     yield e
+                if c.get("name") == "propose_action":                # v5.4 이 종류는 모델이 이미 처리(서버가 다시 만들지 않음)
+                    shown.add("act:" + str((c.get("input") or {}).get("kind") or ""))
                 if c.get("name") in ("lookup_my_info", "lookup_stock", "lookup_pjt"):
                     reads.append((c["name"], out))
                 results.append({"type": "tool_result", "tool_use_id": ids[i], "content": json.dumps(out, ensure_ascii=False)})
@@ -412,10 +416,46 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
         if punch:
             clean = CG.punch_text(clean)
         clean = CG.drop_echo(clean, prior)
+        if "entry" in shown and not CG.CARD_CLAIM.search(clean or ""):     # v5.4 양식이 떴으면 안내 문장 전체를 붙인다
+            clean = (clean + "\n\n" if clean else "") + ENTRY_GUIDE
         clean = CG.fix_reply(clean, said, today, swaps, half)
         if clean:
             yield {"type": "text", "text": clean}
         return
+
+
+ENTRY_GUIDE = "아래 양식을 확인하고 [입력]을 누르거나 '입력'이라고 답해 주세요(항목은 [수정]이나 말로 고칠 수 있어요)."
+RUN_WORD = {"worklog": "[저장]", "daily_report": "[저장]", "expense_close": "[확정]"}
+
+
+def action_events(ctx, user, todo, today, said):
+    """[(kind, 절)] → action 이벤트들 + 안내 글({"type":"text"}). 저장하지 않는다(AI 한도 뒤 기본 응답에서도 쓴다)."""
+    notes = []
+    for k, part in todo:
+        r = chat_actions.resolve(ctx, user, {"kind": k}, today, part if len(part) > 4 else said)
+        if r.get("action"):
+            yield {"type": "action", "action": r["action"]}
+            notes.append(f"{r['action']['title']} 확인 카드를 띄웠어요. 확인하고 {RUN_WORD.get(k, '[실행]')}을 누르거나 '네'라고 답해 주세요.")
+        elif r.get("none") or r.get("error"):
+            notes.append(r.get("none") or r.get("error"))
+    if notes:
+        yield {"type": "text", "text": "\n".join(notes)}
+
+
+_OT_WORD = re.compile(r"연장|야근|초과\s*근무|OT\b", re.I)
+_LV_WORD = re.compile(r"연차|반차|휴가|오전|오후|보상|쉬|휴무")
+
+
+def _stale_request(ev, said, prev) -> bool:
+    """모델이 낸 /연장·휴가 제안이 이번 말(또는 바로 앞 말)과 상관없는 이전 신청인가."""
+    cmd = (ev.get("input") or {}).get("command") or ""
+    own = CG.guess_topic(said) or chat_actions.detect(said) or len((said or "").strip()) > 20     # 이번 말에 다른 주제가 있으면 앞 말을 보지 않는다
+    both = said or "" if own else f"{said or ''} {prev or ''}"
+    if cmd == "/연장":
+        return not _OT_WORD.search(both)
+    if cmd in CG.LEAVE_CMDS:
+        return not _LV_WORD.search(both)
+    return False
 
 
 def _complete(ctx, user, said, today, local, clean, reads, shown):
@@ -426,26 +466,27 @@ def _complete(ctx, user, said, today, local, clean, reads, shown):
     4) 조회 질문인데 '조회하지 못했습니다'·'권한이 필요'·'탭에서 확인'으로 끝나거나 재고를 도구 없이 답했으면 서버가 조회해 그 결과로 답한다.
        빈 결과는 '없습니다'로, 실제 서버 오류(error)만 실패로 말한다.
     5) 일정 질문에는 근무시간 줄을 붙이지 않는다."""
-    act = chat_actions.detect(said)
-    if act and "action" not in shown:
-        r = chat_actions.resolve(ctx, user, {"kind": act}, today, said)
-        clean = " ".join(p for p in re.split(r"(?<=[.!?다요])\s+", clean or "") if p.strip() and not re.search(r"지원하지\s*않|아직\s*(처리|지원)", p)).strip()
-        if r.get("action"):
-            shown.add("action")
-            yield {"type": "action", "action": r["action"]}
-            note = f"{r['action']['title']} 확인 카드를 띄웠어요. 확인하고 [실행]을 누르거나 '네'라고 답해 주세요."
-            clean = f"{clean}\n\n{note}".strip() if clean else note
+    todo = [(k, p) for k, p in chat_actions.detect_all(said) if "act:" + k not in shown and not (k == "event_edit" and "entry" in shown)]
+    if todo:
+        clean = " ".join(p for p in re.split(r"(?<=[.!?다요])\s+", clean or "") if p.strip() and not re.search(r"지원하지\s*않|아직\s*(처리|지원)|할\s*수\s*없|화면에서\s*(해|처리)", p)).strip()
+    for ev in action_events(ctx, user, todo, today, said):     # v5.4 절마다 카드(복합 요청은 카드 각각)
+        if ev["type"] == "text":
+            clean = f"{clean}\n\n{ev['text']}".strip() if clean else ev["text"]
         else:
-            msg = r.get("none") or r.get("error") or ""
-            clean = f"{clean}\n\n{msg}".strip() if clean else msg
-    if "entry" not in shown and CG.CARD_CLAIM.search(clean or ""):
-        inp = CG.entry_from_text(said, today)
+            shown.add("action")
+            yield ev
+    full = None
+    if "entry" not in shown and "proposal" not in shown and CG.REGISTER.search(said) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|투두|할\s*일", said):
+        full = CG.entry_from_text(said, today)               # v5.4 날짜·시각·제목이 다 있으면 회의실·참석자를 묻지 말고 양식
+        full = full if full and full.get("title") and full.get("start_time") and (full.get("date") or full.get("repeat")) else None
+    if "entry" not in shown and (CG.CARD_CLAIM.search(clean or "") or full):
+        inp = full or CG.entry_from_text(said, today)
         r = entry_service.propose(ctx, user, inp, today) if inp else {}
         if r.get("entry"):
             shown.add("entry")
             yield {"type": "entry", "entry": r["entry"]}
-            clean = "아래 양식을 확인하고 [입력]을 누르거나 '입력'이라고 답해 주세요(항목은 [수정]이나 말로 고칠 수 있어요)."
-        else:
+            clean = ENTRY_GUIDE
+        elif CG.CARD_CLAIM.search(clean or "") or not clean:
             ask = r.get("error") or ("일정의 " + "·".join(entry_service.LABEL.get(k, k) for k in r.get("missing") or []) + "을(를) 알려 주세요." if r.get("missing") else "")
             clean = ask or "등록 양식을 만들지 못했습니다. 날짜·시각·제목을 함께 말해 주세요."
     if "proposal" not in shown and "action" not in shown and CG.PROP_CLAIM.search(clean or ""):
@@ -503,11 +544,59 @@ def _day_state(ctx, user, today) -> dict:
             "last": {"d": last["t"][:10], "kind": last["kind"], "hm": last["t"][11:16], "site": last.get("client") or last.get("site") or ""} if last else None}
 
 
-def _fallback_events(ctx, user, text, today, reason):
+def _server_only(ctx, user, text, today, local=None):
+    """v5.4 AI 없이(한도·장애·꺼짐) 서버가 문장만으로 할 수 있는 일: 확인 카드(완료·삭제·취소·수정·기록·일보·경비·결재·재고),
+    일정 등록 양식(반복 포함), 조회(일정·투두·경비·재고·PJT·근무). 처리할 게 없으면 None. 저장은 하지 않는다."""
+    texts, evs = [], []
+    todo = chat_actions.detect_all(text)
+    if todo:
+        for ev in action_events(ctx, user, todo, today, text):
+            (texts.append(ev["text"]) if ev["type"] == "text" else evs.append(ev))
+        parts = [p for p in chat_actions._SPLIT.split(text) if p and p.strip() and not chat_actions.detect(p)]
+        for p in parts:                                          # 복합 요청의 조회 쪽('…하고 오늘 일정 알려줘')
+            call = CG.lookup_intent(p, today)
+            if call:
+                call, _ = _fix_call(call, p, today)
+                _, out = _run_read(ctx, user, call, local, today, p)
+                texts.insert(0, CG.answer([(call["name"], out)], p))
+        return texts, evs
+    if CG.REGISTER.search(text) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|투두|할\s*일|경비|재고|PJT", text, re.I):
+        inp = CG.entry_from_text(text, today)
+        if inp:
+            r = entry_service.propose(ctx, user, inp, today)
+            if r.get("entry"):
+                return (["아래 양식을 확인하고 [입력]을 누르거나 '입력'이라고 답해 주세요(항목은 [수정]이나 말로 고칠 수 있어요)."],
+                        [{"type": "proposal", "proposal": {"entry": r["entry"], "summary": entry_service.summary(r["entry"])}}])
+            miss = r.get("missing") or []
+            if miss:
+                return [("일정의 " + "·".join(entry_service.LABEL.get(k, k) for k in miss) + "을(를) 알려 주세요."
+                         + (" 반복은 끝나는 날이 필요해요. 예: '매주 월요일 10시 주간 회의, 1월 말까지'" if "repeat_until" in miss else ""))], []
+            if r.get("error"):
+                return [r["error"]], []
+    call = CG.lookup_intent(text, today)
+    if call and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|위치", text):
+        call, _ = _fix_call(call, text, today)
+        _, out = _run_read(ctx, user, call, local, today, text)
+        return [CG.answer([(call["name"], out)], text)], []
+    return None
+
+
+def _fallback_events(ctx, user, text, today, reason, local=None):
     try:
         state = _day_state(ctx, user, today)
     except Exception:
         state = None
+    try:
+        got = _server_only(ctx, user, text, today, local)
+    except Exception:                                            # 서버 보완이 실패해도 기본 응답은 낸다
+        got = None
+    if got:
+        texts, evs = got
+        if REASON_NOTE.get(reason):
+            yield {"type": "note", "text": REASON_NOTE[reason]}
+        yield {"type": "text", "text": "\n\n".join(t for t in texts if t)}
+        yield from evs
+        return
     r = fallback.reply(text, today, state)
     pr = r["proposal"]
     day = (pr["args"].split() or [""])[0] if pr and "~" not in pr["args"] else ""
@@ -519,7 +608,7 @@ def _fallback_events(ctx, user, text, today, reason):
     if r["proposal"]:
         yield {"type": "proposal", "proposal": r["proposal"]}
     elif followup.asks_date(r["reply"]):
-        yield {"type": "date_pick", "pick": followup.picker_for(r["reply"], today, _holidays(ctx))}
+        yield {"type": "date_pick", "pick": followup.picker_for(text + " " + r["reply"], today, _holidays(ctx))}
 
 
 def external_notice(ai) -> str:
@@ -648,14 +737,14 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
     ai = hub.client(ctx, "chat")
     if ai is None:
         yield {"type": "meta", "mode": "fallback", "reason": "disabled", "usage": usage.get(ctx, uid), "notice": None}
-        yield from _fallback_events(ctx, user, text, today, "disabled")
+        yield from _fallback_events(ctx, user, text, today, "disabled", local)
         yield done("system")
         return
     ok, first = usage.reserve(ctx, uid)
     if not ok:
         notice = usage.limit_notice(ctx, uid) if first else None
         yield {"type": "meta", "mode": "fallback", "reason": "limit", "usage": usage.get(ctx, uid), "notice": notice}
-        yield from _fallback_events(ctx, user, text, today, "limit")
+        yield from _fallback_events(ctx, user, text, today, "limit", local)
         yield done("system")
         return
     used.append(ai)
@@ -693,7 +782,7 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
         _ai_fail(ctx, uid, (used[-1] if used else ai), "답변", e)
         if not emitted:
             yield {"type": "fallback", "reason": "unavailable"}
-            yield from _fallback_events(ctx, user, text, today, "unavailable")
+            yield from _fallback_events(ctx, user, text, today, "unavailable", local)
         else:
             yield {"type": "error", "message": "응답이 중간에 끊겼습니다. 다시 시도해 주세요."}
         yield done("system")

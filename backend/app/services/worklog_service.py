@@ -4,7 +4,7 @@
 구현 시점: v5.3
 """
 from app.domain.dates import dow_of
-from app.errors import bad_request
+from app.errors import bad_request, not_found
 
 COLL = "worklogs"
 KINDS = {"log": "업무 기록", "daily": "일일 업무보고"}
@@ -40,6 +40,30 @@ def add(ctx, user, body: dict) -> dict:
         raise bad_request("앞날의 업무는 기록하지 않습니다.")
     row = ctx.repo.add(COLL, {"uid": user["id"], "date": date, "kind": kind, "text": text, "t": ctx.clock.now().isoformat(timespec="seconds")})
     return _pub(row)
+
+
+def _own(ctx, user, wid):
+    x = ctx.repo.get(COLL, wid)
+    if not x or x.get("uid") != user["id"]:
+        raise not_found("업무 기록을 찾을 수 없습니다.")
+    return x
+
+
+def patch(ctx, user, wid: str, body: dict) -> dict:
+    """v5.4 저장된 기록의 내용 수정(확인 카드 [실행] 뒤)."""
+    _own(ctx, user, wid)
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise bad_request("내용을 입력하세요.")
+    if len(text) > MAX_TEXT:
+        raise bad_request(f"내용은 {MAX_TEXT}자까지입니다.")
+    return _pub(ctx.repo.update(COLL, wid, {"text": text}))
+
+
+def remove(ctx, user, wid: str) -> dict:
+    _own(ctx, user, wid)
+    ctx.repo.delete(COLL, wid)
+    return {"id": wid, "removed": True}
 
 
 def mine(ctx, user, a: str, b: str) -> list:

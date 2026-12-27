@@ -101,18 +101,27 @@ from app.services.my_dash import TOOL as DASH_TOOL  # noqa: E402
 # v5.3 확인 카드: 완료·삭제·취소·확정·기록은 서버가 대상만 찾아 카드로 보여 주고, 사용자가 [실행]·'네'로 확인해야 처리된다.
 ACTION_TOOL = {
     "name": "propose_action",
-    "description": "투두 완료, 내 일정 삭제, 휴가·연장 신청 취소, 경비 결재(그달 경비 확정), 업무 기록, 일일 업무보고 요청을 확인 카드로 보여 준다. "
-                   "처리하지 않는다: 사용자가 카드의 [실행]을 누르거나 '네'라고 답해야 처리된다. 대상이 여러 개면 카드에서 고른다.",
+    "description": "확인이 필요한 업무를 확인 카드로 보여 준다(처리하지 않는다: 사용자가 카드의 [실행]을 누르거나 '네'라고 답해야 처리된다). "
+                   "투두 완료·완료 되돌리기·삭제·수정(제목·기한), 내 저장된 일정 삭제·수정(시각·제목), 휴가·연장 신청 취소, 경비 결재(그달 체크된 경비 확정), "
+                   "업무 기록·일일 업무보고 새로 쓰기, 저장된 업무 기록·일보 조회(worklog_view: 결과를 그대로 전함)·수정·삭제, "
+                   "내 차례 결재 문서 승인·반려, 재고 입고·불출(품목·수량), PJT 등록·할 일·발주(pjt_screen: 화면 안내만). "
+                   "요청이 둘이면 종류마다 한 번씩 부른다. 대상이 여러 개면 카드에서 고른다.",
     "input_schema": {
         "type": "object",
         "properties": {
-            "kind": {"type": "string", "enum": ["todo_done", "event_delete", "leave_cancel", "ot_cancel", "expense_close", "worklog", "daily_report"]},
-            "query": {"type": "string", "description": "대상 제목의 단어(예: 회의록). 모르면 비움"},
-            "date": {"type": "string", "description": "대상 날짜 YYYY-MM-DD(하루). 업무 기록·보고는 그 날짜(없으면 오늘)"},
+            "kind": {"type": "string", "enum": ["todo_done", "todo_undone", "todo_delete", "todo_edit", "event_delete", "event_edit",
+                                                "leave_cancel", "ot_cancel", "expense_close", "worklog", "daily_report",
+                                                "worklog_view", "worklog_edit", "worklog_delete", "approval_ok", "approval_reject",
+                                                "stock_in", "stock_out", "pjt_screen"]},
+            "query": {"type": "string", "description": "대상 제목·품목 이름의 단어(예: 회의록, A4 용지). 모르면 비움"},
+            "date": {"type": "string", "description": "대상 날짜 YYYY-MM-DD(하루). 업무 기록·보고는 그 날짜(없으면 오늘). 투두 수정이면 새 기한"},
             "from": {"type": "string", "description": "기간 시작 YYYY-MM-DD"},
             "to": {"type": "string", "description": "기간 끝 YYYY-MM-DD"},
             "month": {"type": "string", "description": "경비 확정 월 YYYY-MM"},
-            "text": {"type": "string", "description": "업무 기록에 사용자가 말한 내용(그대로)"},
+            "time": {"type": "string", "description": "일정 수정: 새 시작 시각 HH:MM"},
+            "title": {"type": "string", "description": "일정 수정: 새 제목"},
+            "qty": {"type": "integer", "description": "재고 입고·불출 수량"},
+            "text": {"type": "string", "description": "업무 기록에 사용자가 말한 내용(그대로) · 투두 수정의 새 제목 · 업무 기록 수정의 새 내용"},
         },
         "required": ["kind"],
     },

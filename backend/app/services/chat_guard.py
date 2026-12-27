@@ -525,7 +525,8 @@ def drop_echo(text: str, prior: list) -> str:
     keep, i = list(parts), 0
     while i < len(keep) - 1:
         n = _norm(keep[i])
-        dup = len(n) >= 10 and any(n in o for o in old)
+        guide = CARD_CLAIM.search(keep[i]) or PROP_CLAIM.search(keep[i]) or re.search(r"\[(수정|예|저장|확정)\]|확인 카드", keep[i])
+        dup = len(n) >= 10 and any(n in o for o in old) and not guide      # v5.4 카드 안내는 매번 같은 말이라 지우지 않는다
         if dup or ECHO_BAD.search(keep[i]):
             keep.pop(i)
             continue
@@ -556,7 +557,7 @@ _TIME = re.compile(r"(오전|아침|오후|저녁|밤)?\s*(\d{1,2})\s*(?:시(?!\
 def entry_from_text(said: str, today: str):
     """'오늘 오후 4시에 점검 일정 잡아줘' → propose_entry 입력. 일정이 아니면 None."""
     s = said or ""
-    if not re.search(r"일정|미팅|회의|스케줄|약속|잡아|예약", s) or re.search(r"투두|할\s*일", s):
+    if not re.search(r"일정|미팅|회의|스케줄|약속|잡아|예약|매주|매일|평일마다", s) or re.search(r"투두|할\s*일", s):
         return None
     inp = {"type": "schedule"}
     r = want(s, today) or RW.text_range(s, today)
@@ -586,6 +587,23 @@ def entry_from_text(said: str, today: str):
             inp["event_kind"] = "사내미팅"
     elif "외부" in s:
         inp["scope"] = "외부"
+    rep = re.search(r"매주\s*([월화수목금토일](?:\s*[,·/]?\s*[월화수목금토일])*)\s*요일?|매일|평일마다|날마다", s)
+    if rep:                                               # v5.4 반복 일정: '매주 월요일 회의' · '매일 9시 스탠드업'
+        inp["repeat"] = "weekly" if rep.group(0).startswith("매주") else "daily"
+        if inp["repeat"] == "weekly":
+            inp["repeat_weekdays"] = re.sub(r"[^월화수목금토일]", "", rep.group(1))
+            if not re.search(r"\d{1,2}\s*(?:월|/)\s*\d{1,2}|부터", s.split("까지")[0] if "까지" in s else s):
+                inp.pop("date", None)                     # '월요일'은 반복 요일이지 이번 주 월요일이 아니다
+        u = re.search(r"(\d{1,2})\s*(?:월|/)\s*(\d{1,2})\s*일?\s*까지|(\d{1,2})\s*월\s*(말|까지)", s)
+        if u:
+            inp["repeat_until"] = f"{u[1]}/{u[2]}" if u[1] else f"{u[3]}/{ {2: 28}.get(int(u[3]), 30 if int(u[3]) in (4, 6, 9, 11) else 31)}"
+            if u[1] and inp.get("date") == f"{u[1]}/{u[2]}":
+                inp.pop("date", None)
+        t2 = re.sub(r"매주\s*[월화수목금토일](?:\s*[,·/]?\s*[월화수목금토일])*\s*요일?|매일|평일마다|날마다|\d{1,2}\s*(?:월|/)\s*\d{1,2}\s*일?\s*까지|\d{1,2}\s*월\s*(말|까지)\s*(까지)?", " ", inp.get("title", ""))
+        t2 = re.sub(r"매주|매일|평일마다|날마다|(?<!\S)(말|까지)(?!\S)|(?<!\S)\d{1,2}\s*월(?!\S)", " ", t2)
+        t2 = re.sub(r"\s+", " ", t2).strip(" ,.")
+        if t2:
+            inp["title"] = t2
     return inp
 
 

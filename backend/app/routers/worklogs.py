@@ -21,6 +21,16 @@ def add_log(b: dict, ctx=Depends(get_ctx), me=Depends(active_user)):
     return svc.add(ctx, me, b or {})
 
 
+@router.patch("/worklogs/{wid}")
+def patch_log(wid: str, b: dict, ctx=Depends(get_ctx), me=Depends(active_user)):
+    return svc.patch(ctx, me, wid, b or {})
+
+
+@router.delete("/worklogs/{wid}")
+def remove_log(wid: str, ctx=Depends(get_ctx), me=Depends(active_user)):
+    return svc.remove(ctx, me, wid)
+
+
 @router.post("/me/actions/preview")
 def preview_action(b: dict, ctx=Depends(get_ctx), me=Depends(active_user)):
     b = b or {}

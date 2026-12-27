@@ -128,7 +128,7 @@ try {
   await sleep(500);
   await say('취소');
   bt = await botTexts(2);
-  ok((await lastText()).includes('취소함') && bt.at(-1) === '등록하지 않았습니다.', '"취소" → 취소함 + "등록하지 않았습니다."');
+  ok((await lastText()).includes('취소함') && String(bt.at(-1)).startsWith('등록하지 않았습니다.'), '"취소" → 취소함 + "등록하지 않았습니다."(닫은 양식 요약)');
   ok(!(await api('/todos')).some(x => x.title === '채팅 취소 테스트'), '"취소"한 투두는 저장 안 됨');
 
   // 8) 제안 카드(휴가 등)도 "취소"로 접는다(근태·휴가는 확인 없이 저장하지 않음)
@@ -136,7 +136,7 @@ try {
   await sleep(400);
   await say('아니요');
   bt = await botTexts(2);
-  ok(bt.at(-2) === '[card:proposal:cancel]' && bt.at(-1) === '진행하지 않았습니다.', '제안 카드에 "아니요" → 취소 + 한 줄 답');
+  ok(bt.at(-2) === '[card:proposal:cancel]' && String(bt.at(-1)).startsWith('진행하지 않았습니다.'), '제안 카드에 "아니요" → 취소 + 한 줄 답(닫은 제안 요약)');
   const lv = await api('/leaves');
   ok(!(Array.isArray(lv) ? lv : lv.items || []).some(x => x.date === '2026-12-03'), '취소한 휴가 제안은 신청 안 됨');
 
