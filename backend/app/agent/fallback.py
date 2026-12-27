@@ -7,7 +7,7 @@ import re
 from app.domain.dates import add_days, near_date
 
 HELP = ("사용할 수 있는 명령: /출근 /퇴근 /직출근 /직퇴근 /외근 /퇴근정정 · /연차 12/24 · /반차 내일 · /연장 2 · /도움말. "
-        "(업무·일보는 아직 대화로 처리하지 않습니다. 경비는 경비 버튼에서 서버에 담습니다)")
+        "/업무 내용 · /일보 는 초안 확인 카드로 저장합니다. 경비는 경비 버튼에서 서버에 담습니다.")
 PLANNED = ("업무 기록", "일보", "업무보고")
 # v4.76: 일정·투두·경비 조회는 AI 답(lookup_my_info)으로 한다. 기본 응답에서는 화면을 안내한다.
 LOOKUP_WORDS = ("일정", "캘린더", "투두", "할 일", "할일", "경비")
@@ -161,9 +161,9 @@ def reply(text: str, today: str, state: dict | None = None) -> dict:
         return {"reply": HELP, "proposal": None}
     if any(k in t for k in LOOKUP_WORDS) and not re.search(r"연차|반차|휴가|연장|출근|퇴근|외근", t):
         return {"reply": ("일정·투두·경비는 [근태] 탭에서 확인해 주세요. 조회는 AI 답변으로 해 드리는데 지금은 AI 응답을 받을 수 없고, "
-                          "등록은 '11/26 택시 12800원'처럼 날짜·내용·금액을 한 줄로 적어 주세요. 청구(결재 상신)는 아직 my AI 에서 하지 않습니다."), "proposal": None}
+                          "등록은 '11/26 택시 12800원'처럼 날짜·내용·금액을 한 줄로 적어 주세요. 청구(결재 상신)는 경비 목록의 [확정]으로 합니다."), "proposal": None}
     if any(k in t for k in PLANNED):
-        return {"reply": "그 기능은 아직 서버 연동 전이라 사용할 수 없습니다. " + HELP, "proposal": None}
+        return {"reply": "업무 기록은 /업무 내용, 일일 업무보고는 /일보 로 초안 카드를 띄워 저장해 주세요. " + HELP, "proposal": None}
     if LOC_WORD.search(t) and not re.search(r"연차|휴가|반차|연장|야근", t) and not PUNCH_CMD.match(t):   # '현재 위치 외근 등록'은 기록 명령
         return _location_reply(state, t)
     prefix = ""

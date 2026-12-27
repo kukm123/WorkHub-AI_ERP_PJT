@@ -50,7 +50,8 @@ def test_report_past_periods_and_short_weeks(client, auth, ctx):
 
     w = client.get("/attendance/report?scope=week&off=-1", headers=fm).json()
     assert w["mon"] == "2026-11-16" and w["rel"] == -1 and w["before"] is False
-    assert [d["dow"] for d in w["days"]] == list("월화수목금")        # 지난 주의 빈 주말은 뺀다
+    assert [d["dow"] for d in w["days"]] == list("월화수목금토일")    # v5.3 지난 주도 월~일 모두
+    assert w["days"][5].get("empty") and w["days"][6].get("empty")    # 빈 주말은 기록 없음 표시(합계는 그대로)
     assert w["days"][0]["t_in"] == "09:00" and w["days"][0]["net"] > 0
 
     o = client.get("/attendance/report?scope=week&month=10&nth=last", headers=fm).json()

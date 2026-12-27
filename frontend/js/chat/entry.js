@@ -25,14 +25,15 @@ function rows(e) {
   }
   const when = e.allDay ? (e.start === e.end ? `${md(e.start)} 종일` : `${md(e.start)} ~ ${md(e.end)} 종일`)
     : e.start === e.end ? `${md(e.start)} ${e.startTime}~${e.endTime}` : `${md(e.start)} ${e.startTime} ~ ${md(e.end)} ${e.endTime}`;
-  return [['구분', `${e.scope} · ${e.kind}`], ['제목', e.title], ['시간', when], ['거래처', e.client], ['회의실', e.room],
+  const rep = e.dates?.length ? `${e.repeat === 'daily' ? '평일 매일' : '매주'} ${e.dates.length}회: ${e.dates.map(d => md(d)).join(', ')}` : '';   // v5.3 반복 일정 날짜
+  return [['구분', `${e.scope} · ${e.kind}`], ['제목', e.title], ['시간', rep ? `${e.allDay ? '종일' : `${e.startTime}~${e.endTime}`}` : when], ['반복', rep], ['거래처', e.client], ['회의실', e.room],
     ['함께할 사람', e.people], ['공개 범위', e.vis === '특정인' ? `특정인(${e.who})` : e.vis], ['상세', e.detail]].filter(r => r[1]);
 }
 
 /** v5.0 채팅으로 입력했을 때 답하는 한 줄(서버 entry_service.summary 와 같은 꼴) */
 export const summaryOf = e => e.type === 'todo'
   ? `투두: ${e.title}${e.to ? ` · ${e.toName}에게` : ''}`
-  : `일정: ${md(e.start)} ${e.allDay ? '종일' : `${e.startTime}~${e.endTime}`} ${e.title}`;
+  : `일정: ${md(e.start)} ${e.allDay ? '종일' : `${e.startTime}~${e.endTime}`} ${e.title}${e.dates?.length > 1 ? ` · 반복 ${e.dates.length}회` : ''}`;
 
 /** 대화 이력에 넣는 한 줄(말로 고칠 때 AI 가 현재 카드 내용을 알게) */
 export const historyText = c => `[등록 양식 · 입력 전] ${c.entry.type === 'todo' ? '투두' : '일정'}: ${rows(c.entry).map(([k, v]) => `${k}=${v}`).join(', ')}`;
@@ -128,7 +129,8 @@ async function save(e) {
     return e.to ? `${e.toName}님 투두에도 들어갔습니다.` : '캘린더근태 › 투두에서 볼 수 있습니다.';
   }
   const f = { ...e, startTime: e.startTime || '09:00', endTime: e.endTime || '10:00' };
-  const days = daySlices(f);
+  const one = daySlices({ ...f, end: f.start });
+  const days = e.dates?.length ? e.dates.map(d => ({ ...one[0], date: d, spanFrom: e.dates[0], spanTo: e.dates.at(-1) })) : daySlices(f);   // v5.3 반복은 같은 묶음(series)으로
   await calendar.addSeries(uid, { title: e.title, scope: e.scope, kind: e.kind, client: e.client, room: e.room, vis: e.vis || '전사',
     who: e.who, people: e.people, detail: e.detail, gcal: false, days });
   return days.length > 1 ? `${days.length}일 일정으로 들어갔습니다.` : '캘린더근태 › 캘린더에서 볼 수 있습니다.';

@@ -127,6 +127,17 @@ def _ot(ctx, user, a, b):
     return {"requests": sorted(rows, key=lambda r: r["date"])}
 
 
+def _leave_days(ctx, user, a, b):
+    return [{"date": _day(l["date"]), "type": LEAVE_NAME.get(l.get("type"), l.get("type") or "휴가"), "hours": l["hours"], "status": l.get("status", "승인")}
+            for l in lv.my_leaves(ctx, user["id"]) if a <= l["date"] <= b and l.get("status", "승인") in ("대기", "승인")]
+
+
+def _pending(ctx, user, a, b):
+    out = [f"{_day(r['date'])} 연장 {r['from']}~{r['to']} 승인 대기" for r in lv.my_ot(ctx, user["id"]) if a <= r["date"] <= b and r.get("status") == "대기"]
+    out += [f"{_day(l['date'])} {l.get('label') or '휴가'} 승인 대기" for l in lv.my_leaves(ctx, user["id"]) if a <= l["date"] <= b and l.get("status") == "대기"]
+    return sorted(out)[:10]
+
+
 def _schedule(ctx, viewer, target, a, b):
     rows = MI.events(ctx, viewer, target["id"], a, b)
     items = [{"date": _day(e["date"]), "time": e.get("time") or "", "end": e.get("end") or "", "all_day": bool(e.get("allDay")),
@@ -206,6 +217,9 @@ def lookup(ctx, user, inp: dict, local: dict | None, today: str) -> dict:
                 data["balance"] = local["leave_bal"]
         elif topic == "punches":
             data = _punches(ctx, target, a, b)
+            same = _leave_days(ctx, target, a, b)              # v5.3 같은 날 휴가도 함께(한쪽만 말해 모순되지 않게)
+            if same:
+                data["leaves_same_period"] = same
         elif topic == "week":
             data = _week(ctx, target, a, b, today)
         elif topic == "leave":
@@ -214,6 +228,10 @@ def lookup(ctx, user, inp: dict, local: dict | None, today: str) -> dict:
             data = _ot(ctx, target, a, b)
         elif topic == "schedule":
             data = _schedule(ctx, user, target, a, b)
+            if not other:                                      # v5.3 같은 기간 대기 중인 내 휴가·연장 신청(일정과 섞지 말고 한 줄로)
+                wait = _pending(ctx, target, a, b)
+                if wait:
+                    data["pending_requests"] = wait
         else:
             data = _todo(ctx, target)
     except Exception as e:                                 # 조회 실패는 답을 막지 않고 모델에 알린다

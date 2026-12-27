@@ -1,6 +1,6 @@
 /**
  * 슬래시 명령 해석 후 서버 호출. 근태(출근·퇴근·직출·직퇴·외근)·휴가·연장근무는 실제 API 를 쓰고,
- * 업무·일정·경비·일보는 서버 연동 전이라 '예정' 안내 카드만 보여 준다.
+ * v5.3 /업무 /일보 는 서버가 만든 초안 확인 카드([저장]을 눌러야 저장)를 보여 준다.
  * 자연어 해석은 Phase 6(Claude Haiku 5.5)에서 추가한다. 지금은 '출근'·'퇴근' 단어만 명령으로 인식한다.
  * 구현 시점: Phase 2~3
  */
@@ -16,6 +16,7 @@ import * as pjt from './pjt.js';
 import * as stock from './stock.js';
 import * as dash from './dash.js';
 import * as EN from './entry.js';
+import * as ACT from './actions.js';
 import { play as playExamples } from './demo.js';
 import { snapshot as localInfo } from './localInfo.js';
 
@@ -66,7 +67,7 @@ export const quickCmds = text => {
 /** "실행"·"네"·"응"·"입력"처럼 직전 답의 버튼·제안·등록 양식을 그대로 하겠다는 짧은 대답 */
 const GO_WORD = /^(실행|실행해(줘|요|주세요)?|진행(해줘|해요|해)?|해\s*줘|네|예|응|ㅇㅇ|ㅇ|ㄱ|ㄱㄱ|고|좋아요?|그래|입력|입력해(줘|요|주세요)?|저장(해|해줘|해요|해주세요)?|등록(해|해줘|해요|해주세요)?|신청(해|해줘|해요|해주세요)?|그렇게\s*해(줘|요|주세요)?)[.!~]?$/;
 /** "취소"·"아니"처럼 직전 제안·등록 양식을 하지 않겠다는 짧은 대답 */
-const NO_WORD = /^(취소|취소해(줘|요|주세요)?|아니(요|야)?|아뇨|안\s*해|하지\s*마|됐어|ㄴㄴ|노)[.!~]?$/;
+const NO_WORD = /^(취소|취소해(줘|요|주세요)?|아니(요|야|오)?|아뇨|안\s*해|하지\s*마|됐어|ㄴㄴ|노)[.!~]?$/;
 /** 짧은 대답이면 직전 my AI 답에서 실행(또는 취소)할 것 하나를 찾는다: 말풍선 [실행] 버튼(하나일 때), 아직 누르지 않은 제안 카드,
  *  v5.0 아직 입력 전인 일정·투두 등록 양식 카드. 이미 실행·입력·취소한 것은 다시 하지 않는다. */
 export function pendingGo(raw) {
@@ -79,8 +80,13 @@ export function pendingGo(raw) {
   if (last.kind === 'card' && last.card?.type === 'proposal' && !last.card.state) return { mid: last.id, proposal: true, cancel: no };
   if (last.kind === 'card' && last.card?.type === 'entry' && !last.card.state) return { mid: last.id, entry: true, cancel: no };
   if (last.kind === 'card' && last.card?.type === 'entry' && last.card.state === 'edit') return { mid: last.id, entry: true, editing: true, cancel: no };   // v5.2 수정 중
+  if (last.kind === 'card' && last.card?.type === 'action' && !last.card.state) return { mid: last.id, action: true, cancel: no };   // v5.3 확인 카드
+  if (last.kind === 'card' && last.card?.type === 'ask' && !last.card.state) return { mid: last.id, ask: true, cancel: no };         // v5.3 출퇴근 [예][아니오]
+  if (no && last.kind === 'text' && ASKING.test(String(last.text || '').trim())) return { mid: last.id, question: true };            // v5.3 묻는 중인 질문만 취소
   return null;
 }
+/** 직전 답이 사용자에게 묻는 중인가(날짜·시간·종류를 알려 달라는 질문) */
+const ASKING = /[?？]\s*$|알려\s*주세요[.!]?\s*$|골라\s*주세요[.!]?\s*$|말씀해\s*주세요[.!]?\s*$|적어\s*주세요[.!]?\s*$|예:\s*\/\S+/;
 /** v5.0 등록 양식을 채팅으로 확인: [입력]과 같이 저장하고 결과를 한 줄로 답한다. "취소"면 저장하지 않는다. */
 async function entryByChat(mid, cancel, editing = false) {
   const m = M.find(mid);
@@ -113,21 +119,25 @@ export async function runText(raw, history = []) {
   if (go?.quick) return quickRun(go.mid, go.quick, false);
   if (go?.proposal) return proposalAction(go.mid, go.cancel ? 'cancel' : 'run', true);
   if (go?.entry) return entryByChat(go.mid, go.cancel, go.editing);
+  if (go?.action) return ACT.act(go.mid, go.cancel ? 'cancel' : 'run', true);
+  if (go?.ask) return punch.answer(go.mid, !go.cancel);
+  if (go?.question) return M.bot('알겠습니다. 진행하지 않을게요.');      // '취소'는 지금 묻던 것만 접는다(앞의 다른 요청을 꺼내지 않는다)
   if (raw.startsWith('/')) { const done = await slash(raw, history); if (done !== false) return done; }
   if (expense.take(raw)) return;              // 결제 문자·"12/16 택시 12800원"처럼 형식이 분명한 경비 한 줄은 바로 담는다
   return askBot(raw, history, false);         // v5.0 그 밖의 자연어는 화면 규칙보다 서버 AI 가 먼저(재고·PJT·근무·경비 조회도 AI 도구로)
 }
 
 /** v5.2 슬래시 명령은 화면이 바로 처리한다(AI 를 거치지 않음, 토큰 없음). AI 에 맡길 것이면 false.
- *  조회(/근무 /PJT /재고 /경비 /대시보드 /도움말, 인자 없는 /자동출퇴근)와 예정 카드(/업무 /일보)는 바로,
+ *  조회(/근무 /PJT /재고 /경비 /대시보드 /도움말, 인자 없는 /자동출퇴근)는 바로, /업무 /일보 는 초안 확인 카드(v5.3),
  *  출퇴근은 지금처럼 위치 확인(예/아니오)으로, /일정 /캘린더 /투두 는 지금 흐름(등록 양식·조회) 그대로.
  *  저장되는 명령(/연차 /반차 /오전반차 /오후반차 /보상휴가 /연장, 인자 있는 /자동출퇴근)은 확인 없이 저장하지 않는다:
  *  제안 카드([실행]·'네')로 보여 주고, 날짜·시간이 없으면 묻는다. 읽지 못한 인자는 AI 에 넘긴다. */
-const VIEW_CMDS = ['/근무', '/PJT', '/재고', '/경비', '/대시보드', '/도움말', '/업무', '/일보', '/일정', '/캘린더', '/투두', ...PUNCH_CMDS];
+const VIEW_CMDS = ['/근무', '/PJT', '/재고', '/경비', '/대시보드', '/도움말', '/일정', '/캘린더', '/투두', ...PUNCH_CMDS];
 async function slash(raw, history) {
   const sp = raw.indexOf(' '), cmd = sp < 0 ? raw : raw.slice(0, sp), arg = sp < 0 ? '' : raw.slice(sp + 1).trim();
   if (!CMDS.some(c => c[0] === cmd)) return false;                       // 없는 명령은 AI 가 뜻을 판단
   if (VIEW_CMDS.includes(cmd) || (cmd === '/자동출퇴근' && !arg)) return run(raw);
+  if (cmd === '/업무' || cmd === '/일보') return run(raw);
   if (cmd === '/자동출퇴근') return autoCard(arg);
   if (LEAVE_CMDS.includes(cmd)) {
     if (!arg) return M.bot(cmd === '/반차' ? '오전반차인가요, 오후반차인가요? 날짜와 함께 알려 주세요. 예: /오전반차 12/28 , /오후반차 내일'
@@ -251,6 +261,7 @@ async function askBot(text, history, forceSearch) {
   const redraw = () => globalThis.dispatchEvent(new Event('wh:render'));
   redraw();                                                  // 첫 이벤트가 오기 전까지 '생각 중' 표시
   let m = null, proposal = null, fb = false, board = null;
+  const acts = [];
   const start = mode => {
     M.remove(typing.id);
     m = M.push({ who: 'bot', kind: 'text', text: '', streaming: true, charting, src: mode === 'claude' ? 'claude' : 'basic', route: 'system', searches: [], sources: [] });
@@ -272,6 +283,7 @@ async function askBot(text, history, forceSearch) {
       else if (ev.type === 'search_offer') { m.searchOffer = true; m.searchFor = ev.query || text; M.refresh(m); }
       else if (ev.type === 'sources') { for (const s of ev.items) if (!m.sources.some(x => x.url === s.url)) m.sources.push(s); M.refresh(m); }
       else if (ev.type === 'proposal') proposal = ev.proposal;
+      else if (ev.type === 'action') acts.push(ev.action);                     // v5.3 확인 카드(투두 완료·일정 삭제·취소·업무 기록 …)
       else if (ev.type === 'dashboard') board = ev.spec;                        // v5.0 AI 가 고른 본인 대시보드
       else if (ev.type === 'date_pick') { m.datePick = ev.pick; M.refresh(m); }
       else if (ev.type === 'note') M.sys(ev.text);
@@ -291,7 +303,7 @@ async function askBot(text, history, forceSearch) {
     M.remove(typing.id);
     if (m) {
       m.streaming = false;
-      if (!proposal && !fb && m.src === 'claude' && m.route !== 'general') { const qc = quickCmds(m.text); if (qc.length) m.quick = qc; }   // 글로만 안내한 명령에 [실행] 버튼
+      if (!proposal && !acts.length && !fb && m.src === 'claude' && m.route !== 'general') { const qc = quickCmds(m.text); if (qc.length) m.quick = qc; }   // 글로만 안내한 명령에 [실행] 버튼
       M.save();
     }
     const direct = fb ? localOf(text) : null;
@@ -303,6 +315,7 @@ async function askBot(text, history, forceSearch) {
     else if (proposal && LEAVE_CMDS.includes(proposal.command)) M.card({ type: 'proposal', ...proposal, detail: await leaveDetail(proposal), state: '' });
     else if (proposal?.command === '/연장') M.card({ type: 'proposal', ...proposal, detail: await otDetail(proposal), state: '' });
     else if (proposal) M.card({ type: 'proposal', ...proposal, state: '' });
+    if (!direct) for (const a of acts) ACT.show(a);
     redraw();
     if (direct) await run(direct);
     else if (fb && !proposal && !board) {                                   // AI 없이 답한 경우에만 예전 화면 규칙으로 조회
@@ -344,6 +357,9 @@ export async function run(raw) {
   }
   if (cmd === '/캘린더' || cmd === '/일정') return askBot(arg ? `일정 ${arg}` : '내일 일정 등록', [], false);
   if (cmd === '/투두') return askBot(arg ? `투두 ${arg}` : '내 투두 뭐 남았어', [], false);
+  if (cmd === '/업무' || cmd === '/일보') {                                  // v5.3 초안 확인 카드(저장은 [저장] 뒤)
+    try { return await ACT.preview(cmd === '/업무' ? 'worklog' : 'daily_report', arg); } catch (e) { if (e.status === 401) throw e; return M.bot('⚠ ' + e.message); }
+  }
   if (!def[2]) return M.card({ type: 'planned', name: PLANNED_NOTE[cmd] });
   if (KIND_OF[cmd]) return punch.start(KIND_OF[cmd]);
   if (cmd === '/퇴근정정') return punch.fixStart();

@@ -12,7 +12,7 @@ import re
 
 from app.agent import fallback, followup, guard, hub, prompts, usage
 from app.agent.client import AIError
-from app.agent.tools import ANALYZE_TOOL, READ_TOOLS, SYSTEM_TOOLS, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
+from app.agent.tools import ANALYZE_TOOL, NO_ARGS, READ_TOOLS, SYSTEM_TOOLS, TOOLS, WEB_TOOL, WEB_TOOL_DEEP
 from app.services import auto_punch_service, my_dash
 from app.domain.dates import add_days, dow_of, is_date, is_workday, monday_of
 from app.domain.regime import site_of
@@ -21,6 +21,7 @@ from app.errors import bad_request
 from app.services import analysis_service
 from app.services import attendance_service as att
 from app.services import leave_ot_service as lv
+from app.services import chat_actions
 from app.services import chat_guard as CG
 from app.services import chat_lookup, entry_service, my_info
 
@@ -300,6 +301,11 @@ def _run_read(ctx, user, call, local, today, said):
         out = {"ok": True, "note": "대시보드를 화면에 띄웠다. 숫자를 나열하지 말고 '대시보드를 열었어요' 정도로 한 문장만 답할 것."}
     elif name == "propose_command":
         out = {"ok": True, "note": "제안으로 접수됨. 사용자가 [실행]을 눌러야 처리됩니다."}
+    elif name == "propose_action":                   # v5.3 완료·삭제·취소·확정·기록 확인 카드(처리는 사용자가 [실행] 뒤 화면이)
+        r = chat_actions.resolve(ctx, user, inp, today, said)
+        if r.get("action"):
+            evs.append({"type": "action", "action": r["action"]})
+        out = chat_actions.tool_result(r)
     else:
         out = {"error": "알 수 없는 도구입니다."}
     return evs, out
@@ -332,6 +338,9 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
     이벤트는 ai.stream 과 같은 모양(text·tool·usage) + entry·dashboard."""
     msgs, said = list(msgs), text
     swaps, reads, carded, half, retry, forced = [], [], False, False, False, False
+    prior = [m["content"] for m in msgs if m.get("role") == "assistant" and isinstance(m.get("content"), str)]   # 이전 답(섞임 제거용)
+    shown = set()                                    # 이번 턴에 낸 카드: entry · proposal · action · dashboard
+    punch = False
     for rnd in range(LOOKUP_ROUNDS + 1):
         body, calls = "", []
         tools = SYSTEM_TOOLS if rnd < LOOKUP_ROUNDS else TOOLS
@@ -344,7 +353,9 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
                 calls.append(ev)
                 if ev.get("name") == "propose_command":
                     carded = True
+                    shown.add("proposal")
                     half = half or (ev.get("input") or {}).get("command") in CG.HALF_CMDS
+                    punch = punch or (ev.get("input") or {}).get("command") in NO_ARGS
                     yield ev
             else:
                 yield ev
@@ -359,7 +370,8 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
             for i, c in enumerate(calls):
                 evs, out = _run_read(ctx, user, c, local, today, said)
                 for e in evs:
-                    carded = carded or e["type"] in ("entry", "dashboard")
+                    carded = carded or e["type"] in ("entry", "dashboard", "action")
+                    shown.add(e["type"])
                     yield e
                 if c.get("name") in ("lookup_my_info", "lookup_stock", "lookup_pjt"):
                     reads.append((c["name"], out))
@@ -390,10 +402,71 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
             clean = ""
         if reads and (not clean or CG.blocked(clean) or found):
             clean = CG.answer(reads, said)
+        for ev in _complete(ctx, user, said, today, local, clean, reads, shown):   # v5.3 서버 보완(아래)
+            if ev["type"] == "text":
+                clean = ev["text"]
+            else:
+                if ev["type"] == "tool":
+                    half = half or ev["input"].get("command") in CG.HALF_CMDS
+                yield ev
+        if punch:
+            clean = CG.punch_text(clean)
+        clean = CG.drop_echo(clean, prior)
         clean = CG.fix_reply(clean, said, today, swaps, half)
         if clean:
             yield {"type": "text", "text": clean}
         return
+
+
+def _complete(ctx, user, said, today, local, clean, reads, shown):
+    """v5.3 모델 답을 서버가 마무리한다. 카드·조회 이벤트를 내고, 마지막에 고친 답을 {"type":"text"} 로 낸다(저장은 하지 않음).
+    1) 완료·삭제·취소·확정·기록 요청인데 확인 카드가 없으면 서버가 카드를 만든다(복합 문장의 빠진 쪽 포함). '지원하지 않습니다'는 지운다.
+    2) '아래 양식'이라고 했는데 등록 양식이 없으면 문장에서 일정·시각·제목을 읽어 양식을 만든다. 못 만들면 '아래 양식' 문구를 빼고 빠진 것을 묻는다.
+    3) '제안드릴게요'라고 했는데 휴가·연장 제안이 없으면 이번 문장으로 제안을 만든다(이전 턴의 날짜를 쓰지 않는다).
+    4) 조회 질문인데 '조회하지 못했습니다'·'권한이 필요'·'탭에서 확인'으로 끝나거나 재고를 도구 없이 답했으면 서버가 조회해 그 결과로 답한다.
+       빈 결과는 '없습니다'로, 실제 서버 오류(error)만 실패로 말한다.
+    5) 일정 질문에는 근무시간 줄을 붙이지 않는다."""
+    act = chat_actions.detect(said)
+    if act and "action" not in shown:
+        r = chat_actions.resolve(ctx, user, {"kind": act}, today, said)
+        clean = " ".join(p for p in re.split(r"(?<=[.!?다요])\s+", clean or "") if p.strip() and not re.search(r"지원하지\s*않|아직\s*(처리|지원)", p)).strip()
+        if r.get("action"):
+            shown.add("action")
+            yield {"type": "action", "action": r["action"]}
+            note = f"{r['action']['title']} 확인 카드를 띄웠어요. 확인하고 [실행]을 누르거나 '네'라고 답해 주세요."
+            clean = f"{clean}\n\n{note}".strip() if clean else note
+        else:
+            msg = r.get("none") or r.get("error") or ""
+            clean = f"{clean}\n\n{msg}".strip() if clean else msg
+    if "entry" not in shown and CG.CARD_CLAIM.search(clean or ""):
+        inp = CG.entry_from_text(said, today)
+        r = entry_service.propose(ctx, user, inp, today) if inp else {}
+        if r.get("entry"):
+            shown.add("entry")
+            yield {"type": "entry", "entry": r["entry"]}
+            clean = "아래 양식을 확인하고 [입력]을 누르거나 '입력'이라고 답해 주세요(항목은 [수정]이나 말로 고칠 수 있어요)."
+        else:
+            ask = r.get("error") or ("일정의 " + "·".join(entry_service.LABEL.get(k, k) for k in r.get("missing") or []) + "을(를) 알려 주세요." if r.get("missing") else "")
+            clean = ask or "등록 양식을 만들지 못했습니다. 날짜·시각·제목을 함께 말해 주세요."
+    if "proposal" not in shown and "action" not in shown and CG.PROP_CLAIM.search(clean or ""):
+        p = CG.proposal_from_text(said, today)
+        if p:
+            inp, _ = CG.fix_command({"command": p["command"], "args": p["args"], "summary": p["summary"]}, said, today)
+            shown.add("proposal")
+            yield {"type": "tool", "name": "propose_command", "input": inp}
+    if not shown:
+        call = CG.lookup_intent(said, today)
+        names = {n for n, _ in reads}
+        if call and (CG.FAIL.search(clean or "") or (call["name"] == "lookup_stock" and "lookup_stock" not in names) or not clean):
+            hit = [(n, o) for n, o in reads if n == call["name"]]
+            if not hit:
+                call, _ = _fix_call(call, said, today)
+                _, out = _run_read(ctx, user, call, local, today, said)
+                hit = [(call["name"], out)]
+            clean = CG.answer(hit, said)
+    if CG.schedule_only(said):
+        clean = CG.strip_work(clean)
+    yield {"type": "text", "text": clean or ""}
 
 
 def stream(ctx, user, text, history, force_search=False, local=None, dashboard=False):
@@ -614,7 +687,7 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
                 proposal = guard.clean_proposal(ev)
             elif ev["type"] == "entry":                                # v4.96 일정·투두 등록 양식(저장은 사용자가 [입력])
                 proposal = {"entry": ev["entry"], "summary": entry_service.summary(ev["entry"])}
-            elif ev["type"] == "dashboard":
+            elif ev["type"] in ("dashboard", "action"):              # v5.3 action: 완료·삭제·취소·확정·기록 확인 카드
                 yield ev
     except AIError as e:
         _ai_fail(ctx, uid, (used[-1] if used else ai), "답변", e)
@@ -717,7 +790,7 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
 def handle(ctx, user, text, history, force_search=False, local=None) -> dict:
     """스트리밍 이벤트를 모아 한 번에 돌려주는 형태(테스트·비스트리밍 클라이언트용)."""
     out = {"mode": "claude", "reason": None, "reply": "", "proposal": None, "usage": None, "notice": None, "truncated": False,
-           "route": "system", "sources": [], "searches": [], "notes": [], "search_offer": None, "by": None, "date_pick": None, "dashboard": None}
+           "route": "system", "sources": [], "searches": [], "notes": [], "search_offer": None, "by": None, "date_pick": None, "dashboard": None, "actions": []}
     for ev in stream(ctx, user, text, history, force_search, local):
         t = ev["type"]
         if t == "meta":
@@ -736,6 +809,8 @@ def handle(ctx, user, text, history, force_search=False, local=None) -> dict:
             out["date_pick"] = ev["pick"]
         elif t == "dashboard":
             out["dashboard"] = ev["spec"]
+        elif t == "action":
+            out["actions"].append(ev["action"])
         elif t == "sources":
             out["sources"] += [s for s in ev["items"] if s not in out["sources"]]
         elif t == "search":

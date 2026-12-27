@@ -21,6 +21,7 @@ import * as input from '../chat/input.js';
 import * as M from '../chat/messages.js';
 import * as dash from '../chat/dash.js';
 import * as entry from '../chat/entry.js';
+import * as actions from '../chat/actions.js';
 import * as panel from '../chat/panel.js';
 import * as weekboard from '../chat/weekboard.js';
 import * as dm from '../chat/dm.js';
@@ -331,6 +332,8 @@ export async function act(a, el) {
   else if (a === 'sum-map') { await punch.toggleMap(el.dataset.mid, el.dataset.which); return false; }
   else if (a === 'work-map') { cmd.toggleWorkMap(el.dataset.mid, el.dataset.i); return false; }
   else if (a === 'entry-do') { drawer = null; return task(() => entry.action(el.dataset.mid, el.dataset.do)); }
+  else if (a === 'act-do') { drawer = null; return task(() => actions.act(el.dataset.mid, el.dataset.do)); }
+  else if (a === 'act-pick') { actions.pick(el.dataset.mid, Number(el.dataset.i)); return false; }
   else if (a === 'chat-prop') { drawer = null; return task(() => cmd.proposalAction(el.dataset.mid, el.dataset.do)); }
   else if (a === 'chat-lvcancel') { drawer = null; return task(() => cmd.cancelLeave(el.dataset.mid)); }
   else if (a === 'chat-otcancel') { drawer = null; return task(() => cmd.cancelOt(el.dataset.mid)); }

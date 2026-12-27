@@ -11,7 +11,7 @@ from app.domain.dates import add_days, is_date
 # 예: [schedule 조회 필요: 2026-12-27 ~ 2026-12-27] · [lookup_stock 호출 필요 — 전체 재고 현황 조회] · [todo 조회 필요]
 PLAN = re.compile(r"\[[^\[\]\n]{0,200}?(?:조회|호출)\s*(?:이\s*)?필요[^\[\]\n]{0,200}\]")
 TOOL_NAMES = ("lookup_my_info", "lookup_stock", "lookup_pjt", "propose_entry", "propose_command", "make_dashboard", "route_general", "tool_choice", "tool_use", "tool_result")
-SECTIONS = ("현재 정보", "의도 판단", "할 수 있는 일", "할 수 없는 일", "일정·투두 등록", "my AI 에서 아직 처리하지 않는 일", "이번 턴", "이번 턴: 웹 검색 없음", "상대 날짜", "날짜표", "날짜 표", "상대 기간", "규칙", "답변 규칙", "답 규칙", "제안 규칙", "출력", "말투", "주의")
+SECTIONS = ("현재 정보", "확인 카드로 처리하는 일", "의도 판단", "할 수 있는 일", "할 수 없는 일", "일정·투두 등록", "my AI 에서 아직 처리하지 않는 일", "이번 턴", "이번 턴: 웹 검색 없음", "상대 날짜", "날짜표", "날짜 표", "상대 기간", "규칙", "답변 규칙", "답 규칙", "제안 규칙", "출력", "말투", "주의")
 _SECTION = re.compile(r"\[(?:" + "|".join(map(re.escape, SECTIONS)) + r")\]\s*(?:에\s*따르면|을\s*보면|를\s*보면|기준으로|에는|에 있는|에서|으로|의|에|을|를|로)?\s*,?\s*")
 _TOOL = re.compile(r"`?\b(?:" + "|".join(TOOL_NAMES) + r")\b`?(?:\s*\([^)\n]{0,80}\))?(?:\s*(?:도구|tool))?\s*(?:을|를|로|으로|에서|이|가|은|는)?\s*(?:호출|사용|조회)?(?:해서|하여|하고|해|합니다|했습니다|할게요|하겠습니다)?", re.I)
 TOPICS = ("punches", "week", "leave", "ot", "schedule", "todo", "expense")
@@ -470,9 +470,11 @@ def _mine(o, said):
         return f"{pre}연장근무 신청 {len(rows)}건입니다.\n" + _lines([f"{_short(r['date'])} {r.get('time') or ''} · {r.get('status') or ''}" + (f" · {r['reason']}" if r.get("reason") else "") for r in rows])
     if topic == "schedule":
         rows = items or []
+        wait = o.get("pending_requests") or []
+        tail = ("\n신청 대기: " + ", ".join(wait)) if wait else ""
         if not rows:
-            return f"{pre}일정이 없습니다."
-        return f"{pre}일정 {len(rows)}건입니다.\n" + _lines([f"{_short(r.get('date'))} " + ("종일" if r.get("all_day") or r.get("allDay") else (r.get("time") or "")) + f" {r.get('title') or ''}" for r in rows])
+            return f"{pre}일정이 없습니다." + (f" 일정은 아니지만 {', '.join(wait)} 중입니다." if wait else "")
+        return f"{pre}일정 {len(rows)}건입니다.\n" + _lines([f"{_short(r.get('date'))} " + ("종일" if r.get("all_day") or r.get("allDay") else (r.get("time") or "")) + f" {r.get('title') or ''}" for r in rows]) + tail
     if topic == "todo":
         rows = [t for t in items or [] if not t.get("done")]
         if not rows:
@@ -485,3 +487,131 @@ def _mine(o, said):
         tot = sum(int(float(r.get("amount") or r.get("amt") or 0)) for r in rows)
         return f"{pre}경비 {len(rows)}건, 합계 {tot:,}원입니다.\n" + _lines([f"{_short(r.get('date'))} {r.get('label') or ''} {int(float(r.get('amount') or r.get('amt') or 0)):,}원" for r in rows])
     return ""
+
+
+# ---------- v5.3 서버 보완: 실패 답·이전 답 섞임·카드 없는 '아래 양식'/'제안드릴게요' ----------
+# 조회 실패를 말하는 답('조회하지 못했습니다', '권한이 필요', '캘린더근태 탭에서 확인'). 실제 서버 오류는 조회 결과(error)로 따로 온다.
+FAIL = re.compile(r"(조회|확인|불러오|가져오|찾)(하)?지\s*못했|확인할\s*수\s*없|조회할\s*수\s*없|불러올\s*수\s*없|권한이\s*필요|조회\s*권한|접근\s*권한|"
+                  r"(근태|캘린더|투두|경비|재고|PJT|일정)\s*(탭|화면|메뉴|버튼)(을|를|에서)?\s*(확인|보|열어|이용)")
+ASK = re.compile(r"\?|？|뭐|무엇|몇|얼마|있어|있나|있니|알려|보여|확인|현황|어때|했지|했어|찍혔|남았|남은|내역|목록|리스트|상태|요약")
+ECHO_BAD = re.compile(r"잘못\s*잡|잘못\s*조회|날짜를\s*잘못|다시\s*(정확히\s*)?(조회|요청|말씀)|다시\s*요청해\s*주세요|죄송합니다|혼란을\s*드려")
+CARD_CLAIM = re.compile(r"아래\s*(등록\s*)?양식|양식을\s*확인|\[입력\]")
+PROP_CLAIM = re.compile(r"제안드릴|제안\s*드릴|\[실행\]|실행을\s*누르")
+WORK_LINE = re.compile(r"실근무|소정\s*\d|근무\s*\d+(\.\d+)?h|근무시간")
+_SENT = re.compile(r"(?<=[.!?다요])\s+|\n+")
+
+
+def lookup_intent(said: str, today: str):
+    """조회 질문이면 그 조회(guess). 등록·완료·취소 같은 요청이면 None."""
+    from app.services import chat_actions
+    s = said or ""
+    if chat_actions.detect(s) or REGISTER.search(s):
+        return None
+    if not (ASK.search(s) or len(s) <= 16):
+        return None
+    return guess(s, today)
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[\s.,!?·()\[\]'\"]", "", s or "")
+
+
+def drop_echo(text: str, prior: list) -> str:
+    """답 앞에 붙은 이전 답(같은 문장)·이전 질문의 사과 문장을 지운다. 이번 답 본문이 남을 때만."""
+    parts = [p for p in _SENT.split(text or "") if p.strip()]
+    if len(parts) < 2:
+        return text
+    old = [_norm(p) for p in prior or [] if p]
+    keep, i = list(parts), 0
+    while i < len(keep) - 1:
+        n = _norm(keep[i])
+        dup = len(n) >= 10 and any(n in o for o in old)
+        if dup or ECHO_BAD.search(keep[i]):
+            keep.pop(i)
+            continue
+        break
+    if len(keep) == len(parts):
+        return text
+    out = text
+    for p in parts[: len(parts) - len(keep)]:
+        out = out.replace(p, "", 1)
+    return re.sub(r"^\s+", "", re.sub(r"\n{3,}", "\n\n", out))
+
+
+def schedule_only(said: str) -> bool:
+    return guess_topic(said) == "schedule" and not re.search(r"근무|근태|일했|출퇴근|시간\s*일", said or "")
+
+
+def strip_work(text: str) -> str:
+    lines = [ln for ln in (text or "").split("\n") if not WORK_LINE.search(ln)]
+    out = "\n".join(lines).strip()
+    if not out or out == (text or "").strip():                      # 한 줄 안에 섞였으면 그 문장만
+        out = " ".join(p for p in _SENT.split(text or "") if p.strip() and not WORK_LINE.search(p)).strip()
+    return out or text
+
+
+_TIME = re.compile(r"(오전|아침|오후|저녁|밤)?\s*(\d{1,2})\s*(?:시(?!\s*간)(?:\s*(\d{1,2})\s*분|\s*(반))?|:(\d{2}))")
+
+
+def entry_from_text(said: str, today: str):
+    """'오늘 오후 4시에 점검 일정 잡아줘' → propose_entry 입력. 일정이 아니면 None."""
+    s = said or ""
+    if not re.search(r"일정|미팅|회의|스케줄|약속|잡아|예약", s) or re.search(r"투두|할\s*일", s):
+        return None
+    inp = {"type": "schedule"}
+    r = want(s, today) or RW.text_range(s, today)
+    if r and r[0] == r[1]:
+        inp["date"] = r[0]
+    else:
+        m = re.search(r"(\d{1,2})\s*(?:월|/)\s*(\d{1,2})", s)
+        if m:
+            inp["date"] = f"{m[1]}/{m[2]}"
+    t = _TIME.search(s)
+    if t:
+        h = int(t[2]) + (12 if t[1] in ("오후", "저녁", "밤") and int(t[2]) < 12 else 0)
+        mi = int(t[3] or t[5] or (30 if t[4] else 0))
+        if h < 24 and mi in (0, 30):
+            inp["start_time"] = f"{h:02d}:{mi:02d}"
+    title = s
+    for rx in [r for _, r in RW._WEEK] + [r"오늘|내일|모레|글피", r"[월화수목금토일]\s*요일", r"\d{1,2}\s*(?:월|/)\s*\d{1,2}\s*일?", _TIME.pattern,
+               r"(?:에|부터)\s", r"(일정|스케줄)?\s*(으로|로)?\s*(잡아|등록|넣어|추가|만들어|예약)\S*", r"(해\s*줘|해줘|주세요|부탁)\S*"]:
+        title = re.sub(rx, " ", title)
+    title = re.sub(r"\s+", " ", title).strip(" ,.에을를")
+    title = re.sub(r"\s*(일정|스케줄)$", "", title).strip()
+    if title:
+        inp["title"] = title[:40]
+    if "내부" in s:
+        inp["scope"] = "내부"
+        if "회의" in s:
+            inp["event_kind"] = "사내미팅"
+    elif "외부" in s:
+        inp["scope"] = "외부"
+    return inp
+
+
+def proposal_from_text(said: str, today: str):
+    """카드 없이 '제안드릴게요'라고만 한 휴가·연장 요청 → 화면 규칙(fallback)과 같은 해석으로 제안. 못 읽으면 None."""
+    from app.agent import fallback
+    s = said or ""
+    if not re.search(r"연차|반차|휴가|연장|야근", s) or re.search(r"취소|남았|남은|며칠|내역", s):
+        return None
+    rng = want(s, today)
+    t = s
+    if rng and rng[0] == rng[1]:
+        for rx in [r for _, r in RW._WEEK] + [r"[월화수목금토일]\s*요일", r"오늘|내일|모레"]:
+            t = re.sub(rx, " ", t)
+        t = rng[0] + " " + t
+    if re.search(r"연장|야근", t) and not re.search(r"사유|이유", t):       # '사유' 없이 시간 뒤에 적은 말도 사유
+        rest = re.sub(r"\d{4}-\d{2}-\d{2}|\d+(\.\d+)?\s*시간(\s*\d+\s*분)?|\d+\s*분|\d{1,2}:\d{2}\s*~\s*\d{1,2}:\d{2}|연장\s*근무|연장|야근|신청|해\s*줘|해줘|할게요?|좀|부탁|[.,!]", " ", t)
+        rest = re.sub(r"\s+", " ", rest).strip()
+        if len(rest) >= 2:
+            t = t.replace(rest, " ").strip() + " 사유 " + rest
+    r = fallback.reply(t, today)
+    p = r.get("proposal")
+    return p if p and p.get("command") in LEAVE_CMDS + ("/연장",) else None
+
+
+def punch_text(text: str) -> str:
+    """출근·퇴근·외근은 제안 카드가 아니라 위치 확인 카드([예][아니오])로 이어진다."""
+    t = re.sub(r"\[실행\](을|이)", lambda m: "[예]" + ("를" if m.group(1) == "을" else "가"), text or "")
+    return t.replace("[실행]", "[예]")

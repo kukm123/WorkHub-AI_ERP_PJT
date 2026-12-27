@@ -225,8 +225,8 @@ def report(ctx, user, scope: str, off=0, month=None, nth=None, weeks=None, since
         past = mon < this_mon
         days = [{"day": r["day"], "dow": DOW[dow_of(r["day"])], "t_in": _hm(r["t_in"]), "t_out": _hm(r["t_out"]),
                  "net": r["net"], "open": r["open"], "fields": fields.get(r["day"], []), "leave": r["leave"],
-                 "leave_half": r["leave_half"], "hol": r["hol"]} for r in rows
-                if not (past and dow_of(r["day"]) in (0, 6) and not r["net"] and not r["t_in"] and not r["leave"])]   # 지난 주 빈 주말은 뺀다
+                 "leave_half": r["leave_half"], "hol": r["hol"],
+                 **({"empty": True} if past and not r["net"] and not r["t_in"] and not r["leave"] else {})} for r in rows]   # v5.3 지난 주도 월~일 모두(빈 날은 기록 없음)
         return {"scope": "week", "mon": mon, "sun": sun, "today": today, "rel": _weeks_between(this_mon, mon), "first": first, "before": first is None or sun < first,
                 "worked": sum(d["net"] for d in days), "sched": att.calc_week(ctx, cfg, user, mon)["sched"], "days": days}
 

@@ -3,12 +3,12 @@
   v5.0: 일정 구분·종류를 말하지 않았으면 묻지 않고 내부·일반으로 채운다(카드의 [수정]이나 다음 말로 바꾼다).
 - 규칙 위반(종류·시간 단위·연속 10일·회의실 중복·지시 권한)은 error 로 돌려줘 모델이 그대로 안내한다.
 - 다 갖춰지면 등록 양식(entry)을 돌려준다. 저장은 하지 않는다: 사용자가 카드에서 [입력]을 눌러야 기존 저장 API 로 들어간다.
-일정 규칙은 화면 calForm.js(checkForm)와 같다. 반복 일정은 다루지 않는다.
+일정 규칙은 화면 calForm.js(checkForm)와 같다. v5.3 반복 일정(매일·매주)은 끝 날짜까지 날짜를 펼쳐 카드에 보여 준다(저장은 [입력] 뒤).
 구현 시점: v4.96
 """
 import re
 
-from app.domain.dates import add_days
+from app.domain.dates import add_days, dow_of
 from app.domain.todo_assign import assignable_ids
 from app.services.settings_service import load_cfg
 
@@ -21,7 +21,8 @@ VIS = ["전사", "내본부", "특정인", "개인(비공개)"]
 MAX_DAYS = 10
 
 LABEL = {"scope": "구분(내부·외부)", "kind": "일정 종류", "title": "제목", "date": "날짜", "time": "시간(시작~종료, 또는 종일)",
-         "client": "거래처", "who": "특정인(공개 대상)"}
+         "client": "거래처", "who": "특정인(공개 대상)", "repeat_until": "반복 끝 날짜(예: 1월 말까지, 4주 동안)"}
+MAX_REPEAT = 60                                         # v5.3 반복 일정은 한 번에 60회까지(일정 저장 API 는 400일까지)
 
 
 def _s(v, n=80) -> str:
@@ -178,7 +179,24 @@ def _schedule(ctx, inp: dict, today: str) -> dict:
          "startTime": st or "", "endTime": et or "", "allDay": all_day, "client": _s(inp.get("client")),
          "room": "" if kind in NO_ROOM else room, "vis": _s(inp.get("vis"), 20) or "전사", "who": _s(inp.get("who")),
          "people": _s(inp.get("people")), "detail": _s(inp.get("detail"), 500)}
+    rep = _s(inp.get("repeat"), 10)
+    if rep in ("daily", "weekly") and not f["start"]:     # '매주 월요일 회의' 처럼 시작일이 없으면 다가오는 그 요일부터
+        wds = [w for w in _s(inp.get("repeat_weekdays"), 20) if w in WD]
+        if wds:
+            d = today
+            while WD[(dow_of(d) + 6) % 7] not in wds:
+                d = add_days(d, 1)
+            f["start"] = f["end"] = d
     missing = [k for k in ("title", "date") if not (f["start"] if k == "date" else f[k])]
+    if rep in ("daily", "weekly") and f["start"]:
+        until = norm_date(inp.get("repeat_until"), today)
+        if not until:
+            missing.append("repeat_until")
+        else:
+            dates, err = _repeat_dates(f["start"], until, rep, _s(inp.get("repeat_weekdays"), 20))
+            if err:
+                return {"error": err, "partial": f}
+            f["repeat"], f["dates"], f["end"] = rep, dates, f["start"]
     if f["start"] and not all_day and not st:
         missing.append("time")
     if kind in CLIENT_KINDS and not f["client"]:
@@ -188,11 +206,37 @@ def _schedule(ctx, inp: dict, today: str) -> dict:
     if missing:
         return {"missing": missing, "partial": f}
     bad = check_schedule(f)
-    if not bad and start < today:
+    if not bad and f["start"] < today:
         bad = "지난 날짜에는 일정을 등록하지 않습니다."
     if not bad:
-        bad = room_clash(ctx, day_slices(f), f["room"])
+        sl = day_slices(f)
+        if f.get("dates"):
+            sl = [{**sl[0], "date": d} for d in f["dates"]]
+        bad = room_clash(ctx, sl, f["room"])
     return {"error": bad, "partial": f} if bad else {"entry": f, "filled": filled}
+
+
+WD = "월화수목금토일"
+
+
+def _repeat_dates(start: str, until: str, rep: str, wds: str):
+    """반복 날짜: daily = 평일 매일, weekly = 그 요일(들) 매주. (날짜 목록, 오류)"""
+    if until < start:
+        return [], "반복 끝 날짜는 시작일 이후여야 합니다."
+    if add_days(start, 400) < until:
+        return [], "반복 일정은 400일 안에서 끝 날짜를 정해 주세요."
+    days = [w for w in wds if w in WD] or [WD[(dow_of(start) + 6) % 7]]
+    out, d = [], start
+    while d <= until:
+        wd = WD[(dow_of(d) + 6) % 7]
+        if (rep == "daily" and wd not in "토일") or (rep == "weekly" and wd in days):
+            out.append(d)
+        d = add_days(d, 1)
+    if not out:
+        return [], "그 기간에 반복할 날이 없습니다."
+    if len(out) > MAX_REPEAT:
+        return [], f"반복 일정은 한 번에 {MAX_REPEAT}회까지입니다. 끝 날짜를 앞당겨 주세요."
+    return out, ""
 
 
 def _find_assignee(ctx, user, name: str):
@@ -270,4 +314,5 @@ def summary(e: dict) -> str:
         who = f" · {e['toName']}에게" if e.get("to") else ""
         return f"투두 등록: {e['title']}{who}"
     when = "종일" if e["allDay"] else f"{e['startTime']}~{e['endTime']}"
-    return f"일정 등록: {e['start'][5:].replace('-', '/')} {when} {e['title']}"
+    rep = f" · {'평일 매일' if e.get('repeat') == 'daily' else '매주'} 반복 {len(e['dates'])}회(~{e['dates'][-1][5:].replace('-', '/')})" if e.get("dates") else ""
+    return f"일정 등록: {e['start'][5:].replace('-', '/')} {when} {e['title']}{rep}"

@@ -75,6 +75,9 @@ ENTRY_TOOL = {
             "due": {"type": "string", "description": "투두 기한 YYYY-MM-DD(없으면 비움=당일)"},
             "assignee": {"type": "string", "description": "투두를 다른 사람에게 지시·요청할 때 그 이름(본인 할 일이면 비움)"},
             "wbs_hours": {"type": "number", "description": "투두의 표준 업무 시간(시간) 추정. 처음 한 번만 정하고 이후 바꾸지 않음"},
+            "repeat": {"type": "string", "enum": ["", "daily", "weekly"], "description": "반복 일정: daily(평일 매일) · weekly(매주). 반복이 아니면 비움"},
+            "repeat_weekdays": {"type": "string", "description": "weekly 의 요일(예: '월' 또는 '월,수'). 비우면 시작일의 요일"},
+            "repeat_until": {"type": "string", "description": "반복 끝 날짜 YYYY-MM-DD. 사용자가 말하지 않았으면 비움(서버가 되묻게 함)"},
         },
         "required": ["type"],
     },
@@ -95,8 +98,27 @@ PJT_TOOL = {
 # 본인 대시보드(모달): 주제·기간만 고르면 숫자는 서버가 계산한다(my_dash.TOOL 과 같은 이름·형식)
 from app.services.my_dash import TOOL as DASH_TOOL  # noqa: E402
 
-SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL, ENTRY_TOOL, STOCK_TOOL, PJT_TOOL, DASH_TOOL]
-READ_TOOLS = ("lookup_my_info", "propose_entry", "lookup_stock", "lookup_pjt", "make_dashboard")   # 결과를 모델에 돌려주고 한 번 더 도는 도구
+# v5.3 확인 카드: 완료·삭제·취소·확정·기록은 서버가 대상만 찾아 카드로 보여 주고, 사용자가 [실행]·'네'로 확인해야 처리된다.
+ACTION_TOOL = {
+    "name": "propose_action",
+    "description": "투두 완료, 내 일정 삭제, 휴가·연장 신청 취소, 경비 결재(그달 경비 확정), 업무 기록, 일일 업무보고 요청을 확인 카드로 보여 준다. "
+                   "처리하지 않는다: 사용자가 카드의 [실행]을 누르거나 '네'라고 답해야 처리된다. 대상이 여러 개면 카드에서 고른다.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string", "enum": ["todo_done", "event_delete", "leave_cancel", "ot_cancel", "expense_close", "worklog", "daily_report"]},
+            "query": {"type": "string", "description": "대상 제목의 단어(예: 회의록). 모르면 비움"},
+            "date": {"type": "string", "description": "대상 날짜 YYYY-MM-DD(하루). 업무 기록·보고는 그 날짜(없으면 오늘)"},
+            "from": {"type": "string", "description": "기간 시작 YYYY-MM-DD"},
+            "to": {"type": "string", "description": "기간 끝 YYYY-MM-DD"},
+            "month": {"type": "string", "description": "경비 확정 월 YYYY-MM"},
+            "text": {"type": "string", "description": "업무 기록에 사용자가 말한 내용(그대로)"},
+        },
+        "required": ["kind"],
+    },
+}
+SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL, ENTRY_TOOL, STOCK_TOOL, PJT_TOOL, DASH_TOOL, ACTION_TOOL]
+READ_TOOLS = ("lookup_my_info", "propose_entry", "lookup_stock", "lookup_pjt", "make_dashboard", "propose_action")   # 결과를 모델에 돌려주고 한 번 더 도는 도구
 
 # 일반 질문 전용: Anthropic 서버 측 웹 검색(질문당 최대 4회). 회사 데이터에는 접근하지 않는다.
 # user_location: 날씨·교통처럼 지역이 필요한 검색이 미국 기준으로 나오지 않게 한국(국가·시간대만, 좌표 없음)

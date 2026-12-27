@@ -1,4 +1,5 @@
 // v5.2 슬래시·확인 흐름 점검(실제 Edge, AI 없음): 조회 슬래시는 바로, 저장 슬래시는 제안 카드(확인 전 저장 안 함),
+// v5.3 /업무 /일보 초안 카드, 묻는 중 '취소', 확인 카드 '아니오', 출근 확인 카드 '취소'([실행]·[예]는 누르지 않는다),
 // 머리말 [대시보드], /bot/stream 실패 시 화면 규칙, 수정 중 등록 양식의 '입력해'.
 // 사용: 키를 비운 개발 서버(DEV_MODE=1, 새 데이터, DEV_CLOCK=2026-11-27T09:00:00+09:00)를 띄운 뒤
 //   node frontend/tests/e2e_slash.mjs http://localhost:8000/ [스크린샷 폴더]
@@ -33,6 +34,8 @@ const say = async (v, wait = 1500) => {
   await sleep(wait);
 };
 const chatText = () => ev(`document.getElementById('m-chat')?.innerText || ''`);
+// 화면 밖 말풍선은 innerText 에 빠질 수 있어 저장된 메시지(글·카드 제목)로 본다
+const store = () => ev(`import('/js/chat/messages.js').then(M => M.todayList().map(m => [m.text || '', m.card?.title || '', m.card?.text || '', m.card?.state || ''].join(' ')).join('\\n'))`);
 const cards = () => ev(`document.querySelectorAll('#m-chat .card').length`);
 const bot = () => ev('window.__bot');
 const mine = () => ev(`import('/js/chat/messages.js').then(M => M.todayList().filter(m => m.who === 'me').map(m => m.text))`);
@@ -51,13 +54,16 @@ try {
   await ev(HOOK); await clear();
 
   // 1) 조회 슬래시는 화면이 바로(AI 호출 없음)
-  let c0 = await cards();
+  let c0 = await cards(), t0 = '';
   await say('/근무 주간');
   ok(await cards() > c0 && (await chatText()).includes('이번 주') && await bot() === 0, '/근무 주간 → 근무 기록 카드, AI 호출 없음');
   c0 = await cards(); await say('/근무 지난주');
   ok(await cards() > c0 && await bot() === 0, '/근무 지난주 → 근무 기록 카드, AI 호출 없음');
-  await say('/업무'); await say('/일보');
-  ok((await chatText()).split('서버 연동 전').length - 1 >= 2 && await bot() === 0, '/업무 · /일보 → 예정 카드');
+  await say('/업무 배포 점검', 2000); await say('/일보', 2000);
+  t0 = await store();
+  ok(t0.includes('업무 기록') && t0.includes('일일 업무보고') && t0.includes('2026-11-27(금) 일일 업무보고') && await bot() === 0, '/업무 · /일보 → 초안 확인 카드(AI 호출 없음)');
+  ok(!(await api('/worklogs')).length, '/업무 · /일보 → 저장 안 됨');
+  await say('취소'); ok((await chatText()).includes('진행하지 않았습니다') && !(await api('/worklogs')).length, "확인 카드에 '취소' → 저장하지 않음");
   await say('/자동출퇴근');
   ok((await chatText()).includes('자동 출퇴근 · 지금 설정') && (await chatText()).includes('지금 적용 중인 자동 출퇴근 설정입니다') && await bot() === 0, '인자 없는 /자동출퇴근 → 조회 말투의 설정 카드');
   await say('/PJT');
@@ -71,6 +77,8 @@ try {
   ok(!(await api('/leaves')).some(l => l.date === '2026-12-28') && await bot() === 0, '/연차 2026-12-28 → 저장 안 됨, AI 호출 없음');
   await say('취소'); ok((await chatText()).includes('진행하지 않았습니다') && !(await api('/leaves')).some(l => l.date === '2026-12-28'), "'취소' → 저장하지 않음");
   await say('/연차'); ok((await chatText()).includes('언제 쓰실지 날짜를 알려 주세요'), '/연차 날짜 없음 → 날짜를 묻는다');
+  await say('취소'); t = await chatText();
+  ok(t.includes('알겠습니다. 진행하지 않을게요.') && !t.includes('연장') && await bot() === 0, "묻는 중 '취소' → 그 질문만 접는다(AI 호출 없음, 앞의 다른 요청을 꺼내지 않음)");
   await say('/반차'); ok((await chatText()).includes('오전반차인가요, 오후반차인가요?'), '/반차 → 오전·오후와 날짜를 묻는다');
   await say('/오후반차 12/29', 2500); ok((await chatText()).includes('12/29(화) 오후반차 0.5일 신청'), '/오후반차 → 제목 0.5일');
   await say('네', 2500); ok((await api('/leaves')).some(l => l.date === '2026-12-29'), "'네' → 그때 저장");
@@ -106,6 +114,26 @@ try {
   t = await chatText(); ok(t.includes('저장했습니다') && t.includes('입력함'), "수정을 마친 값으로 '입력해' → 적용 후 저장");
   const td = await api('/todos'); ok(JSON.stringify(td).includes('보고서 초안 v2'), '서버에 저장된 투두');
   await shot('entry-edit');
+
+  // 6) 확인 카드(투두 완료): 대상 고르기 → 채팅 '아니오' 는 아무것도 바꾸지 않는다([실행]은 누르지 않는다)
+  await clear();
+  await ev(`fetch('/todos',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('wh_token')},body:JSON.stringify({title:'택배 발송'})}).then(r=>r.json())`);
+  const pv = await ev(`fetch('/me/actions/preview',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('wh_token')},body:JSON.stringify({kind:'todo_done',query:'택배'})}).then(r=>r.json())`);
+  ok(pv.action?.items?.length === 1 && pv.action.pick === 0, '투두 완료 미리 보기 → 대상 1건(저장 없음)');
+  await ev(`import('/js/chat/actions.js').then(A => { A.show(${JSON.stringify(pv.action || {})}); dispatchEvent(new Event('wh:render')); })`); await sleep(600);
+  t = await chatText(); ok(t.includes('my AI 확인 · 투두 완료') && t.includes('택배 발송') && t.includes('아직 처리되지 않았습니다'), '확인 카드 표시');
+  await shot('action-card');
+  await say('아니오'); t = await chatText();
+  ok(t.includes('진행하지 않았습니다') && t.includes('취소함') && !(await api('/todos')).some(x => x.title === '택배 발송' && x.done), "확인 카드에 '아니오' → 완료 처리 안 됨");
+
+  // 7) 출퇴근 [예][아니오] 카드에 채팅 '취소' → 그 카드가 취소된다
+  await clear(); await say('/출근', 3000);
+  const asking = await ev(`import('/js/chat/messages.js').then(M => { const l = M.todayList().filter(m => m.card?.type === 'ask'); return l.length && !l[l.length-1].card.state; })`);
+  if (asking) {
+    const b0 = await bot();
+    await say('취소', 1500); t = await store();
+    ok(t.includes('취소했습니다. 기록하지 않았습니다.') && await bot() === b0, "출근 확인 카드에 '취소' → 기록하지 않음(AI 호출 없음)");
+  } else ok(true, '출근 확인 카드가 뜨지 않는 환경(건너뜀)');
 
   ok(!errors.length, '화면 예외 없음 ' + errors.join(' | '));
   console.log(`\n점검 ${n}건`);

@@ -280,5 +280,5 @@ def test_auto_preview_does_not_save(client, auth):
 
 def test_unsupported_guidance_is_not_forced_into_tools(client, auth, day):
     j, ai = _run(client, day, auth("u_me"), "업무 기록 해줘", "업무 기록은 아직 지원하지 않습니다. 캘린더근태 탭에서 확인해 주세요.")
-    assert len(ai.calls) == 1 and ai.choices == [None] and not ai.results
-    assert j["reply"].startswith("업무 기록은 아직 지원하지 않습니다")
+    assert len(ai.calls) == 1 and ai.choices == [None] and not ai.results          # 도구를 억지로 부르게 하지 않는다
+    assert [a["kind"] for a in j["actions"]] == ["worklog"] and "지원하지 않" not in j["reply"]   # v5.3 업무 기록은 확인 카드로
