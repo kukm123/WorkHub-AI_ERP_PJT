@@ -481,7 +481,23 @@ def _sentences(s: str) -> list:
     return [p for p in re.split(r"(?<=[.!?다요])\s+|\n+", s or "") if p.strip()]
 
 
-def _fit_reply(clean: str, said: str, kinds: list, server: list) -> str:
+VERB = [(re.compile(r"_delete$"), r"지울|지우|지워|삭제|빼"), (re.compile(r"_(done|undone)$"), r"완료|끝|되돌"), (re.compile(r"_cancel$"), r"취소"),
+        (re.compile(r"_edit$"), r"고칠|고쳐|수정|바꿀|바꿔"), (re.compile(r"^stock_"), r"입고|불출|출고|품목"),
+        (re.compile(r"^expense_close$"), r"결재|확정|올려|올릴|모아"), (re.compile(r"^(worklog|daily_report)$"), r"기록|저장|작성|초안"),
+        (re.compile(r"^approval_"), r"승인|반려|결재"), (re.compile(r"^pjt_"), r"등록|지시|발주|PJT")]
+
+
+def _part_lookup(ctx, user, part, today, local):
+    """서버가 알아듣는 조회 절(일정·투두·근무 등)을 조회해 답 한 덩이로. 없으면 ''."""
+    call = CG.lookup_intent(part, today)
+    if not call:
+        return ""
+    call, _ = _fix_call(call, part, today)
+    _, out = _run_read(ctx, user, call, local, today, part)
+    return CG.answer([(call["name"], out)], part)
+
+
+def _fit_reply(clean: str, said: str, kinds: list, server: list, lookup=None) -> str:
     """최종 답을 이번 턴의 실제 카드·서버 결과에 맞춘다.
     - 모든 절이 확인 작업·서버 조회 종류면 서버 문장(카드 안내·대상 없음·안내)만 남긴다(앞 대화 주제·되묻기 없이).
     - 조회가 섞이면 모델 답에서 카드 안내·되묻기와 그 작업 주제 문장을 빼고 서버 문장을 붙인다.
@@ -494,9 +510,14 @@ def _fit_reply(clean: str, said: str, kinds: list, server: list) -> str:
         (not chat_actions.detect_all(said) and not CG.guess_topic(said))
     if pure:
         return "\n".join(server)
-    topics = [rx for pat, rx in TOPIC for k in kinds if pat.search(k)]
-    keep = [s for s in _sentences(clean) if not CARD_TALK.search(s) and not any(re.search(t, s, re.I) for t in topics)]
+    acts = [k for k in kinds if k not in chat_actions.VIEWS]
+    pairs = [(t, v) for k in acts for pat, t in TOPIC if pat.search(k) for vp, v in VERB if vp.search(k)]
+    # 그 확인 작업을 말한 모델 문장(주제와 동작이 함께)만 뺀다: '오늘 일정은 없습니다'는 '내일 일정 지워 줘'의 일이 아니다
+    keep = [s for s in _sentences(clean) if not CARD_TALK.search(s) and not CG.blocked(s)
+            and not any(re.search(t, s, re.I) and re.search(v, s) for t, v in pairs)]
     body = " ".join(keep).strip()
+    if not body and lookup:                                  # 모델이 조회 절을 답하지 않았으면 서버가 그 절을 조회
+        body = "\n\n".join(x for x in (lookup(p) for p in parts if not chat_actions.detect(p)) if x).strip()
     rest = [s for s in server if s not in body]
     return "\n\n".join([body] + ["\n".join(rest)] if body else ["\n".join(rest)]).strip()
 
@@ -512,14 +533,17 @@ def _complete(ctx, user, said, today, local, clean, reads, shown, told=None):
     todo = [(k, p) for k, p in chat_actions.detect_all(said) if "act:" + k not in shown and not (k == "event_edit" and "entry" in shown)]
     views = [(k, p) for k, p in todo if k in chat_actions.VIEWS]       # v5.4b 조회 문장: 카드 없이 서버 조회 결과로 답한다
     todo = [(k, p) for k, p in todo if k not in chat_actions.VIEWS]
-    if views and not told:                                             # 모델이 부른 확인 작업의 결과가 있으면 그것으로(아래에서 맞춤)
+    vt = ""
+    if views:                                                          # v5.4d 모델이 다른 확인 작업을 불렀어도 조회 절은 답한다
         vt = "\n\n".join(ev["text"] for ev in action_events(ctx, user, views, today, said) if ev["type"] == "text")
         if vt:
             shown.add("view")
-            clean = vt if not todo and not told else f"{clean}\n\n{vt}".strip()
+            if not todo and not told:
+                clean = vt
+                vt = ""
     if todo:
         clean = " ".join(p for p in re.split(r"(?<=[.!?다요])\s+", clean or "") if p.strip() and not re.search(r"지원하지\s*않|아직\s*(처리|지원)|할\s*수\s*없|화면에서\s*(해|처리)", p)).strip()
-    server = list(told or [])
+    server = ([vt] if vt else []) + list(told or [])                     # 문장 앞쪽(조회 절)부터
     for ev in action_events(ctx, user, todo, today, said):     # v5.4 절마다 카드(복합 요청은 카드 각각)
         if ev["type"] == "text":
             server += ev["text"].split("\n")
@@ -528,7 +552,7 @@ def _complete(ctx, user, said, today, local, clean, reads, shown, told=None):
             yield ev
     if server and "entry" not in shown and "proposal" not in shown:     # v5.4c 답 글을 실제 카드·서버 결과에 맞춘다
         kinds = [k for k, _ in chat_actions.detect_all(said)] + [s[4:] for s in shown if s.startswith("act:")]
-        clean = _fit_reply(clean, said, kinds, server)
+        clean = _fit_reply(clean, said, kinds, server, lambda p: _part_lookup(ctx, user, p, today, local))
         shown.add("fitted")
     full = None
     if "entry" not in shown and "proposal" not in shown and CG.REGISTER.search(said) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|투두|할\s*일", said):
@@ -553,7 +577,7 @@ def _complete(ctx, user, said, today, local, clean, reads, shown, told=None):
     if not (shown - {"fitted", "acted"}):
         call = CG.lookup_intent(said, today)
         names = {n for n, _ in reads}
-        if call and (CG.FAIL.search(clean or "") or (call["name"] == "lookup_stock" and "lookup_stock" not in names) or not clean):
+        if call and (CG.FAIL.search(clean or "") or CG.blocked(clean) or (call["name"] == "lookup_stock" and "lookup_stock" not in names)):   # v5.4d '조회 중·기다려 주세요'로 끝내지 않는다
             hit = [(n, o) for n, o in reads if n == call["name"]]
             if not hit:
                 call, _ = _fix_call(call, said, today)

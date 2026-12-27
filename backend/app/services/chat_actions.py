@@ -537,7 +537,8 @@ def _view_result(ctx, user, kind, said, today) -> dict:
     if kind == "event_deleted_view":
         return out("삭제된 일정 이력은 채팅에서 볼 수 없습니다. 지금 남아 있는 일정은 '이번 주 일정 보여줘'처럼 물어보거나 [캘린더근태] 화면에서 확인해 주세요.")
     if kind == "todo_view":
-        if re.search(r"삭제|지운|지워진|없앤", said or ""):
+        but = re.search(r"(삭제|지운|지워진|없앤)\S*\s*(거|것|건)?\s*(말고|빼고|제외)|(삭제|지우)\S*지\s*않|안\s*(지운|삭제한)|남은", said or "")
+        if re.search(r"삭제|지운|지워진|없앤", said or "") and not but:      # v5.4d '삭제된 거 말고 남은 거'는 남은 투두
             return out("삭제된 투두 이력은 채팅에서 볼 수 없습니다. 남은 투두는 '/투두', 완료한 투두는 '할 일 완료한 거 보여줘'로 볼 수 있어요.")
         done = bool(re.search(r"완료|끝낸|끝난|끝났|끝냈|다\s*했|체크", said or ""))
         rows = [t for t in MI.todos(ctx, user) if bool(t.get("done")) == done]

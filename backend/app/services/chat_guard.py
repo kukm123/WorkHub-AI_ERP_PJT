@@ -18,7 +18,8 @@ TOPICS = ("punches", "week", "leave", "ot", "schedule", "todo", "expense")
 _TOPIC_KO = {"출퇴근": "punches", "출근": "punches", "퇴근": "punches", "근태": "punches", "주간": "week", "근무": "week", "지각": "week",
              "휴가": "leave", "연차": "leave", "연장": "ot", "일정": "schedule", "캘린더": "schedule", "투두": "todo", "할 ?일": "todo", "경비": "expense"}
 # 조회를 미루는 말("조회해 드릴게요", "근태 탭을 보세요") — 조회 뒤에 이렇게 답하면 서버가 결과로 답을 만든다.
-BLOCKED = re.compile(r"조회해\s*드릴(?:게요|까요)|조회하겠습니다|확인해\s*드릴(?:게요|까요)|확인하겠습니다|찾아\s*드릴게요|살펴보겠습니다|잠시만\s*기다려|"
+BLOCKED = re.compile(r"조회해\s*드릴(?:게요|까요)|조회하겠습니다|확인해\s*드릴(?:게요|까요)|확인하겠습니다|찾아\s*드릴게요|살펴보겠습니다|잠시만\s*기다려|기다려\s*주세요|"
+                     r"(?:아직\s*)?(?:조회|확인)\s*중(?:이니|입니다|이에요|이에요|예요|이라)|"
                      r"(?:근태|캘린더|투두|경비|재고|PJT|일정)\s*(?:탭|화면|메뉴)(?:을|를|에서)?\s*(?:확인|보|열어)")
 
 
@@ -310,7 +311,7 @@ REGISTER = re.compile(r"등록|잡아|추가|넣어|만들어|신청|올려|예�
 def guess_topic(said: str):
     s = said or ""
     for rx, topic in ((r"경비|지출|영수증", "expense"), (r"할\s*일|투두|todo", "todo"), (r"일정|캘린더|스케줄|미팅|회의", "schedule"),
-                      (r"연장", "ot"), (r"지각|조퇴|근무\s*시간|주간|몇\s*시간\s*일했", "week"), (r"휴가|연차|반차|보상", "leave"),
+                      (r"연장", "ot"), (r"지각|조퇴|근무\s*(시간|현황|내역|요약|상황)|주간|몇\s*시간\s*일했", "week"), (r"휴가|연차|반차|보상", "leave"),
                       (r"출근|퇴근|외근|근태|기록", "punches")):
         if re.search(rx, s, re.I):
             return topic
