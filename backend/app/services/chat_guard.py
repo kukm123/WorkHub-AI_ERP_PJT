@@ -66,6 +66,25 @@ def rel_count(text: str) -> int:
     return sum(1 for rx in _REL_RX if re.search(rx, text or ""))
 
 
+_MD = r"(?<![\d/])(\d{1,2})\s*(?:/|월\s*)(\d{1,2})(?![\d/])\s*일?"
+
+
+def num_range(text: str, today: str):
+    """v5.5b 문장에 적은 숫자 날짜: '12/15' · '12월 15일' · '12/14~12/20' → (from, to). 없거나 잘못된 날짜면 None."""
+    import datetime as _dt
+    got = []
+    for m in re.finditer(_MD, text or ""):
+        mo, d = int(m.group(1)), int(m.group(2))
+        base = _dt.date.fromisoformat(today)
+        try:                                              # 오늘과 가장 가까운 해(12월에 '1/3'은 다음 해)
+            got.append(min((_dt.date(y, mo, d) for y in (base.year - 1, base.year, base.year + 1)), key=lambda x: abs((x - base).days)).isoformat())
+        except ValueError:
+            return None
+    if not got:
+        return None
+    return (got[0], got[0]) if len(got) == 1 else (min(got[:2]), max(got[:2]))
+
+
 def want(text: str, today: str):
     """문장이 상대 기간 하나만 말했고 숫자 날짜는 없을 때 그 기간(from, to). 아니면 None(모델 값을 존중)."""
     if not text or numeric_date(text) or rel_count(text) != 1:
@@ -335,7 +354,7 @@ def guess(said: str, today: str):
         return None
     inp = {"topic": topic}
     if topic != "todo":
-        r = want(s, today) or RW.text_range(s, today)
+        r = want(s, today) or num_range(s, today) or RW.text_range(s, today)   # v5.5b '12/15 출근 기록'은 그날(오늘로 바꾸지 않는다)
         if not r and topic in ("week", "schedule"):
             r = RW.week_range(today, 0)
         if not r and topic in ("expense", "ot", "leave"):
@@ -565,8 +584,10 @@ def todo_from_text(said: str):
     return {"type": "todo", **({"title": t[:40]} if t else {})}
 
 
-def entry_from_text(said: str, today: str):
-    """'오늘 오후 4시에 점검 일정 잡아줘' → propose_entry 입력. 일정이 아니면 None."""
+def entry_from_text(said: str, today: str, names=()):
+    """'오늘 오후 4시에 점검 일정 잡아줘' → propose_entry 입력. 일정이 아니면 None.
+    v5.5b 회의실('그린룸에서')·함께할 사람(names 에 있는 이름 '김서연과')은 room·people 로 넣고 제목에서 뺀다."""
+    from app.services.entry_service import ROOMS, room_in
     s = said or ""
     if not re.search(r"일정|미팅|회의|스케줄|약속|잡아|예약|매주|매일|평일마다", s) or re.search(r"투두|할\s*일", s):
         return None
@@ -589,6 +610,15 @@ def entry_from_text(said: str, today: str):
                r"(?:에|부터)\s", r"(일정|스케줄)?\s*(으로|로)?\s*(잡아|등록|넣어|추가|만들어|예약)\S*", r"(해\s*줘|해줘|주세요|부탁)\S*",
                r"(?<!\S)(줘|줘요|좀|주세요)(?!\S)"]:                      # v5.5 '등록해 줘'의 남은 '줘'가 제목이 되지 않게
         title = re.sub(rx, " ", title)
+    room = room_in(s)
+    if room:
+        inp["room"] = room
+        for w in {room, room.split()[-1]}:
+            title = re.sub(re.escape(w) + r"\s*(회의실)?\s*(에서|에|으로|로)?", " ", title)
+    if names:
+        inp["people"] = ", ".join(names)
+        for n in names:
+            title = re.sub(re.escape(n) + r"\S*\s*(님)?(과|와|이랑|랑|하고)?", " ", title)
     title = re.sub(r"\s+", " ", title).strip(" ,.에을를")
     title = re.sub(r"\s*(일정|스케줄)$", "", title).strip()
     if title:

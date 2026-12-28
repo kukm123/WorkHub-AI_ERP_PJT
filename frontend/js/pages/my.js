@@ -22,6 +22,7 @@ import * as M from '../chat/messages.js';
 import * as dash from '../chat/dash.js';
 import * as entry from '../chat/entry.js';
 import * as actions from '../chat/actions.js';
+import * as orgpick from '../chat/orgpick.js';
 import * as panel from '../chat/panel.js';
 import * as weekboard from '../chat/weekboard.js';
 import * as dm from '../chat/dm.js';
@@ -211,15 +212,18 @@ function task(fn) {
 
 /** AI 에 보내는 오늘 대화 이력(최근 10개). 슬래시로 시작한 말도 넣는다.
  *  빼면 '/연차 금요일' 다음의 '12월 18일'이 앞 질문을 잃는다.
- *  v4.96 입력 전인 일정·투두 등록 양식도 한 줄로 넣어 '3시로 바꿔'처럼 말로 고칠 수 있게 한다. */
+ *  v4.96 입력 전인 일정·투두 등록 양식도 한 줄로 넣어 '3시로 바꿔'처럼 말로 고칠 수 있게 한다.
+ *  v5.5b 실행 전인 일정 수정 카드도 한 줄(대상 id·날짜·시각·제목·회의실·함께할 사람)로 넣어, 이어진 말이 그 일정을 고치게 한다. */
 function chatHistory() {
   return M.todayList().filter(m => (m.kind === 'text' && !m.demo && !m.streaming)
-    || (m.kind === 'card' && m.card?.type === 'entry' && !['done', 'cancel', 'replaced'].includes(m.card.state))).slice(-10)
-    .map(m => (m.kind === 'card' ? { role: 'assistant', text: entry.historyText(m.card), route: 'system' }
+    || (m.kind === 'card' && m.card?.type === 'entry' && !['done', 'cancel', 'replaced'].includes(m.card.state))
+    || (m.kind === 'card' && !m.demo && actions.historyText(m.card))).slice(-10)
+    .map(m => (m.kind === 'card' ? { role: 'assistant', text: m.card.type === 'entry' ? entry.historyText(m.card) : actions.historyText(m.card), route: 'system' }
       : { role: m.who === 'me' ? 'user' : 'assistant', text: m.text, route: m.route }));
 }
 export async function act(a, el) {
   if (a.startsWith('dash-')) { dash.act(a, el); return 'keep'; }
+  if (a.startsWith('op-') && orgpick.act(a, el)) return false;             // v5.5b 채팅 카드의 조직도 선택
   if (a === 'sel-sum') return task(() => mydocs.summarize());
   if (a === 'pwa-install') { toast(await pwa.install()); return false; }    // 안드로이드: 설치 창 / 아이폰: 홈 화면에 추가 안내
   if (a === 'mf-list') { await mydocs.openList(); return false; }
@@ -381,6 +385,7 @@ export async function act(a, el) {
 
 export function input_(el) {
   if (el.id === 'mf-q') { mydocs.filterList(el.value); return; }
+  if (orgpick.input(el)) return 'rerender';                                // v5.5b 조직도 검색어
   if (mydocs.docs.input(el)) return;
   if (el.dataset.fx) { punch.fixInput(el.dataset.fx, el.dataset.f, el.value); return; }
   if (el.id !== 'inp') return;

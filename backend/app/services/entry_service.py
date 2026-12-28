@@ -25,6 +25,23 @@ LABEL = {"scope": "구분(내부·외부)", "kind": "일정 종류", "title": "�
 MAX_REPEAT = 60                                         # v5.3 반복 일정은 한 번에 60회까지(일정 저장 API 는 400일까지)
 
 
+def room_in(text: str) -> str:
+    """v5.5b 문장 속 회의실 이름('그린룸'·'11층 1호기'·'라라') → 목록의 회의실. 없거나 여럿이면 ''."""
+    t = (text or "").replace(" ", "")
+    hits = [r for r in ROOMS if r.replace(" ", "") in t] or [r for r in ROOMS if re.search(r"(?<![가-힣])" + re.escape(r.split()[-1]) + r"(?=$|[^가-힣]|에서|에|으로|로|을|를|은|는|이|가|도|과|와|랑)", text or "")]
+    return hits[0] if len(hits) == 1 else ""
+
+
+def people_in(ctx, user, text: str) -> list:
+    """v5.5b 문장 속 재직자 이름(본인 제외). 이름은 두 글자 이상만 본다."""
+    out = []
+    for u in ctx.repo.find("users"):
+        n = u.get("name") or ""
+        if u.get("status") == "active" and len(n) >= 2 and u["id"] != user["id"] and n in (text or "") and n not in out:
+            out.append(n)
+    return out
+
+
 def _s(v, n=80) -> str:
     return str(v or "").strip()[:n]
 

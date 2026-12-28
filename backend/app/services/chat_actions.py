@@ -44,6 +44,7 @@ RULES = [
     ("todo_done", re.compile(_TD + r".{0,20}(완료|끝냈|끝났|끝내|다\s*했|체크)|(완료|끝)\s*처리.{0,8}" + _TD, re.I)),
     ("event_delete", re.compile(_EV + r".{0,16}(지워|지우|삭제|빼\s*줘|없애)")),
     ("event_edit", re.compile(_EV + r".{0,24}(바꿔|변경|옮겨|미뤄|당겨|수정)")),
+    ("event_edit", re.compile(r"^(?!.*(등록|새로|만들)).*?" + _EV + r"\S*\s.{0,30}(참석|함께할\s*사람|회의실)\S*.{0,24}(추가|넣어|지정|바꿔|변경|예약|잡아|빼)")),   # v5.5b 저장된 일정의 참석자·회의실
     ("leave_cancel", re.compile(r"(연차|휴가|반차|보상휴가).{0,16}(취소)")),
     ("ot_cancel", re.compile(r"(연장|야근|초과\s*근무).{0,16}(취소)")),
     ("expense_close", re.compile(r"경비.{0,16}(결재|상신|올려|확정|청구|제출)")),
@@ -68,9 +69,9 @@ def run_word(kind: str) -> str:
 
 def guide(kind: str, title: str, form: bool = False) -> str:
     """카드가 실제로 나갔을 때의 안내 한 문장(버튼 이름은 카드와 같다).
-    v5.5 form: 새 값을 말하지 않은 수정 카드 → 카드 양식에 적게 안내."""
+    v5.5 form: 새 값을 말하지 않은 수정 카드 → 카드 양식에 적게 안내. 카드에 있는 칸만 말한다(v5.5c 여러 날·반복도 날짜·시각 칸이 있다)."""
     if form:
-        what = "제목·기한" if kind == "todo_edit" else "제목·날짜·시각"
+        what = "제목·기한" if kind == "todo_edit" else "제목·날짜·시각·회의실·함께할 사람"
         return f"{title} 카드를 띄웠어요. 바꿀 {what}을 카드 양식에 적고 {run_word(kind)} 눌러 주세요(말로 알려 주셔도 돼요)."
     return f"{title} 확인 카드를 띄웠어요. 확인하고 {run_word(kind)} 누르거나 '네'라고 답해 주세요."
 
@@ -363,7 +364,10 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
 
     if kind in ("event_delete", "event_edit"):
         a, b = _range(inp, said, today, (today, add_days(today, 30)))
-        if re.search(r"(어제|그제|그저께)\s*(등록|잡|만든|넣)", said or ""):           # '어제 등록한 일정' = 등록한 날 기준
+        pin = ctx.repo.get("cal_events", str(inp.get("id") or "")) if inp.get("id") else None    # v5.5b 열린 수정 카드의 그 일정
+        if pin and pin.get("uid") == user["id"]:
+            rows, words = [MI._pub(pin)], []
+        elif re.search(r"(어제|그제|그저께)\s*(등록|잡|만든|넣)", said or ""):           # '어제 등록한 일정' = 등록한 날 기준
             day = add_days(today, -1 if "어제" in said else -2)
             rows = [e for e in ctx.repo.find("cal_events", where={"uid": user["id"]}) if str(e.get("t") or "")[:10] == day]
             rows = [MI._pub(e) for e in sorted(rows, key=lambda e: (e["date"], e.get("time") or ""))]
@@ -377,7 +381,14 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
             nt = str(inp.get("title") or inp.get("text") or "").strip()[:80] or _new_title(said)
             if nt:
                 patch["title"] = nt
-            if old:
+            from app.services import entry_service as ES
+            nroom = ES.room_in(str(inp.get("room") or "")) or ES.room_in(said) if (inp.get("room") or re.search(r"회의실|룸|호기|라라|베란다|에어|탈건|휴게실", said or "")) else ""
+            npeople = [p for p in re.split(r"[,\s·]+", str(inp.get("people") or "")) if p] or ES.people_in(ctx, user, said)
+            if nroom:
+                patch["room"] = nroom
+            attr = re.compile(r"(참석|회의실|함께할|사람|추가|예약|지정|넣어|잡아|조직도|병행|대상자|싶)\S*|(룸|호기)\S*$")
+            words = [w for w in words if not attr.match(w) and not any(n in w for n in npeople) and not (nroom and ES.room_in(w) == nroom)]
+            if old and not pin:
                 rows = [e for e in rows if (e.get("time") or "") == old] or rows
         all_rows = rows
         rows = [e for e in all_rows if _match(e.get("title"), words)]
@@ -392,26 +403,43 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
             if key in seen:
                 continue
             seen.add(key)
+            shape, grp = MI.shape_of(ctx, user, e)                # v5.5c 묶음 번호가 아니라 실제 모양: single · span(여러 날) · repeat(반복)
+            multi = shape != "single"
             it = {"id": e["id"], "label": f"{_day(e['date'])} {e.get('time') or '종일'} {e.get('title') or ''}".strip(),
-                  "sub": "여러 날 일정 전체가 지워집니다" if e.get("series") and kind == "event_delete" else ""}
+                  "sub": "여러 날 일정 전체가 지워집니다" if multi and kind == "event_delete" else ""}
             if kind == "event_edit":
                 it["cur"] = {"title": e.get("title") or "", "date": e["date"], "time": e.get("time") or "", "end": e.get("end") or "",
-                             "allDay": bool(e.get("allDay") or not e.get("time"))}
-                if e.get("series"):
-                    it["series"] = True                            # 여러 날 일정은 제목만 고친다(날짜·시각은 캘린더근태 화면)
+                             "allDay": bool(e.get("allDay") or not e.get("time")), "room": e.get("room") or "", "people": e.get("people") or "",
+                             "noRoom": e.get("kind") in ES.NO_ROOM}
+                it["shape"] = shape
+                if shape == "span":                                # 여러 날: 시작일~종료일, 첫날 시작·마지막 날 종료
+                    it["cur"].update(date=grp[0]["date"], endDate=grp[-1]["date"], time=grp[0].get("time") or "",
+                                     end=grp[-1].get("end") or "", allDay=all(r.get("allDay") for r in grp))
+                elif shape == "repeat":                            # 반복: 이 회차 값 + 회차 수(카드에서 이번만·오늘 이후 전체를 고른다)
+                    it["cur"]["count"] = len(grp)
                 p = dict(patch)
-                if new:
-                    if e.get("series"):
-                        it["blocked"] = "여러 날 일정의 시각은 캘린더근태 화면에서 고쳐 주세요."
+                if npeople:                                        # 말한 사람은 지금 참석자 뒤에 더한다
+                    have = [x for x in re.split(r"\s*[,·]\s*", e.get("people") or "") if x]
+                    add = [n for n in npeople if not any(n in h for h in have)]
+                    if add:
+                        p["people"] = ", ".join(have + add)[:80]
+                if p.get("room") and e.get("kind") in ES.NO_ROOM:
+                    p.pop("room")
+                if new:                                            # v5.5c 여러 날·반복도 카드에서 고친다(캘린더 화면으로 보내지 않는다)
+                    if shape == "span":
+                        p["time"] = new                            # 첫날 시작 시각(마지막 날 종료는 그대로)
                     else:
                         dur = (_mins(e["end"]) - _mins(e["time"])) if e.get("time") and e.get("end") and e["end"] > e["time"] else 60
-                        p.update(time=new, end=_fmt(_mins(new) + dur))
+                        p.update(time=new, end=_fmt(min(_mins(new) + dur, 1410)))
                 it["patch"] = p
-                it["after"] = " · ".join(([f"{p['time']}~{p['end']}"] if "time" in p else []) + ([f"제목 → {p['title']}"] if "title" in p else []))
+                it["after"] = " · ".join(([f"{p['time']}~{p.get('end') or it['cur']['end']}"] if "time" in p else []) + ([f"제목 → {p['title']}"] if "title" in p else [])
+                                         + ([f"회의실 → {p['room']}"] if "room" in p else []) + ([f"함께할 사람 → {p['people']}"] if "people" in p else []))
             items.append(it)
         if not items:
             return {"none": "고칠 내 일정이 없습니다." if kind == "event_edit" else "지울 내 일정이 없습니다(다른 사람 일정은 지우지 않습니다)."}
-        ed = {"form": True, **({"blank": True} if not patch and not new else {})} if kind == "event_edit" else {}
+        ed = {}
+        if kind == "event_edit":
+            ed = {"form": True, **({"blank": True} if not any(i.get("patch") for i in items) else {})}
         return {"action": {**base, **_pick(items), **ed}}
 
     if kind == "leave_cancel":

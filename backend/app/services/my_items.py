@@ -114,58 +114,183 @@ def remove_event(ctx, user: dict, eid: str) -> dict:
     return {"removed": len(gone)}
 
 
-def patch_event(ctx, user: dict, eid: str, body: dict) -> dict:
-    """v5.4 저장된 내 일정의 제목·시각 수정(my AI 확인 카드 [실행] 뒤). 여러 날 일정(series)은 제목만 함께 바꾼다.
-    v5.5 카드 양식에서 날짜(date)·종일(allDay)도 고친다(하루 일정만, 지난 날짜로는 옮기지 않는다)."""
-    import re
+def group_of(ctx, user: dict, ev: dict) -> list:
+    """v5.5b 같은 묶음(series)의 내 일정 행. 묶음 번호가 없으면 그 행 하나."""
+    if not ev.get("series"):
+        return [ev]
+    return [x for x in ctx.repo.find(EV, where={"uid": user["id"]}) if x.get("series") == ev["series"]] or [ev]
+
+
+def is_multi(ctx, user: dict, ev: dict) -> bool:
+    """v5.5b 여러 날(또는 반복) 일정인가: 같은 묶음 행이 2개 이상(shape_of).
+    캘린더 화면·채팅 등록은 하루 일정에도 묶음 번호를 붙이므로 번호만으로 여러 날로 보지 않는다."""
+    return shape_of(ctx, user, ev)[0] != "single"
+
+
+def shape_of(ctx, user: dict, ev: dict):
+    """v5.5c 일정 모양 → (single | span | repeat, 묶음 행(날짜순)).
+    span = 연속 기간(날마다 한 행: 종일이거나 첫날 ~24:00 · 마지막 날 00:00~), repeat = 그 밖의 여러 행(매일·매주 반복).
+    행이 하나면 기간 값이 남아 있어도 하루 일정으로 고친다."""
+    from app.domain.dates import add_days
+    rows = sorted(group_of(ctx, user, ev), key=lambda x: (x["date"], x.get("time") or ""))
+    if len(rows) == 1:
+        return "single", rows
+    days = [r["date"] for r in rows]
+    nonstop = all(add_days(days[k], 1) == days[k + 1] for k in range(len(days) - 1))
+    spanlike = all(r.get("allDay") for r in rows) or (rows[0].get("end") == "24:00" and rows[-1].get("time") == "00:00")
+    return ("span" if nonstop and spanlike else "repeat"), rows
+
+
+def _clash(ctx, slices: list, room: str, skip: set):
     from app.services.entry_service import _occ
-    hit = ctx.repo.get(EV, eid)
-    if not hit or hit.get("uid") != user["id"]:
-        raise not_found("일정을 찾을 수 없습니다.")
-    upd = {}
-    if body.get("title") is not None:
-        t = _cut(body["title"], 80)
-        if not t:
-            raise bad_request("일정 제목을 입력하세요.")
-        upd["title"] = t
-    day = body.get("date")
-    if day is not None and _cut(day, 10) != hit.get("date"):
-        if hit.get("series"):
-            raise bad_request("여러 날 일정의 날짜는 캘린더근태 화면에서 고쳐 주세요.")
-        day = _cut(day, 10)
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-            raise bad_request("날짜(YYYY-MM-DD)를 확인하세요.")
-        if day < _today(ctx):
-            raise bad_request("지난 날짜로는 일정을 옮기지 않습니다.")
-        upd.update(date=day, spanFrom=day, spanTo=day)
-    tm, en = body.get("time"), body.get("end")
-    if body.get("allDay") is True:
-        if hit.get("series"):
-            raise bad_request("여러 날 일정의 시각은 캘린더근태 화면에서 고쳐 주세요.")
-        if not hit.get("allDay"):
-            upd.update(time="", end="", allDay=True, spanStart="", spanEnd="", spanAll=True)
-    elif tm is not None or en is not None:
-        if hit.get("series"):
-            raise bad_request("여러 날 일정의 시각은 캘린더근태 화면에서 고쳐 주세요.")
-        tm, en = _cut(tm if tm is not None else hit.get("time"), 5), _cut(en if en is not None else hit.get("end"), 5)
-        if not (re.fullmatch(r"\d{2}:\d{2}", tm or "") and re.fullmatch(r"\d{2}:\d{2}", en or "")) or en <= tm:
-            raise bad_request("시작·끝 시각(HH:MM)을 확인하세요. 끝이 시작보다 늦어야 합니다.")
-        upd.update(time=tm, end=en, allDay=False, spanStart=tm, spanEnd=en, spanAll=False)
-    room = hit.get("room") or ""
-    if room and {"date", "time", "allDay"} & set(upd):             # 옮긴 날·시간에 같은 회의실이 잡혀 있으면 막는다
-        me = _occ({**hit, **upd})
-        on = upd.get("date") or hit["date"]
+    if not room:
+        return
+    for sl in slices:
+        me = _occ(sl)
         for e in ctx.repo.find(EV):
-            if e["id"] != eid and (e.get("room") or "") == room and e.get("date") == on:
+            if e["id"] not in skip and (e.get("room") or "") == room and e.get("date") == sl["date"]:
                 o = _occ(e)
                 if me and o and me[0] < o[1] and o[0] < me[1]:
                     raise AppError(409, "room_taken", f"{room}은 같은 시간에 이미 예약되어 있습니다.")
+
+
+def _hm_ok(t) -> bool:
+    import re
+    return bool(re.fullmatch(r"\d{2}:\d{2}", t or ""))
+
+
+def patch_event(ctx, user: dict, eid: str, body: dict) -> dict:
+    """저장된 내 일정 수정(my AI 확인 카드 [실행] 뒤). v5.4 제목·시각 · v5.5 날짜·종일 · v5.5b 회의실·함께할 사람.
+    v5.5c 모양별로 날짜·시각도 고친다(캘린더 화면으로 보내지 않는다):
+      single = 그 일정 · span(여러 날) = 시작일(date)·종료일(endDate)·첫날 시작(time)·마지막 날 종료(end)·종일로 다시 펼침
+      repeat(반복) = scope 'one'(이 회차만) | 'all'(오늘 이후 회차 전체: 같은 날 수만큼 옮기고 같은 시각으로)
+    지난 날짜로는 옮기지 않고, 같은 시간 같은 회의실은 막는다."""
+    import datetime as _dt
+    import re
+    from app.domain.dates import add_days
+    from app.services.entry_service import MAX_DAYS, NO_ROOM, ROOMS, day_slices
+    hit = ctx.repo.get(EV, eid)
+    if not hit or hit.get("uid") != user["id"]:
+        raise not_found("일정을 찾을 수 없습니다.")
+    shape, rows = shape_of(ctx, user, hit)
+    today = _today(ctx)
+    keep = {}                                              # 제목·회의실·함께할 사람(모든 대상 행에 같게)
+    if body.get("title") is not None:
+        t = _cut(body["title"], 80).strip()
+        if not t:
+            raise bad_request("일정 제목을 입력하세요.")
+        if t != hit.get("title"):
+            keep["title"] = t
+    if body.get("room") is not None:
+        room = _cut(body["room"], 40).strip()
+        if room and room not in ROOMS:                      # '그린룸'처럼 줄여 말해도 찾는다
+            hits = [r for r in ROOMS if room.replace(" ", "") in r.replace(" ", "")]
+            if len(hits) != 1:
+                raise bad_request("회의실을 목록에서 골라 주세요.")
+            room = hits[0]
+        if room and hit.get("kind") in NO_ROOM:
+            raise bad_request(f"{hit.get('kind')} 일정에는 회의실을 잡지 않습니다.")
+        if room != (hit.get("room") or ""):
+            keep["room"] = room
+    if body.get("people") is not None and _cut(body["people"], 80).strip() != (hit.get("people") or ""):
+        keep["people"] = _cut(body["people"], 80).strip()
+
+    day = _cut(body["date"], 10) if body.get("date") is not None else None
+    if day is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        raise bad_request("날짜(YYYY-MM-DD)를 확인하세요.")
+    all_day = body.get("allDay")
+    tm, en = (_cut(body["time"], 5) if body.get("time") is not None else None), (_cut(body["end"], 5) if body.get("end") is not None else None)
+    room = keep.get("room", hit.get("room") or "")
+
+    if shape == "span":                                     # 여러 날: 시작·종료일·시각으로 다시 펼친다(행 번호는 새로)
+        first, last = rows[0], rows[-1]
+        cur = {"start": first["date"], "end": last["date"], "allDay": all(r.get("allDay") for r in rows),
+               "startTime": first.get("time") or "", "endTime": last.get("end") or ""}
+        f = dict(cur)
+        if day is not None:
+            f["start"] = day
+        if body.get("endDate") is not None:
+            f["end"] = _cut(body["endDate"], 10)
+        if all_day is not None:
+            f["allDay"] = bool(all_day)
+        if tm is not None:
+            f["startTime"] = tm
+        if en is not None:
+            f["endTime"] = en
+        moved = f != cur
+        if moved:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", f["end"]) or f["end"] < f["start"]:
+                raise bad_request("종료일은 시작일 이후여야 합니다.")
+            if add_days(f["start"], MAX_DAYS - 1) < f["end"]:
+                raise bad_request(f"일정은 연속 {MAX_DAYS}일까지입니다.")
+            if f["start"] != cur["start"] and f["start"] < today:
+                raise bad_request("지난 날짜로는 일정을 옮기지 않습니다.")
+            if not f["allDay"] and (not _hm_ok(f["startTime"]) or not _hm_ok(f["endTime"]) or (f["start"] == f["end"] and f["endTime"] <= f["startTime"])):
+                raise bad_request("시작·끝 시각(HH:MM)을 확인하세요. 끝이 시작보다 늦어야 합니다.")
+            if f["allDay"]:
+                f["startTime"] = f["endTime"] = ""
+            slices = day_slices(f)
+            _clash(ctx, [{**sl} for sl in slices], room, {r["id"] for r in rows})
+            base = {k: v for k, v in first.items() if k not in ("id", "date", "time", "end", "allDay", "spanFrom", "spanTo", "spanStart", "spanEnd", "spanAll")}
+            out = []
+            with ctx.repo.atomic():
+                for r in rows:
+                    ctx.repo.delete(EV, r["id"])
+                for sl in slices:
+                    out.append(ctx.repo.put(EV, new_id(ctx, EV, user), {**base, **keep, **sl, "t": ctx.clock.now().isoformat()}))
+            return _pub(out[0])
+        targets, upd = rows, dict(keep)
+        if room and "room" in keep:
+            _clash(ctx, rows, room, {r["id"] for r in rows})
+    else:
+        scope = "one" if shape == "single" else (body.get("scope") or "all")
+        if scope not in ("one", "all"):
+            raise bad_request("scope 는 one(이 회차만) 또는 all(오늘 이후 전체)입니다.")
+        targets = [hit] if scope == "one" else [r for r in rows if r["date"] >= today or r["id"] == eid]
+        delta = 0
+        if day is not None and day != hit["date"]:
+            if day < today:
+                raise bad_request("지난 날짜로는 일정을 옮기지 않습니다.")
+            delta = (_dt.date.fromisoformat(day) - _dt.date.fromisoformat(hit["date"])).days
+        clock = {}
+        if all_day is True and not hit.get("allDay"):
+            clock = {"time": "", "end": "", "allDay": True}
+        elif all_day is not True and (tm is not None or en is not None):
+            t2, e2 = tm if tm is not None else hit.get("time"), en if en is not None else hit.get("end")
+            if (t2, e2) != (hit.get("time"), hit.get("end")) or hit.get("allDay"):
+                if not (_hm_ok(t2) and _hm_ok(e2)) or e2 <= t2:
+                    raise bad_request("시작·끝 시각(HH:MM)을 확인하세요. 끝이 시작보다 늦어야 합니다.")
+                clock = {"time": t2, "end": e2, "allDay": False}
+        per = {}
+        for r in targets:
+            u = dict(keep)
+            if delta:
+                nd = add_days(r["date"], delta)
+                u["date"] = nd
+                if shape == "single":
+                    u.update(spanFrom=nd, spanTo=nd)
+            if clock:
+                u.update(clock)
+                if shape == "single":
+                    u.update(spanStart=clock["time"], spanEnd=clock["end"], spanAll=clock["allDay"])
+            per[r["id"]] = u
+        if shape == "repeat" and scope == "all" and delta:              # 묶음 기간도 같은 날 수만큼
+            for r in targets:
+                per[r["id"]].update(spanFrom=add_days(r.get("spanFrom") or r["date"], delta), spanTo=add_days(r.get("spanTo") or r["date"], delta))
+        if room and (delta or clock or "room" in keep):
+            _clash(ctx, [{**r, **per[r["id"]]} for r in targets], room, {r["id"] for r in rows})
+        if not any(per.values()):
+            return _pub(hit)
+        with ctx.repo.atomic():
+            for r in targets:
+                if per[r["id"]]:
+                    ctx.repo.update(EV, r["id"], per[r["id"]])
+        return _pub(ctx.repo.get(EV, eid))
     if not upd:
         return _pub(hit)
-    ids = [x["id"] for x in ctx.repo.find(EV, where={"uid": user["id"]}) if hit.get("series") and x.get("series") == hit["series"]] or [eid]
     with ctx.repo.atomic():
-        for i in ids:
-            ctx.repo.update(EV, i, upd)
+        for r in targets:
+            ctx.repo.update(EV, r["id"], upd)
     return _pub(ctx.repo.get(EV, eid))
 
 

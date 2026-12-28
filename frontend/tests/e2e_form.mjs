@@ -108,6 +108,51 @@ try {
   ok(evs.some(e => e.title === '고객 점검' && e.time === '16:00' && e.end === '17:00'), '서버 일정이 12/1 16:00~17:00 으로 옮겨짐');
   ok(!(await api('/calendar/events?start=2026-11-30&end=2026-11-30')).some(e => e.title === '고객 점검'), '원래 날짜에는 없음');
 
+  // 5) v5.5b 묶음 번호가 있는 하루 일정 → 날짜·시각·회의실·함께할 사람 칸. 이어진 '조직도…회의실' 말은 그 일정 수정. (저장 버튼은 누르지 않고 "취소"로 닫음)
+  await post('/calendar/events', { events: [{ date: '2026-11-30', time: '15:00', end: '16:00', title: '내부미팅', scope: '내부', kind: '사내미팅', series: 's_one', spanFrom: '2026-11-30', spanTo: '2026-11-30' }] });
+  await say('월요일 내부미팅 일정 수정', 3500);
+  ok(await ev(`['date','time','end','room','people'].every(k => ${CARD}.querySelector('[data-actv="'+k+'"]')) && !${CARD}.innerText.includes('여러 날 일정은')`), '하루 일정(묶음 번호 있음) → 날짜·시각·회의실·함께할 사람 칸');
+  bt = await botTexts(2);
+  ok(bt.some(x => x.includes('제목·날짜·시각·회의실·함께할 사람')), '안내가 카드 칸과 같음: ' + JSON.stringify(bt));
+  await say('조직도에서 참석 대상자 지정하고 싶다. 회의실도 예약 병행', 3500);
+  bt = await botTexts(3);
+  ok(await ev(`(() => { const cs = [...document.querySelectorAll('#m-chat .card')]; return cs.at(-1).innerText.includes('내부미팅') && !!cs.at(-1).querySelector('[data-actv="room"]') && cs.at(-2).innerText.includes('새 카드로 바뀜'); })()`), '이어진 말 → 같은 일정 수정 카드, 이전 카드는 바뀜: ' + JSON.stringify(bt));
+  ok(!bt.some(x => x.startsWith('[card:entry')) && bt.some(x => x.includes('조직도에서 선택')), '새 등록 양식 없음, 조직도 안내');
+  await ev(`${CARD}.querySelector('[data-act="op-toggle"]').click()`); await sleep(1200);
+  await ev(`(()=>{const e=${CARD}.querySelector('[data-opq]'); e.value='박지훈'; e.dispatchEvent(new Event('input',{bubbles:true}));})()`); await sleep(500);
+  ok(await ev(`!!${CARD}.querySelector('[data-act="op-pick"]')`), '[조직도에서 선택] → 조직 트리 검색');
+  await ev(`${CARD}.querySelector('[data-act="op-pick"]').click()`); await sleep(500);
+  ok(await ev(`${CARD}.querySelector('[data-actv="people"]').value.includes('박지훈')`), '조직도에서 고른 사람 → 함께할 사람 칸');
+  await setAct('room', '10층 그린룸');
+  await shot('form-event-people');
+  await say('취소', 1500);
+  ok((await cardText()).includes('취소함'), '"취소" → 수정 카드 닫힘');
+  ok((await api('/calendar/events?start=2026-11-30&end=2026-11-30')).some(e => e.title === '내부미팅' && !e.people && !e.room), '저장 없음(회의실·참석자 그대로)');
+  await say('내일 일정 등록해 줘', 3500);
+  await ev(`${LAST}.querySelector('[data-act="op-toggle"]').click()`); await sleep(800);
+  await ev(`(()=>{const e=${LAST}.querySelector('[data-opq]'); e.value='박지훈'; e.dispatchEvent(new Event('input',{bubbles:true}));})()`); await sleep(500);
+  await ev(`${LAST}.querySelector('[data-act="op-pick"]').click()`); await sleep(500);
+  ok(await ev(`${LAST}.querySelector('[data-ef="people"]').value.includes('박지훈') && !!${LAST}.querySelector('[data-ef="room"]')`), '등록 양식에도 조직도 선택·회의실');
+  await say('취소', 1500);
+  ok((await lastText()).includes('취소함'), '등록 양식 "취소"로 닫힘');
+
+  // 6) v5.5c 여러 날·반복 일정도 카드에서 날짜·시각을 고친다(캘린더 화면으로 보내지 않음). 저장 버튼은 누르지 않는다.
+  const span = [{ date: '2026-12-01', time: '13:00', end: '24:00' }, { date: '2026-12-02', time: '', end: '', allDay: true }, { date: '2026-12-03', time: '00:00', end: '12:00' }];
+  await post('/calendar/events', { events: span.map(e => ({ ...e, title: '연말 워크숍', scope: '내부', kind: '일반', series: 's_ws', spanFrom: '2026-12-01', spanTo: '2026-12-03' })) });
+  await say('연말 워크숍 일정 수정', 3500);
+  ok(await ev(`${CARD}.querySelector('[data-actv="date"]')?.value === '2026-12-01' && ${CARD}.querySelector('[data-actv="endDate"]')?.value === '2026-12-03' && ${CARD}.querySelector('[data-actv="time"]')?.value === '13:00' && ${CARD}.querySelector('[data-actv="end"]')?.value === '12:00'`), '여러 날 일정 → 시작일·종료일·첫날 시작·마지막 날 종료 칸');
+  ok(!(await cardText()).includes('캘린더근태'), '캘린더근태 화면 안내 없음');
+  await say('취소', 1500);
+  const wk = ['2026-12-07', '2026-12-14', '2026-12-21'];
+  await post('/calendar/events', { events: wk.map(d => ({ date: d, time: '10:00', end: '11:00', title: '주간 점검', scope: '내부', kind: '사내미팅', series: 's_wk', spanFrom: wk[0], spanTo: wk.at(-1) })) });
+  await say('주간 점검 일정 수정', 3500);
+  ok(await ev(`${CARD}.querySelectorAll('[data-actv="scope"]').length === 2 && ${CARD}.querySelector('[data-actv="scope"][value="all"]').checked && !!${CARD}.querySelector('[data-actv="date"]')`), '반복 일정 → 이 회차만 / 오늘 이후 전체 고르기 + 날짜·시각 칸');
+  await ev(`(()=>{const e=${CARD}.querySelector('[data-actv="scope"][value="one"]'); e.checked=true; e.dispatchEvent(new Event('change',{bubbles:true}));})()`); await sleep(400);
+  ok((await cardText()).includes('이 회차만 고칩니다'), '"이 회차만" 고르면 안내가 바뀜');
+  await shot('form-repeat');
+  await say('취소', 1500);
+  ok((await api('/calendar/events?start=2026-12-01&end=2026-12-21')).filter(e => e.series === 's_wk' && e.time === '10:00').length === 3, '저장 없음');
+
   ok(errors.length === 0, '페이지 오류 없음' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(n + '개 점검');
 } finally {

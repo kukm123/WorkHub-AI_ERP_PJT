@@ -14,6 +14,7 @@ import { S } from '../core/state.js';
 import { chip, esc } from '../core/util.js';
 import { CLIENT_KINDS, KINDS, NO_ROOM, ROOMS, VIS, checkForm, daySlices } from '../pages/calForm.js';
 import * as M from './messages.js';
+import * as OP from './orgpick.js';
 
 let people = null;                                         // 투두 지시·요청 대상(서버가 권한으로 거른 목록)
 export const TIMES = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
@@ -67,7 +68,7 @@ function editHtml(mid, e) {
     ${field('endTime', '종료 시각', `<select id="${id('endTime')}" class="sel" data-mid="${esc(mid)}" data-ef="endTime">${opt(TIMES, e.endTime || '10:00')}</select>`)}
     ${text('client', '거래처', e.client)}
     ${field('room', '회의실', `<select id="${id('room')}" class="sel" data-mid="${esc(mid)}" data-ef="room">${opt([['', '선택 안 함'], ...ROOMS], e.room || '')}</select>`)}
-    ${text('people', '함께할 사람', e.people)}
+    ${text('people', '함께할 사람', e.people)}<div style="grid-column:1 / -1">${OP.html(mid, e.people)}</div>
     ${field('vis', '공개 범위', `<select id="${id('vis')}" class="sel" data-mid="${esc(mid)}" data-ef="vis">${opt(VIS, e.vis || '전사')}</select>`)}
     ${text('who', '특정인', e.who)}
     ${field('detail', '상세', `<textarea id="${id('detail')}" class="fld" data-mid="${esc(mid)}" data-ef="detail" rows="2" maxlength="500">${esc(e.detail || '')}</textarea>`)}</div>`;

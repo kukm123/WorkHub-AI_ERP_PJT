@@ -102,7 +102,7 @@ from app.services.my_dash import TOOL as DASH_TOOL  # noqa: E402
 ACTION_TOOL = {
     "name": "propose_action",
     "description": "확인이 필요한 업무를 확인 카드로 보여 준다(처리하지 않는다: 사용자가 카드의 [실행]을 누르거나 '네'라고 답해야 처리된다). "
-                   "투두 완료·완료 되돌리기·삭제·수정(제목·기한), 내 저장된 일정 삭제·수정(시각·제목), 휴가·연장 신청 취소, 경비 결재(그달 체크된 경비 확정), "
+                   "투두 완료·완료 되돌리기·삭제·수정(제목·기한), 내 저장된 일정 삭제·수정(시각·제목·회의실·함께할 사람), 휴가·연장 신청 취소, 경비 결재(그달 체크된 경비 확정), "
                    "업무 기록·일일 업무보고 새로 쓰기, 저장된 업무 기록·일보 조회(worklog_view: 결과를 그대로 전함)·수정·삭제, "
                    "내 차례 결재 문서 승인·반려, 재고 입고·불출(품목·수량), PJT 등록·할 일·발주(pjt_screen: 화면 안내만). "
                    "요청이 둘이면 종류마다 한 번씩 부른다. 대상이 여러 개면 카드에서 고른다.",
@@ -121,6 +121,8 @@ ACTION_TOOL = {
             "month": {"type": "string", "description": "경비 확정 월 YYYY-MM"},
             "time": {"type": "string", "description": "일정 수정: 새 시작 시각 HH:MM"},
             "title": {"type": "string", "description": "일정 수정: 새 제목"},
+            "room": {"type": "string", "description": "일정 수정: 새 회의실(예: 그린룸, 11층 1호기)"},
+            "people": {"type": "string", "description": "일정 수정: 함께할 사람에 더할 이름(쉼표로 여럿)"},
             "qty": {"type": "integer", "description": "재고 입고·불출 수량"},
             "text": {"type": "string", "description": "업무 기록에 사용자가 말한 내용(그대로) · 투두 수정의 새 제목 · 업무 기록 수정의 새 내용"},
         },

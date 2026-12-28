@@ -5,11 +5,16 @@
  * 채팅으로 '네'라고 답한 뒤에만 기존 API 로 한다. '취소'·'아니오'면 아무것도 바꾸지 않는다.
  * v5.5 투두·일정 수정 카드(form)는 고른 대상의 입력 양식을 함께 보여 준다: 말로 준 새 값이 미리 채워지고, 사용자가 양식에서 바로 고친다.
  *   투두 = 제목·기한·상세, 일정 = 제목·날짜·종일·시작·종료(여러 날 일정은 제목만). 바뀐 칸만 보낸다.
+ * v5.5b 일정 수정 카드에 회의실(목록)·함께할 사람([조직도에서 선택] 또는 직접 입력). 여러 날 일정은 제목·회의실·함께할 사람만.
+ *   같은 종류의 새 수정 카드가 오면 실행 전인 이전 카드는 '새 카드로 바뀜'. 실행 전 일정 수정 카드는 대화 이력에 한 줄로 들어간다.
+ * v5.5c 여러 날(span)은 시작일·종료일·첫날 시작·마지막 날 종료, 반복(repeat)은 '이 회차만 / 오늘 이후 전체'를 골라 날짜·시각까지 고친다.
  */
 import { del, patch, post } from '../core/api.js';
 import { chip, esc } from '../core/util.js';
+import { ROOMS } from '../pages/calForm.js';
 import { TIMES } from './entry.js';
 import * as M from './messages.js';
+import * as OP from './orgpick.js';
 
 /** 받침이 있으면 '을', 없으면 '를': 업무 기록을 · 일일 업무보고를 */
 function josa(w) {
@@ -20,7 +25,19 @@ function josa(w) {
 const RUN_LABEL = { worklog: '저장', daily_report: '저장', expense_close: '경비 내역으로 확정', expense_delete: '빼기', approval_ok: '승인', approval_reject: '반려' };
 
 export function show(a) {
+  if (a.form) {                                          // v5.5b 실행 전인 같은 종류의 수정 카드는 새 카드로 바뀜(둘 다 열린 채 남지 않게)
+    for (const x of M.todayList()) if (x.kind === 'card' && x.card?.type === 'action' && x.card.kind === a.kind && !x.card.state) x.card.state = 'replaced';
+  }
   return M.card({ type: 'action', ...a, pick: a.pick ?? null, state: '' });
+}
+
+/** v5.5b 대화 이력 한 줄: 실행 전인 일정 수정 카드의 대상(서버가 이어진 말을 그 일정 수정으로 받는다). 해당 없으면 '' */
+export function historyText(c) {
+  if (c?.type !== 'action' || c.kind !== 'event_edit' || c.state) return '';
+  const it = c.items?.[c.pick ?? (c.items?.length === 1 ? 0 : -1)];
+  if (!it) return '';
+  const cur = it.cur || {};
+  return `[일정 수정 카드 · 실행 전] id=${it.id} · ${it.label}${cur.end ? `~${cur.end}` : ''} · 회의실=${cur.room || '없음'} · 함께할 사람=${cur.people || '없음'}`;
 }
 
 /** v5.5 수정 양식 값: 고른 대상이 바뀌면 그 대상의 현재 값(+ 말로 준 새 값)에서 다시 시작한다 */
@@ -32,7 +49,8 @@ function vals(c) {
   c.vals = c.kind === 'todo_edit'
     ? { title: p.title ?? cur.title ?? '', due: p.due ?? cur.due ?? '', detail: cur.detail ?? '' }
     : { title: p.title ?? cur.title ?? '', date: cur.date || '', allDay: p.time ? false : !!cur.allDay,
-        time: p.time ?? (cur.time || '09:00'), end: p.end ?? (cur.end || '10:00') };
+        time: p.time ?? (cur.time || '09:00'), end: p.end ?? (cur.end || '10:00'), room: p.room ?? cur.room ?? '', people: p.people ?? cur.people ?? '',
+        endDate: cur.endDate || cur.date || '', scope: 'all' };
   c.valsFor = c.pick;
   return c.vals;
 }
@@ -46,7 +64,21 @@ function diff(c) {
   if (c.kind === 'todo_edit') {
     if ((v.due || '') !== (cur.due || '')) { p.due = v.due || ''; said.push(`기한 → ${v.due || '없음'}`); }
     if (String(v.detail || '').trim() !== (cur.detail || '')) { p.detail = String(v.detail || '').trim(); said.push('상세 고침'); }
-  } else if (!it.series) {
+  } else {
+    const people = String(v.people || '').trim();
+    if ((v.room || '') !== (cur.room || '')) { p.room = v.room || ''; said.push(`회의실 → ${v.room || '없음'}`); }
+    if (people !== (cur.people || '')) { if (people.length > 80) return { err: '함께할 사람은 80자까지 적을 수 있습니다.' }; p.people = people; said.push(`함께할 사람 → ${people || '없음'}`); }
+  }
+  if (c.kind === 'event_edit' && it.shape === 'span') {      // v5.5c 여러 날: 시작일~종료일
+    if (!v.date || !v.endDate) return { err: '시작일과 종료일을 고르세요.' };
+    if (v.endDate < v.date) return { err: '종료일은 시작일 이후여야 합니다.' };
+    if (v.date !== cur.date || v.endDate !== cur.endDate) { p.date = v.date; p.endDate = v.endDate; said.push(`기간 → ${v.date}~${v.endDate}`); }
+    if (v.allDay) { if (!cur.allDay) { p.allDay = true; said.push('종일'); } }
+    else {
+      if (v.date === v.endDate && v.end <= v.time) return { err: '종료 시각은 시작 시각보다 뒤여야 합니다.' };
+      if (cur.allDay || v.time !== cur.time || v.end !== cur.end) { p.allDay = false; p.time = v.time; p.end = v.end; said.push(`첫날 ${v.time} ~ 마지막 날 ${v.end}`); }
+    }
+  } else if (c.kind === 'event_edit') {
     if (!v.date) return { err: '날짜를 고르세요.' };
     if (v.date !== cur.date) { p.date = v.date; said.push(`날짜 → ${v.date}`); }
     if (v.allDay) { if (!cur.allDay) { p.allDay = true; said.push('종일'); } }
@@ -54,6 +86,7 @@ function diff(c) {
       if (v.end <= v.time) return { err: '종료 시각은 시작 시각보다 뒤여야 합니다.' };
       if (cur.allDay || v.time !== cur.time || v.end !== cur.end) { p.time = v.time; p.end = v.end; said.push(`${v.time}~${v.end}`); }
     }
+    if (it.shape === 'repeat') { p.scope = v.scope === 'one' ? 'one' : 'all'; if (said.length) said.push(p.scope === 'one' ? '이 회차만' : '오늘 이후 반복 전체'); }
   }
   if (!said.length) return { err: '바꿀 값을 양식에 적어 주세요.' };
   return { patch: p, after: said.join(' · ') };
@@ -72,11 +105,23 @@ function formHtml(m) {
     return `<div class="en-grid mt">${title}${f('due', '기한', `<input ${attr('due')} type="date" class="fld" value="${esc(v.due)}">`)}
       ${f('detail', '상세', `<textarea ${attr('detail')} class="fld" rows="2" maxlength="500">${esc(v.detail)}</textarea>`)}</div>`;
   }
-  if (it.series) return `<div class="en-grid mt">${title}</div><div class="small muted">여러 날 일정은 제목만 고칩니다. 날짜·시각은 캘린더근태 화면에서 고쳐 주세요.</div>`;
-  return `<div class="en-grid mt">${title}${f('date', '날짜', `<input ${attr('date')} type="date" class="fld" value="${esc(v.date)}">`)}
+  const cur = it.cur || {};
+  const room = cur.noRoom ? '' : f('room', '회의실', `<select ${attr('room')} class="sel">${[['', '선택 안 함'], ...ROOMS.map(r => [r, r])].map(([r, l]) => `<option value="${esc(r)}"${r === (v.room || '') ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`);
+  const people = `${f('people', '함께할 사람', `<input ${attr('people')} class="fld" maxlength="80" value="${esc(v.people)}" placeholder="이름을 적거나 조직도에서 고르세요">`)}`;
+  const pick = `<div style="grid-column:1 / -1">${OP.html(m.id, v.people)}</div>`;
+  const span = it.shape === 'span', rep = it.shape === 'repeat';
+  const day = span ? `${f('date', '시작일', `<input ${attr('date')} type="date" class="fld" value="${esc(v.date)}">`)}${f('endDate', '종료일', `<input ${attr('endDate')} type="date" class="fld" value="${esc(v.endDate)}">`)}`
+    : f('date', rep ? '날짜(이 회차)' : '날짜', `<input ${attr('date')} type="date" class="fld" value="${esc(v.date)}">`);
+  const scope = rep ? `<div class="en-f" style="grid-column:1 / -1"><span class="lbl">고칠 범위 (반복 ${cur.count || ''}회)</span><div class="row" style="gap:.8rem;flex-wrap:wrap">
+      <label class="row" style="gap:.3rem;align-items:center"><input type="radio" name="sc-${id}" value="one" data-actv="scope" data-mid="${id}"${v.scope === 'one' ? ' checked' : ''}> 이 회차만</label>
+      <label class="row" style="gap:.3rem;align-items:center"><input type="radio" name="sc-${id}" value="all" data-actv="scope" data-mid="${id}"${v.scope !== 'one' ? ' checked' : ''}> 오늘 이후 반복 전체</label></div></div>` : '';
+  const note = span ? '<div class="small muted">여러 날 일정: 첫날 시작 시각과 마지막 날 종료 시각입니다(가운데 날은 종일).</div>'
+    : rep ? `<div class="small muted">${v.scope === 'one' ? '이 회차만 고칩니다.' : '날짜를 바꾸면 오늘 이후 회차가 같은 날 수만큼 옮겨지고, 시각은 모두 같게 바뀝니다. 지난 회차는 그대로 둡니다.'}</div>` : '';
+  return `<div class="en-grid mt">${scope}${title}${day}
     ${f('allDay', '종일', `<label class="row" style="gap:.35rem;align-items:center"><input ${attr('allDay')} type="checkbox"${v.allDay ? ' checked' : ''}> 종일 일정</label>`)}
-    ${f('time', '시작 시각', `<select ${attr('time')} class="sel"${v.allDay ? ' disabled' : ''}>${opts(v.time)}</select>`)}
-    ${f('end', '종료 시각', `<select ${attr('end')} class="sel"${v.allDay ? ' disabled' : ''}>${opts(v.end)}</select>`)}</div>`;
+    ${f('time', span ? '시작 시각(첫날)' : '시작 시각', `<select ${attr('time')} class="sel"${v.allDay ? ' disabled' : ''}>${opts(v.time)}</select>`)}
+    ${f('end', span ? '종료 시각(마지막 날)' : '종료 시각', `<select ${attr('end')} class="sel"${v.allDay ? ' disabled' : ''}>${opts(v.end)}</select>`)}
+    ${room}${people}${pick}</div>${note}`;
 }
 
 /** /업무 내용 · /일보 [날짜] → 서버가 초안 카드를 만든다(저장 없음) */
@@ -100,7 +145,8 @@ export function cardHtml(m) {
   const text = box ? `${c.textLabel ? `<div class="small muted mt">${esc(c.textLabel)}</div>` : ''}<textarea class="fld mt" rows="${c.kind === 'approval_reject' ? 2 : 8}" maxlength="4000" data-actf="text" data-mid="${id}" aria-label="${esc(c.textLabel || c.title + ' 내용')}"${off ? ' disabled' : ''} style="width:100%;font:inherit">${esc(c.text || '')}</textarea>` : '';
   const head = c.date ? ` · ${esc(c.date)}` : c.month ? ` · ${esc(c.month)}` : '';
   const form = c.form && !off ? `<div class="en">${formHtml(m)}</div>` : '';      // 등록 양식과 같은 칸 배치
-  const btns = c.state === 'run' ? chip(c.wk ? '저장함' : c.kind === 'expense_close' ? '확정함' : '실행함', 'ok') : c.state === 'cancel' ? chip('취소함') : m.demo
+  const btns = c.state === 'run' ? chip(c.wk ? '저장함' : c.kind === 'expense_close' ? '확정함' : '실행함', 'ok') : c.state === 'cancel' ? chip('취소함')
+    : c.state === 'replaced' ? `${chip('새 카드로 바뀜')} <span class="small muted">아래 새 카드에서 확인하세요.</span>` : m.demo
     ? `<button class="btn btn-p" disabled>${RUN_LABEL[c.kind] || '실행'}</button><button class="btn" disabled>취소</button>`
     : `<button class="btn btn-p" data-act="act-do" data-do="run" data-mid="${id}">${RUN_LABEL[c.kind] || '실행'}</button><button class="btn" data-act="act-do" data-do="cancel" data-mid="${id}">취소</button>`;
   return `<div class="card" style="width:min(34rem,100%)"><div class="card-k">my AI 확인 · ${esc(c.title)}${head} · ${c.state === 'run' ? '처리됨' : '아직 처리되지 않았습니다'}</div>
@@ -193,10 +239,11 @@ if (typeof document !== 'undefined') {
     const m = el && M.find(el.dataset.mid);
     if (!m || m.card?.type !== 'action' || m.card.state || !vals(m.card)) return;
     const k = el.dataset.actv;
+    if (el.type === 'radio' && !el.checked) return;
     m.card.vals[k] = el.type === 'checkbox' ? el.checked : el.value;
     m.card.err = '';
     M.save();
-    if (k === 'allDay' && ev.type === 'change') globalThis.dispatchEvent(new Event('wh:render'));   // 종일이면 시각 칸을 잠근다
+    if ((k === 'allDay' || k === 'scope') && ev.type === 'change') globalThis.dispatchEvent(new Event('wh:render'));   // 종일이면 시각 칸을 잠근다 · 범위 안내
   };
   document.addEventListener('input', keep);
   document.addEventListener('change', keep);

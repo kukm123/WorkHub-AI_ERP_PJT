@@ -564,10 +564,10 @@ def _complete(ctx, user, said, today, local, clean, reads, shown, told=None):
         shown.add("fitted")
     full = None
     if "entry" not in shown and "proposal" not in shown and CG.REGISTER.search(said) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|투두|할\s*일", said):
-        full = CG.entry_from_text(said, today)               # v5.4 날짜·시각·제목이 다 있으면 회의실·참석자를 묻지 말고 양식
+        full = CG.entry_from_text(said, today, entry_service.people_in(ctx, user, said))               # v5.4 날짜·시각·제목이 다 있으면 회의실·참석자를 묻지 말고 양식
         full = full if full and full.get("title") and full.get("start_time") and (full.get("date") or full.get("repeat")) else None
     if "entry" not in shown and (CG.CARD_CLAIM.search(clean or "") or full):
-        inp = full or CG.entry_from_text(said, today)
+        inp = full or CG.entry_from_text(said, today, entry_service.people_in(ctx, user, said))
         r = entry_service.propose(ctx, user, inp, today) if inp else {}
         if r.get("entry"):
             shown.add("entry")
@@ -653,7 +653,7 @@ def _server_only(ctx, user, text, today, local=None):
                 texts.insert(0, CG.answer([(call["name"], out)], p))
         return texts, evs
     if CG.REGISTER.search(text) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|경비|재고|PJT", text, re.I):
-        inp = CG.entry_from_text(text, today) or (None if chat_actions.is_query(text) else CG.todo_from_text(text))   # v5.5 투두 등록도 양식으로
+        inp = CG.entry_from_text(text, today, entry_service.people_in(ctx, user, text)) or (None if chat_actions.is_query(text) else CG.todo_from_text(text))   # v5.5 투두 등록도 양식으로
         if inp:
             r = entry_service.propose(ctx, user, inp, today)
             if r.get("entry"):
@@ -822,6 +822,45 @@ def _prev_user(history) -> str:
     return ""
 
 
+EDIT_MARK = re.compile(r"\[일정 수정 카드 · 실행 전\] id=(\S+)")
+_EDIT_ATTR = re.compile(r"참석|함께할|조직도|회의실|룸\b|룸(에|으로|로|을|도)|호기|라라|베란다|휴게실|탈건|에어(에|로|으로|룸)?\b")
+_EDIT_MORE = re.compile(r"\d{1,2}\s*시|날짜|제목|옮겨|바꿔|변경|미뤄|당겨|추가|빼|넣어|지정|예약")
+_OTHER_TOPIC = re.compile(r"투두|할\s*일|연차|반차|휴가|연장|야근|경비|재고|출근|퇴근|외근|업무\s*기록|일보|결재|PJT|새\s*일정|새로|등록|만들어", re.I)
+
+
+def _edit_follow(ctx, user, text, history, today):
+    """v5.5b 열린 일정 수정 카드(화면이 이력에 '[일정 수정 카드 · 실행 전] id=…' 줄로 넣음)에 이어진 말:
+    참석자·회의실·날짜·시각·제목 → 새 등록이 아니라 그 일정의 수정 카드를 다시 낸다.
+    카드가 없어도 '내부미팅 참석자에 김서연 추가해 줘'·'회의실을 그린룸으로 예약해 줘'는 저장된 일정 수정으로 받는다. 저장은 하지 않는다."""
+    t = text or ""
+    if _OTHER_TOPIC.search(t) or chat_actions.is_query(t) or chat_actions.detect(t) not in (None, "event_edit"):
+        return None
+    eid = ""
+    for h in reversed(history or []):
+        m = EDIT_MARK.search(h.get("text") or "")
+        if m:
+            eid = m.group(1)
+            break
+        if h.get("role") == "assistant" and "[등록 양식" in (h.get("text") or ""):
+            break                                            # 더 최근에 등록 양식이 열려 있으면 그쪽(모델·등록 흐름)
+    if eid and (_EDIT_ATTR.search(t) or _EDIT_MORE.search(t)):
+        inp = {"kind": "event_edit", "id": eid}
+    elif chat_actions.detect(t) == "event_edit" and _EDIT_ATTR.search(t):
+        inp = {"kind": "event_edit"}
+    else:
+        return None
+    r = chat_actions.resolve(ctx, user, inp, today, t)
+    if not r.get("action"):
+        return [r.get("none") or r.get("error") or "고칠 일정을 찾지 못했습니다."], []
+    a = r["action"]
+    line = chat_actions.guide("event_edit", a["title"], bool(a.get("blank")))
+    if re.search(r"조직도|참석|함께할", t) and not any((i.get("patch") or {}).get("people") for i in a["items"]):
+        line += " 함께할 사람은 카드의 [조직도에서 선택]으로 고를 수 있어요."
+    if re.search(r"회의실", t) and not any((i.get("patch") or {}).get("room") for i in a["items"]):
+        line += " 회의실은 카드 목록에서 고르세요(같은 시간에 잡힌 회의실은 [실행] 때 막습니다)."
+    return [line], [{"type": "action", "action": a}]
+
+
 def _events(ctx, user, text, history, truncated, force_search=False, local=None):
     st, today = ctx.settings, ctx.clock.today()
     uid = user["id"]
@@ -840,6 +879,15 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
             yield {"type": "date_pick", "pick": hit["pick"]}
         if hit.get("proposal"):
             yield {"type": "proposal", "proposal": hit["proposal"]}
+        yield done("system")
+        return
+    fx = None if force_search else _edit_follow(ctx, user, text, history, today)    # v5.5b 열린 일정 수정에 이어진 말은 그 일정 수정으로
+    if fx:
+        mode = "claude" if hub.client(ctx, "chat") else "fallback"
+        yield {"type": "meta", "mode": mode, "reason": None if mode == "claude" else "disabled", "usage": usage.get(ctx, uid), "notice": None}
+        yield {"type": "route", "route": "system"}
+        yield {"type": "text", "text": "\n".join(fx[0])}
+        yield from fx[1]
         yield done("system")
         return
 

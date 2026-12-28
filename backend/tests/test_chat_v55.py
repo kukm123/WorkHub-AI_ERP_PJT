@@ -90,12 +90,12 @@ def test_event_edit_card_has_cur_and_series_flag(client, auth, mon):
     _ev(client, h)
     a = CA.resolve(mon, me, {}, TODAY, "내일 주간 회의 일정 수정해 줘")["action"]
     it = a["items"][0]
-    assert a["form"] and a["blank"] and it["cur"] == {"title": "주간 회의", "date": "2026-12-29", "time": "15:00", "end": "16:00", "allDay": False}
+    assert a["form"] and a["blank"] and it["cur"] == {"title": "주간 회의", "date": "2026-12-29", "time": "15:00", "end": "16:00", "allDay": False, "room": "", "people": "", "noRoom": False}
     assert not it.get("series")
     days = [{"date": d, "time": "", "end": "", "allDay": True, "title": "워크숍", "scope": "내부", "kind": "일반", "series": "s1"} for d in ("2026-12-30", "2026-12-31")]
     client.post("/calendar/events", headers=h, json={"events": days})
     a = CA.resolve(mon, me, {}, TODAY, "워크숍 일정 바꿔 줘")["action"]
-    assert a["items"][0]["series"] is True and a["items"][0]["cur"]["allDay"] is True
+    assert a["items"][0]["shape"] == "span" and a["items"][0]["cur"]["allDay"] is True and a["items"][0]["cur"]["endDate"] == "2026-12-31"
 
 
 # ---------- 3. 일정 수정 API: 날짜·종일 ----------
@@ -112,7 +112,9 @@ def test_patch_event_date_and_all_day(client, auth, mon):
     assert client.patch(f"/calendar/events/{eid}", headers=h, json={"date": "12/31"}).status_code == 400
     days = [{"date": d, "time": "", "end": "", "allDay": True, "title": "워크숍", "scope": "내부", "kind": "일반", "series": "s9"} for d in ("2027-01-04", "2027-01-05")]
     sid = client.post("/calendar/events", headers=h, json={"events": days}).json()[0]["id"]
-    assert client.patch(f"/calendar/events/{sid}", headers=h, json={"date": "2027-01-06"}).status_code == 400   # 여러 날 일정
+    assert client.patch(f"/calendar/events/{sid}", headers=h, json={"date": "2027-01-06"}).status_code == 400   # 종료일보다 늦은 시작일
+    assert client.patch(f"/calendar/events/{sid}", headers=h, json={"date": "2027-01-06", "endDate": "2027-01-07"}).status_code == 200   # v5.5c 여러 날도 옮긴다
+    sid = client.get("/calendar/events?start=2027-01-06&end=2027-01-06", headers=h).json()[0]["id"]       # 다시 펼치면 행 번호가 새로
     assert client.patch(f"/calendar/events/{sid}", headers=h, json={"title": "연말 워크숍"}).status_code == 200
 
 
