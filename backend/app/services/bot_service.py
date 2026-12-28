@@ -291,6 +291,8 @@ def _run_read(ctx, user, call, local, today, said):
         r = entry_service.propose(ctx, user, inp, today)
         if r.get("entry"):
             evs.append({"type": "entry", "entry": r["entry"]})
+        elif entry_service.form_event(r):            # v5.5 빠진 항목은 말로 묻고, 받은 값을 채운 입력 양식도 함께 띄운다
+            evs.append(entry_service.form_event(r))
         out = entry_service.tool_result(r)
     elif name == "lookup_stock":
         out = chat_lookup.stock(ctx, inp)
@@ -380,8 +382,10 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
                         continue
                     carded = carded or e["type"] in ("entry", "dashboard", "action")
                     shown.add(e["type"])
+                    if e["type"] == "entry":                         # v5.5 마지막 양식이 빈칸 양식인가(안내 문장이 다르다)
+                        (shown.add if e.get("form") else shown.discard)("form")
                     if e["type"] == "action":
-                        told.append(chat_actions.guide(e["action"]["kind"], e["action"]["title"]))
+                        told.append(chat_actions.guide(e["action"]["kind"], e["action"]["title"], bool(e["action"].get("blank"))))
                     yield e
                 if c.get("name") == "propose_action":                # v5.4 이 종류는 서버가 이미 찾아봄(카드든 대상 없음이든 다시 만들지 않음)
                     shown.add("act:" + str((c.get("input") or {}).get("kind") or ""))
@@ -425,7 +429,10 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
         if punch:
             clean = CG.punch_text(clean)
         clean = CG.drop_echo(clean, prior)
-        if "entry" in shown and not CG.CARD_CLAIM.search(clean or ""):     # v5.4 양식이 떴으면 안내 문장 전체를 붙인다
+        if "form" in shown:                                                # v5.5 빈칸 양식: 묻는 말 뒤에 양식 안내 한 줄
+            if not re.search(r"양식", clean or ""):
+                clean = (clean + "\n\n" if clean else "") + FORM_GUIDE
+        elif "entry" in shown and not CG.CARD_CLAIM.search(clean or ""):     # v5.4 양식이 떴으면 안내 문장 전체를 붙인다
             clean = (clean + "\n\n" if clean else "") + ENTRY_GUIDE
         clean = CG.fix_reply(clean, said, today, swaps, half)
         if clean:
@@ -434,6 +441,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
 
 
 ENTRY_GUIDE = "아래 양식을 확인하고 [입력]을 누르거나 '입력'이라고 답해 주세요(항목은 [수정]이나 말로 고칠 수 있어요)."
+FORM_GUIDE = "아래 양식에 바로 적고 [입력]을 눌러도 됩니다(말로 알려 주셔도 돼요)."   # v5.5 빠진 항목이 있는 등록 양식
 RUN_WORD = chat_actions.RUN_WORD                   # 카드 버튼 이름(화면과 같게)
 
 
@@ -444,7 +452,7 @@ def action_events(ctx, user, todo, today, said):
         r = chat_actions.resolve(ctx, user, {"kind": k}, today, part if len(part) > 4 else said)
         if r.get("action"):
             yield {"type": "action", "action": r["action"]}
-            notes.append(chat_actions.guide(k, r["action"]["title"]))
+            notes.append(chat_actions.guide(k, r["action"]["title"], bool(r["action"].get("blank"))))
         elif r.get("none") or r.get("error"):
             notes.append(r.get("none") or r.get("error"))
     if notes:
@@ -568,6 +576,11 @@ def _complete(ctx, user, said, today, local, clean, reads, shown, told=None):
         elif CG.CARD_CLAIM.search(clean or "") or not clean:
             ask = r.get("error") or (_ask_missing(r["missing"]) if r.get("missing") else "")
             clean = ask or "등록 양식을 만들지 못했습니다. 날짜·시각·제목을 함께 말해 주세요."
+            fe = entry_service.form_event(r)
+            if fe:                                                   # v5.5 빈칸 양식도 함께
+                shown.update(("entry", "form"))
+                yield fe
+                clean += "\n\n" + FORM_GUIDE
     if "proposal" not in shown and "action" not in shown and CG.PROP_CLAIM.search(clean or ""):
         p = CG.proposal_from_text(said, today)
         if p:
@@ -639,16 +652,20 @@ def _server_only(ctx, user, text, today, local=None):
                 _, out = _run_read(ctx, user, call, local, today, p)
                 texts.insert(0, CG.answer([(call["name"], out)], p))
         return texts, evs
-    if CG.REGISTER.search(text) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|투두|할\s*일|경비|재고|PJT", text, re.I):
-        inp = CG.entry_from_text(text, today)
+    if CG.REGISTER.search(text) and not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|경비|재고|PJT", text, re.I):
+        inp = CG.entry_from_text(text, today) or (None if chat_actions.is_query(text) else CG.todo_from_text(text))   # v5.5 투두 등록도 양식으로
         if inp:
             r = entry_service.propose(ctx, user, inp, today)
             if r.get("entry"):
                 return (["아래 양식을 확인하고 [입력]을 누르거나 '입력'이라고 답해 주세요(항목은 [수정]이나 말로 고칠 수 있어요)."],
                         [{"type": "proposal", "proposal": {"entry": r["entry"], "summary": entry_service.summary(r["entry"])}}])
             miss = r.get("missing") or []
-            if miss:
+            f = entry_service.form_event(r)
+            if miss and not f:
                 return [_ask_missing(miss)], []
+            if miss:                                                 # v5.5 묻는 말 + 받은 값을 채운 빈칸 양식
+                return ([_ask_missing(miss) + "\n\n" + FORM_GUIDE],
+                        [{"type": "proposal", "proposal": {"entry": f["entry"], "form": True, "missing": f["missing"], "summary": f["summary"]}}])
             if r.get("error"):
                 return [r["error"]], []
     call = CG.lookup_intent(text, today)
@@ -867,7 +884,8 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
             elif ev["type"] == "tool" and ev["name"] == "propose_command":
                 proposal = guard.clean_proposal(ev)
             elif ev["type"] == "entry":                                # v4.96 일정·투두 등록 양식(저장은 사용자가 [입력])
-                proposal = {"entry": ev["entry"], "summary": entry_service.summary(ev["entry"])}
+                proposal = ({"entry": ev["entry"], "form": True, "missing": ev["missing"], "summary": ev["summary"]} if ev.get("form")
+                            else {"entry": ev["entry"], "summary": entry_service.summary(ev["entry"])})   # v5.5 빈칸 양식
             elif ev["type"] in ("dashboard", "action"):              # v5.3 action: 완료·삭제·취소·확정·기록 확인 카드
                 yield ev
     except AIError as e:
@@ -960,7 +978,9 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
         yield {"type": "text", "text": ("\n\n" if emitted else "") + bad}
         emitted = True
     if not emitted:
-        yield {"type": "text", "text": (f"{proposal['summary']} — 아래 [{'입력' if proposal.get('entry') else '실행'}]을 눌러 주세요." if proposal else "응답을 만들지 못했어요. 다시 말씀해 주세요.")}
+        yield {"type": "text", "text": (f"{proposal['summary']}. {FORM_GUIDE}" if proposal and proposal.get("form")
+                                        else f"{proposal['summary']} — 아래 [{'입력' if proposal.get('entry') else '실행'}]을 눌러 주세요." if proposal
+                                        else "응답을 만들지 못했어요. 다시 말씀해 주세요.")}
     if route == "system" and not proposal and followup.asks_date(spoken):
         yield {"type": "date_pick", "pick": followup.picker_for(spoken, today, _holidays(ctx))}
     if proposal:

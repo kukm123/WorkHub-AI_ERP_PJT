@@ -305,8 +305,21 @@ def tool_result(r: dict) -> dict:
                                     + filled + "양식 내용을 다시 나열하지 말고 '아래 양식을 확인하고 [입력]을 누르거나 \'입력\'이라고 답해 주세요' 정도로 한 문장만 답할 것."}
     if r.get("missing"):
         return {"ok": False, "missing": [LABEL.get(k, k) for k in r["missing"]],
-                "note": "카드를 만들지 않았다. 빠진 항목을 한 번에 한두 개만, 고를 수 있는 값이 있으면 보기와 함께 짧게 물어볼 것. 이미 받은 값은 다시 묻지 말 것."}
+                "note": "완성된 카드는 아니고, 받은 값을 채운 빈칸 입력 양식을 보여 줌(아직 저장 안 됨). 빠진 항목을 한 번에 한두 개만, "
+                        "고를 수 있는 값이 있으면 보기와 함께 짧게 물어볼 것. 이미 받은 값은 다시 묻지 말 것. 양식 안내 문장은 서버가 붙인다."}
     return {"ok": False, "error": r.get("error") or "등록 양식을 만들지 못했습니다.", "note": "이 문장을 짧게 전하고 바꿀 값을 물어볼 것."}
+
+
+def form_event(r: dict) -> dict:
+    """v5.5 빠진 항목이 있을 때: 받은 값을 채운 빈칸 입력 양식(사용자가 양식에 적고 [입력]하거나 말로 답한다).
+    반복 일정은 양식에 반복 칸이 없어 한 번짜리로 저장될 수 있으므로 양식을 내지 않는다(None: 말로만 묻는다)."""
+    keys = r.get("missing") or []
+    if not keys or "repeat_until" in keys or (r.get("partial") or {}).get("repeat"):
+        return None
+    f = dict(r.get("partial") or {})
+    miss = [LABEL.get(k, k).split("(")[0] for k in keys]
+    what = "투두 등록 양식" if f.get("type") == "todo" else "일정 등록 양식"
+    return {"type": "entry", "entry": f, "form": True, "missing": miss, "summary": f"{what}(빠진 항목: {', '.join(miss)})"}
 
 
 def summary(e: dict) -> str:

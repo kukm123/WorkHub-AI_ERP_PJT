@@ -82,7 +82,8 @@ def test_event_edit_card_and_patch_api(client, auth, sun):
     assert client.patch(f"/calendar/events/{eid}", headers=h, json={"time": "16:00", "end": "17:00"}).json()["time"] == "16:00"
     assert client.patch(f"/calendar/events/{eid}", headers=h, json={"time": "17:00", "end": "16:00"}).status_code == 400
     assert client.patch(f"/calendar/events/{eid}", headers=auth("u_fm"), json={"title": "x"}).status_code == 404   # 남의 일정
-    assert "무엇으로" in CA.resolve(sun, me, {}, TODAY, "내일 테스트 일정 바꿔 줘")["error"]
+    a = CA.resolve(sun, me, {}, TODAY, "내일 테스트 일정 바꿔 줘")["action"]      # v5.5 새 값이 없으면 현재 값을 채운 수정 양식
+    assert a["form"] and a["blank"] and a["items"][0]["cur"]["title"] == "테스트" and a["items"][0]["patch"] == {}
 
 
 def test_todo_delete_edit_undone(client, auth, sun):

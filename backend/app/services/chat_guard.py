@@ -555,6 +555,16 @@ def strip_work(text: str) -> str:
 _TIME = re.compile(r"(오전|아침|오후|저녁|밤)?\s*(\d{1,2})\s*(?:시(?!\s*간)(?:\s*(\d{1,2})\s*분|\s*(반))?|:(\d{2}))")
 
 
+def todo_from_text(said: str):
+    """v5.5 AI 없이: '회의록 정리 투두 등록해 줘' → propose_entry 입력(제목은 비어도 된다: 빈칸 양식). 투두가 아니면 None."""
+    s = said or ""
+    if not re.search(r"투두|할\s*일|todo", s, re.I):
+        return None
+    t = re.sub(r"(투두|할\s*일|todo)\s*(에|으로|로|를|을)?|(등록|추가|넣어|만들어|입력|기록)\S*|(해\s*줘|해줘|주세요|부탁)\S*|(?<!\S)(줘|줘요|좀)(?!\S)", " ", s, flags=re.I)
+    t = re.sub(r"\s+", " ", t).strip(" ,.을를에")
+    return {"type": "todo", **({"title": t[:40]} if t else {})}
+
+
 def entry_from_text(said: str, today: str):
     """'오늘 오후 4시에 점검 일정 잡아줘' → propose_entry 입력. 일정이 아니면 None."""
     s = said or ""
@@ -576,7 +586,8 @@ def entry_from_text(said: str, today: str):
             inp["start_time"] = f"{h:02d}:{mi:02d}"
     title = s
     for rx in [r for _, r in RW._WEEK] + [r"오늘|내일|모레|글피", r"[월화수목금토일]\s*요일", r"\d{1,2}\s*(?:월|/)\s*\d{1,2}\s*일?", _TIME.pattern,
-               r"(?:에|부터)\s", r"(일정|스케줄)?\s*(으로|로)?\s*(잡아|등록|넣어|추가|만들어|예약)\S*", r"(해\s*줘|해줘|주세요|부탁)\S*"]:
+               r"(?:에|부터)\s", r"(일정|스케줄)?\s*(으로|로)?\s*(잡아|등록|넣어|추가|만들어|예약)\S*", r"(해\s*줘|해줘|주세요|부탁)\S*",
+               r"(?<!\S)(줘|줘요|좀|주세요)(?!\S)"]:                      # v5.5 '등록해 줘'의 남은 '줘'가 제목이 되지 않게
         title = re.sub(rx, " ", title)
     title = re.sub(r"\s+", " ", title).strip(" ,.에을를")
     title = re.sub(r"\s*(일정|스케줄)$", "", title).strip()

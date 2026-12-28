@@ -78,7 +78,7 @@ def test_bot_emits_entry_card_only_when_complete(client, auth, ctx):
 
     ctx.ai.tool = {"name": "propose_entry", "input": {"type": "schedule", "date": "내일"}}
     j = say(client, h, "내일 일정 등록하자")
-    assert j["proposal"] is None
+    assert j["proposal"]["form"] is True and "제목" in j["proposal"]["missing"]     # v5.5 완성 카드가 아니라 빈칸 양식
     sent = ctx.ai.calls[-1]["messages"][-1]["content"]
     assert any(b.get("type") == "tool_result" and "missing" in b["content"] for b in sent)
 

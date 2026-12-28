@@ -115,7 +115,8 @@ def remove_event(ctx, user: dict, eid: str) -> dict:
 
 
 def patch_event(ctx, user: dict, eid: str, body: dict) -> dict:
-    """v5.4 저장된 내 일정의 제목·시각 수정(my AI 확인 카드 [실행] 뒤). 여러 날 일정(series)은 제목만 함께 바꾼다."""
+    """v5.4 저장된 내 일정의 제목·시각 수정(my AI 확인 카드 [실행] 뒤). 여러 날 일정(series)은 제목만 함께 바꾼다.
+    v5.5 카드 양식에서 날짜(date)·종일(allDay)도 고친다(하루 일정만, 지난 날짜로는 옮기지 않는다)."""
     import re
     from app.services.entry_service import _occ
     hit = ctx.repo.get(EV, eid)
@@ -127,22 +128,38 @@ def patch_event(ctx, user: dict, eid: str, body: dict) -> dict:
         if not t:
             raise bad_request("일정 제목을 입력하세요.")
         upd["title"] = t
+    day = body.get("date")
+    if day is not None and _cut(day, 10) != hit.get("date"):
+        if hit.get("series"):
+            raise bad_request("여러 날 일정의 날짜는 캘린더근태 화면에서 고쳐 주세요.")
+        day = _cut(day, 10)
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            raise bad_request("날짜(YYYY-MM-DD)를 확인하세요.")
+        if day < _today(ctx):
+            raise bad_request("지난 날짜로는 일정을 옮기지 않습니다.")
+        upd.update(date=day, spanFrom=day, spanTo=day)
     tm, en = body.get("time"), body.get("end")
-    if tm is not None or en is not None:
+    if body.get("allDay") is True:
+        if hit.get("series"):
+            raise bad_request("여러 날 일정의 시각은 캘린더근태 화면에서 고쳐 주세요.")
+        if not hit.get("allDay"):
+            upd.update(time="", end="", allDay=True, spanStart="", spanEnd="", spanAll=True)
+    elif tm is not None or en is not None:
         if hit.get("series"):
             raise bad_request("여러 날 일정의 시각은 캘린더근태 화면에서 고쳐 주세요.")
         tm, en = _cut(tm if tm is not None else hit.get("time"), 5), _cut(en if en is not None else hit.get("end"), 5)
         if not (re.fullmatch(r"\d{2}:\d{2}", tm or "") and re.fullmatch(r"\d{2}:\d{2}", en or "")) or en <= tm:
             raise bad_request("시작·끝 시각(HH:MM)을 확인하세요. 끝이 시작보다 늦어야 합니다.")
         upd.update(time=tm, end=en, allDay=False, spanStart=tm, spanEnd=en, spanAll=False)
-        room = hit.get("room") or ""
-        if room:
-            me = _occ({**hit, **upd})
-            for e in ctx.repo.find(EV):
-                if e["id"] != eid and (e.get("room") or "") == room and e.get("date") == hit["date"]:
-                    o = _occ(e)
-                    if me and o and me[0] < o[1] and o[0] < me[1]:
-                        raise AppError(409, "room_taken", f"{room}은 같은 시간에 이미 예약되어 있습니다.")
+    room = hit.get("room") or ""
+    if room and {"date", "time", "allDay"} & set(upd):             # 옮긴 날·시간에 같은 회의실이 잡혀 있으면 막는다
+        me = _occ({**hit, **upd})
+        on = upd.get("date") or hit["date"]
+        for e in ctx.repo.find(EV):
+            if e["id"] != eid and (e.get("room") or "") == room and e.get("date") == on:
+                o = _occ(e)
+                if me and o and me[0] < o[1] and o[0] < me[1]:
+                    raise AppError(409, "room_taken", f"{room}은 같은 시간에 이미 예약되어 있습니다.")
     if not upd:
         return _pub(hit)
     ids = [x["id"] for x in ctx.repo.find(EV, where={"uid": user["id"]}) if hit.get("series") and x.get("series") == hit["series"]] or [eid]

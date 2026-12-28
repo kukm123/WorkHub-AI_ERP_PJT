@@ -66,8 +66,12 @@ def run_word(kind: str) -> str:
     return w + J.josa(w.strip("[]"), "을/를")[len(w.strip("[]")):]
 
 
-def guide(kind: str, title: str) -> str:
-    """카드가 실제로 나갔을 때의 안내 한 문장(버튼 이름은 카드와 같다)."""
+def guide(kind: str, title: str, form: bool = False) -> str:
+    """카드가 실제로 나갔을 때의 안내 한 문장(버튼 이름은 카드와 같다).
+    v5.5 form: 새 값을 말하지 않은 수정 카드 → 카드 양식에 적게 안내."""
+    if form:
+        what = "제목·기한" if kind == "todo_edit" else "제목·날짜·시각"
+        return f"{title} 카드를 띄웠어요. 바꿀 {what}을 카드 양식에 적고 {run_word(kind)} 눌러 주세요(말로 알려 주셔도 돼요)."
     return f"{title} 확인 카드를 띄웠어요. 확인하고 {run_word(kind)} 누르거나 '네'라고 답해 주세요."
 
 
@@ -150,6 +154,8 @@ _STOP = (r"투두|할\s*일|todo|일정|스케줄|하나|좀|완료|처리|해\s
          r"미완료로|다시\s*열어|빼\s*줘|없애|등록한|잡은|만든|어제|그제|그저께|오늘|내일|모레|글피|다다음\s*주|다음\s*주|담주|이번\s*주|지난\s*주|저번\s*주|"
          r"[월화수목금토일]요일|(오전|오후|저녁|아침|밤)?\s*\d{1,2}\s*시(\s*\d{1,2}\s*분|\s*반)?|\d{1,2}:\d{2}|\d{1,2}/\d{1,2}|\d{4}-\d{2}-\d{2}|"
          r"결재|기안|품의|문서|승인|반려|사유.*$|기한|마감|제목|내\s|나의|전부|모두|(?<!\S)(남은|남아\s*있는|중에|중|거|것|건|첫|마지막|그|저|있는|전체|다)(?!\S)")
+_TAIL = re.compile(r"할래|할게|할까|하려고|하고\s*싶\S*|싶어\S*|싶은데|줄래|줘요?|부탁\S*|"     # v5.5 '수정할래·바꾸고 싶어'의 꼬리말
+                   r"(바꾸|바꿀|고치|고칠|수정하|수정할|변경하|변경할|옮기|옮길)(고|려고|래|게)?")
 _PART = re.compile(r"(으로|에서|까지|부터|을|를|은|는|이|가|의|에|도|로|랑|하고)$")
 
 
@@ -157,7 +163,7 @@ def _words(q: str) -> list:
     out = []
     for w in re.sub(_STOP, " ", q or "", flags=re.I).split():
         w = _PART.sub("", w) if len(w) > 2 else w
-        if len(w) >= 2 and w not in ("하고", "처리", "그리고"):
+        if len(w) >= 2 and w not in ("하고", "처리", "그리고") and not _TAIL.fullmatch(w):   # v5.5 '수정할래·바꾸고 싶어'의 꼬리말
             out.append(w)
     return out
 
@@ -197,16 +203,23 @@ def _fmt(m: int) -> str:
 def _new_time(said: str):
     """'3시 테스트 일정을 4시로 바꿔' → ('15:00', '16:00')  (이전 시각, 새 시각). 새 시각이 없으면 (old, '')"""
     s = said or ""
-    new = ""
+    new, near = "", ""
     m = re.search(_TIME.pattern + _NEWVAL, s)
     if m:
         t = _TIME.match(m.group(0).strip()) or _TIME.search(m.group(0))
         new = _hm(t) if t else ""
+        near = s[max(0, m.start() - 4):m.end()]               # '새벽 4시로'처럼 시각 앞의 말까지
         s = s[:m.start()] + " " + s[m.end():]
     o = _TIME.search(s)
     old = _hm(o) if o else ""
-    if new and old and not re.search(r"오전|오후|저녁|아침|밤", m.group(0)) and _mins(new) < _mins(old) and _mins(new) + 720 < 1440:
+    ampm = r"오전|오후|저녁|아침|밤|새벽"
+    pm = lambda t, txt: _fmt(_mins(t) + 720) if t and 60 <= _mins(t) < 420 and not re.search(ampm, txt) else t   # v5.5 '4시'만 말하면 오후(근무 시간)
+    if old:
+        old = pm(old, s[max(0, o.start() - 4):o.end()])
+    if new and old and not re.search(ampm, near) and _mins(new) < _mins(old) and _mins(new) + 720 < 1440:
         new = _fmt(_mins(new) + 720)                       # '오후 3시 … 4시로' 는 16시
+    elif new:
+        new = pm(new, near)
     return old, new
 
 
@@ -334,18 +347,19 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
                 patch["due"] = nd
             if nt:
                 patch["title"] = nt
-            if not patch:
-                return {"error": "무엇으로 고칠지 알려 주세요. 예: '회의록 정리 투두 기한 내일로 바꿔 줘', '투두 제목을 회의록 검토로 바꿔 줘'."}
-        items = []
+        items = []                                        # v5.5 새 값을 말하지 않았으면 카드 양식(cur 에서 시작)에 적게 한다
         for t in rows[-MAX_ITEMS:]:
             it = {"id": t["id"], "label": t.get("title") or "(제목 없음)", "sub": f"기한 {t['due']}" if t.get("due") else ""}
+            if kind == "todo_edit":
+                due = str(t.get("due") or "")                  # 날짜 칸에 못 넣는 글 기한('다음 주 월요일')은 빈칸(안 건드리면 그대로 둔다)
+                it["cur"] = {"title": t.get("title") or "", "due": due if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due) else "", "detail": t.get("detail") or ""}
             if t.get("kind") == "assigned" and kind in ("todo_delete", "todo_edit"):
                 it["blocked"] = "지시받은 투두는 완료 체크만 할 수 있습니다."
             if patch:
                 it["patch"] = patch
                 it["after"] = " · ".join(([f"제목 → {patch['title']}"] if "title" in patch else []) + ([f"기한 → {patch['due']}"] if "due" in patch else []))
             items.append(it)
-        return {"action": {**base, **_pick(items)}}
+        return {"action": {**base, **_pick(items), **({"form": True} if kind == "todo_edit" else {}), **({"blank": True} if kind == "todo_edit" and not patch else {})}}
 
     if kind in ("event_delete", "event_edit"):
         a, b = _range(inp, said, today, (today, add_days(today, 30)))
@@ -363,8 +377,6 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
             nt = str(inp.get("title") or inp.get("text") or "").strip()[:80] or _new_title(said)
             if nt:
                 patch["title"] = nt
-            if not new and not nt:
-                return {"error": "무엇으로 바꿀지 알려 주세요. 예: '내일 3시 테스트 일정을 4시로 바꿔 줘', '일정 제목을 고객 미팅으로 바꿔 줘'."}
             if old:
                 rows = [e for e in rows if (e.get("time") or "") == old] or rows
         all_rows = rows
@@ -383,6 +395,10 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
             it = {"id": e["id"], "label": f"{_day(e['date'])} {e.get('time') or '종일'} {e.get('title') or ''}".strip(),
                   "sub": "여러 날 일정 전체가 지워집니다" if e.get("series") and kind == "event_delete" else ""}
             if kind == "event_edit":
+                it["cur"] = {"title": e.get("title") or "", "date": e["date"], "time": e.get("time") or "", "end": e.get("end") or "",
+                             "allDay": bool(e.get("allDay") or not e.get("time"))}
+                if e.get("series"):
+                    it["series"] = True                            # 여러 날 일정은 제목만 고친다(날짜·시각은 캘린더근태 화면)
                 p = dict(patch)
                 if new:
                     if e.get("series"):
@@ -395,7 +411,8 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
             items.append(it)
         if not items:
             return {"none": "고칠 내 일정이 없습니다." if kind == "event_edit" else "지울 내 일정이 없습니다(다른 사람 일정은 지우지 않습니다)."}
-        return {"action": {**base, **_pick(items)}}
+        ed = {"form": True, **({"blank": True} if not patch and not new else {})} if kind == "event_edit" else {}
+        return {"action": {**base, **_pick(items), **ed}}
 
     if kind == "leave_cancel":
         a, b = _range(inp, said, today, (add_days(today, -31), add_days(today, 365)))
@@ -606,8 +623,11 @@ def tool_result(r: dict) -> dict:
         a = r["action"]
         n = len(a.get("items") or [])
         w = RUN_WORD.get(a["kind"], "[실행]")
+        form = " 카드에 새 값을 적는 양식이 있어 사용자가 직접 고칠 수 있다." if a.get("form") else ""
+        if a.get("blank"):
+            form = " 새 값을 받지 못해 카드 양식이 현재 값으로 채워져 있다. 무엇으로 바꿀지 한 문장으로 묻고, 카드 양식에 바로 적어도 된다고 안내할 것."
         return {"ok": True, "note": f"{a['title']} 확인 카드를 보여 줌" + (f"(대상 {n}건, 사용자가 고름)" if n > 1 else "") +
-                f". 아직 처리 안 됨: 사용자가 카드의 {w} 버튼을 누르거나 '네'라고 답해야 처리된다. 처리했다고 말하지 말고 한 문장으로 안내할 것(버튼 이름은 {w})."}
+                f". 아직 처리 안 됨: 사용자가 카드의 {w} 버튼을 누르거나 '네'라고 답해야 처리된다. 처리했다고 말하지 말고 한 문장으로 안내할 것(버튼 이름은 {w})." + form}
     if r.get("none"):
         return {"ok": True, "none": True, "note": r["none"] + " 카드는 나가지 않았다. 이 문장만 그대로 짧게 전할 것(카드를 띄웠다·띄울까요·[실행]/[확인]을 누르라고 말하지 말 것, 제목을 다시 묻지 말 것)."}
     return {"error": r.get("error") or "처리할 수 없습니다."}

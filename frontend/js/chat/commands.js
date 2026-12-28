@@ -123,10 +123,14 @@ const ASKING = /[?？]\s*$|알려\s*주세요[.!]?\s*$|골라\s*주세요[.!]?\s
 /** v5.0 등록 양식을 채팅으로 확인: [입력]과 같이 저장하고 결과를 한 줄로 답한다. "취소"면 저장하지 않는다. */
 async function entryByChat(mid, cancel, editing = false) {
   const m = M.find(mid);
-  if (cancel) { await EN.action(mid, 'cancel'); return M.bot(`등록하지 않았습니다.${m?.card?.entry ? ' ' + EN.summaryOf(m.card.entry) : ''}`); }
+  if (cancel) { await EN.action(mid, 'cancel'); return M.bot(`등록하지 않았습니다.${m?.card?.entry && !m.card.form ? ' ' + EN.summaryOf(m.card.entry) : ''}`); }
   if (editing) {                              // v5.2 수정 중 "입력해": 고친 값이 맞으면 적용 후 저장, 아니면 한 줄 안내(값은 그대로 둔다)
     await EN.action(mid, 'apply');
-    if (m?.card?.state === 'edit') { const h = M.bot(`아직 고치는 중이에요. ${m.card.err || ''} 값을 고친 뒤 [수정 적용]을 누르거나 다시 '입력'이라고 답해 주세요.`.replace(/\s+/g, ' ')); h.hint = true; M.save(); return h; }
+    if (m?.card?.state === 'edit') {
+      const h = M.bot((m.card.form ? `아직 빈칸이 있어요. ${m.card.err || ''} 양식을 채운 뒤 [입력]을 누르거나 다시 '입력'이라고 답해 주세요.`
+        : `아직 고치는 중이에요. ${m.card.err || ''} 값을 고친 뒤 [수정 적용]을 누르거나 다시 '입력'이라고 답해 주세요.`).replace(/\s+/g, ' '));
+      h.hint = true; M.save(); return h;
+    }
   }
   await EN.action(mid, 'run');
   const c = m?.card;
@@ -350,7 +354,7 @@ async function askBot(text, history, forceSearch) {
     if (board) dash.show(board, m?.by || '');
     if (proposal && PUNCH_CMDS.includes(proposal.command)) { const cmd = proposal.command; proposal = null; redraw(); await run(cmd); }   // 출퇴근은 곧바로 위치 확인(예/아니오)으로
     else if (proposal && proposal.command === '/자동출퇴근' && !proposal.args) { proposal = null; redraw(); await run('/자동출퇴근'); }   // 설정 보기는 바꾸는 것이 없어 바로
-    else if (proposal?.entry) EN.show(proposal.entry);                     // v4.96 일정·투두 등록 양식 카드
+    else if (proposal?.entry) EN.show(proposal.entry, proposal);           // v4.96 일정·투두 등록 양식 카드(v5.5 form 이면 빈칸 양식)
     else if (proposal && LEAVE_CMDS.includes(proposal.command)) M.card({ type: 'proposal', ...proposal, detail: await leaveDetail(proposal), state: '' });
     else if (proposal?.command === '/연장') M.card({ type: 'proposal', ...proposal, detail: await otDetail(proposal), state: '' });
     else if (proposal) M.card({ type: 'proposal', ...proposal, state: '' });

@@ -240,7 +240,9 @@ def test_schedule_chat_registers_and_looks_up_without_classifier(client, auth, a
     ai.tool = {"name": "propose_entry", "input": {"type": "schedule", "date": "내일"}}
     ai.text = "제목과 시간을 알려 주세요."
     j = say(client, auth("u_me"), "내일 일정 등록")
-    assert j["route"] == "system" and j["proposal"] is None and ai.route_calls == []
+    assert j["route"] == "system" and ai.route_calls == []
+    pr = j["proposal"]                                   # v5.5 빠진 항목이 있으면 받은 값을 채운 빈칸 양식(저장 아님)
+    assert pr["form"] is True and pr["entry"]["start"] == "2026-11-28" and not pr["entry"]["title"] and pr["missing"] == ["제목", "시간"]
     assert ai.calls and all(c["kind"] == "system" for c in ai.calls)
     system = ai.calls[0]["system"]
     assert "person=" in system and "lookup_my_info" in system
@@ -271,7 +273,8 @@ def test_todo_chat_registers_assigns_and_looks_up(client, auth, ai, ctx):
     ai.tool = {"name": "propose_entry", "input": {"type": "todo"}}
     ai.text = "무엇을 남길까요?"
     j = say(client, auth("u_me"), "투두 등록")
-    assert j["route"] == "system" and j["proposal"] is None and ai.route_calls == []
+    assert j["route"] == "system" and ai.route_calls == []
+    assert j["proposal"]["form"] is True and j["proposal"]["entry"]["type"] == "todo" and j["proposal"]["missing"] == ["제목"]   # v5.5 빈칸 양식
     assert "topic=todo" in ai.calls[0]["system"] and "assignee" in ai.calls[0]["system"]
     sent = ai.calls[-1]["messages"][-1]["content"]
     assert any(isinstance(b, dict) and b.get("type") == "tool_result" and "제목" in b.get("content", "") for b in sent)

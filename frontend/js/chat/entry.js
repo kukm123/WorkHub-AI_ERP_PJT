@@ -4,6 +4,8 @@
  *   [입력] 기존 저장 API(일정 /calendar/events · 투두 /todos)로 저장 · [수정] 항목을 카드 안에서 직접 고침 · [취소] 저장하지 않음
  * 말로 고치면('3시로 바꿔') AI 가 새 카드를 내고, 입력 전인 이전 카드는 '새 양식으로 바뀜'이 된다.
  * 일정 규칙은 캘린더 입력 화면과 같다(calForm.checkForm · daySlices). 반복 일정은 다루지 않는다.
+ * v5.5 빈칸 양식(form): 빠진 항목이 있으면 AI 가 말로 묻는 것과 함께, 받은 값을 채운 양식이 바로 입력 칸으로 열린다.
+ *   양식에 적고 [입력](검사 후 저장)하거나, 말로 답하면 AI 가 새 양식을 낸다(이 양식은 '새 양식으로 바뀜').
  */
 import { get } from '../core/api.js';
 import { md } from '../core/dates.js';
@@ -14,7 +16,7 @@ import { CLIENT_KINDS, KINDS, NO_ROOM, ROOMS, VIS, checkForm, daySlices } from '
 import * as M from './messages.js';
 
 let people = null;                                         // 투두 지시·요청 대상(서버가 권한으로 거른 목록)
-const TIMES = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
+export const TIMES = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
 const opt = (list, cur) => list.map(v => (Array.isArray(v) ? v : [v, v])).map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('');
 
 /** 카드 내용 줄(보기 · 대화 이력 공용) */
@@ -36,7 +38,11 @@ export const summaryOf = e => e.type === 'todo'
   : `일정: ${md(e.start)} ${e.allDay ? '종일' : `${e.startTime}~${e.endTime}`} ${e.title}${e.dates?.length > 1 ? ` · 반복 ${e.dates.length}회` : ''}`;
 
 /** 대화 이력에 넣는 한 줄(말로 고칠 때 AI 가 현재 카드 내용을 알게) */
-export const historyText = c => `[등록 양식 · 입력 전] ${c.entry.type === 'todo' ? '투두' : '일정'}: ${rows(c.entry).map(([k, v]) => `${k}=${v}`).join(', ')}`;
+export const historyText = c => {
+  const e = (c.form && c.draft) || c.entry;
+  const tag = c.form && c.state === 'edit' ? `[등록 양식 · 빈칸 있음${c.missing?.length ? `(빠진 항목: ${c.missing.join(', ')})` : ''}]` : '[등록 양식 · 입력 전]';
+  return `${tag} ${e.type === 'todo' ? '투두' : '일정'}: ${rows(e).map(([k, v]) => `${k}=${v}`).join(', ')}`;
+};
 
 function editHtml(mid, e) {
   const id = k => `en-${esc(mid)}-${k}`;
@@ -70,7 +76,8 @@ function editHtml(mid, e) {
 export function cardHtml(m) {
   const c = m.card, e = c.entry || {};
   const kind = e.type === 'todo' ? '투두 등록' : '일정 등록';
-  const meta = e.type === 'todo' ? md(e.date || e.due) : md(e.start);
+  const day = e.type === 'todo' ? e.date || e.due : e.start;
+  const meta = day ? md(day) : '날짜 미정';
   const btn = (what, label, primary = false) => `<button type="button" class="btn${primary ? ' btn-p' : ''}" data-act="entry-do" data-do="${what}" data-mid="${esc(m.id)}">${label}</button>`;
   const lock = m.demo;
   let foot;
@@ -78,19 +85,26 @@ export function cardHtml(m) {
   else if (c.state === 'cancel') foot = chip('취소함');
   else if (c.state === 'replaced') foot = `${chip('새 양식으로 바뀜')} <span class="small muted">아래 새 양식에서 확인하세요.</span>`;
   else if (c.state === 'saving') foot = '<span class="small muted">저장하는 중…</span>';
+  else if (c.state === 'edit' && c.form) foot = lock ? '' : `${btn('formrun', '입력', true)}${btn('cancel', '취소')}`;   // v5.5 빈칸 양식
   else if (c.state === 'edit') foot = `${btn('apply', '수정 적용', true)}${btn('back', '수정 취소')}`;
   else foot = lock ? '' : `${btn('run', '입력', true)}${btn('edit', '수정')}${btn('cancel', '취소')}`;
   const body = c.state === 'edit' ? editHtml(m.id, c.draft || e)
     : `<dl class="en-rows">${rows(e).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
   const head = c.state === 'done' || c.state === 'cancel' || c.state === 'replaced' ? '' : ' · 아직 저장되지 않았습니다';
-  return `<div class="card en ${c.state || ''}"><div class="card-k">${kind} · ${meta}${head}</div>${body}
+  const need = c.form && c.state === 'edit' && c.missing?.length ? `<div class="small mt">빠진 항목: <b>${esc(c.missing.join(', '))}</b> — 양식에 적고 [입력]을 누르거나 말로 알려 주세요.</div>` : '';
+  return `<div class="card en ${c.state || ''}"><div class="card-k">${kind} · ${meta}${head}</div>${need}${body}
     ${c.err ? `<div class="small en-err mt" role="alert">${esc(c.err)}</div>` : ''}<div class="row mt" style="gap:.4rem;flex-wrap:wrap">${foot}</div></div>`;
 }
 
-/** AI 가 낸 새 양식: 입력 전인 이전 양식은 '바뀜'으로 */
-export function show(entry) {
+/** AI 가 낸 새 양식: 입력 전인 이전 양식은 '바뀜'으로. v5.5 opt.form 이면 빈칸 양식(입력 칸이 열린 채로) */
+export function show(entry, opt = {}) {
   for (const x of M.todayList()) if (x.kind === 'card' && x.card?.type === 'entry' && ['', 'edit'].includes(x.card.state || '')) Object.assign(x.card, { state: 'replaced', err: '', draft: undefined });
-  M.card({ type: 'entry', entry, state: '' });
+  if (!opt.form) return M.card({ type: 'entry', entry, state: '' });
+  const m = M.card({ type: 'entry', entry, state: 'edit', form: true, missing: opt.missing || [], draft: { ...entry } });
+  if (entry.type === 'todo' && !people) {                  // 담당 목록(지시·요청)은 받아 오는 대로 다시 그린다
+    get('/todo/assignees').then(p => { people = p; globalThis.dispatchEvent(new Event('wh:render')); }).catch(() => { people = []; });
+  }
+  return m;
 }
 
 function readForm(mid, e) {
@@ -136,13 +150,18 @@ async function save(e) {
   return days.length > 1 ? `${days.length}일 일정으로 들어갔습니다.` : '캘린더근태 › 캘린더에서 볼 수 있습니다.';
 }
 
-/** 카드 버튼: run(입력) · edit(수정) · apply(수정 적용) · back(수정 취소) · cancel(취소) */
+/** 카드 버튼: run(입력) · edit(수정) · apply(수정 적용) · back(수정 취소) · cancel(취소) · formrun(빈칸 양식의 [입력] = 적용 + 입력) */
 export async function action(mid, what) {
   const m = M.find(mid);
   const c = m?.card;
   if (!c || c.type !== 'entry' || m.demo || ['done', 'cancel', 'replaced'].includes(c.state)) return;
   c.err = '';
   if (what === 'cancel') { c.state = 'cancel'; M.save(); return; }
+  if (what === 'formrun') {
+    await action(mid, 'apply');
+    if (c.state === 'edit') { M.save(); return; }          // 빠진 값이 남았으면 문구만(적은 값은 그대로)
+    return action(mid, 'run');
+  }
   if (what === 'back') { c.state = ''; delete c.draft; M.save(); return; }
   if (what === 'edit') {
     if (c.entry.type === 'todo' && !people) people = await get('/todo/assignees').catch(() => []);
