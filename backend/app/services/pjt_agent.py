@@ -47,7 +47,9 @@ def _read(ctx, p, srv) -> dict:
         A, Sp = sum(r["alloc"] for r in rows), sum(r["spent"] for r in rows)
         req = sum(1 for o in ctx.repo.find("orders", where={"pid": p["id"]}) if o["status"] == "요청")
         hot = B.hot(rows)
-        return {"title": "예산 소진 현황", "lines": [f"총 {round(Sp / A * 100) if A else 0}% 소진 ({P.won(Sp)} / {P.won(A)}) · 발주 요청 {req}건"],
+        cs = B.cost_split(rows)
+        return {"title": "예산 소진 현황", "lines": [f"총 {round(Sp / A * 100) if A else 0}% 소진 ({P.won(Sp)} / {P.won(A)}) · 발주 요청 {req}건",
+                                                 f"총비용 {P.won(cs['total'])}(내부 인건비 {P.won(cs['labor'])} 포함) · 실제 집행 비용 {P.won(cs['cash'])}(제경비 포함) 중 {P.won(cs['cash_spent'])} 집행"],
                 "rows": [[r["name"], f"{r['pct']:.0f}% · 잔여 {P.won(r['left'])}"] for r in rows],
                 "note": f"80% 초과: {', '.join(r['name'] for r in hot)}" if hot else "", "tool": "budget.get_budget_status"}
     docs = [d for d in ctx.repo.find("approvals") if d.get("pid") == p["id"] or d["id"] == p.get("doc_id")]

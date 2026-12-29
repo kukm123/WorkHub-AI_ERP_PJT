@@ -1,7 +1,8 @@
 /**
  * 전자결재 문서 렌더: 결재 도장(결재선), 항목표, 배정표, 결재·반려·회수 버튼(docHTML 860행).
  * 결재 버튼은 지금 내 차례일 때만, 회수는 기안자가 결재 중일 때만 보인다(차단은 서버가 한다).
- * PJT 화면 공통 금액 표기(kwon)도 여기 둔다.
+ * PJT 화면 공통 금액 표기도 여기 둔다: won(원 단위 쉼표 · 등록·수행·완료) · kwon(만원 줄임 · 대시보드 요약 칸만).
+ * v5.6 총비용(내부 인건비 포함)과 실제 집행 비용(총비용 − 내부 인건비, 제경비 포함)을 같이 보여 준다.
  * 구현 시점: Phase 5
  */
 import { S } from '../core/state.js';
@@ -15,14 +16,52 @@ export function kwon(n) {
   if (a >= 1e4) return Math.trunc(n / 1e4).toLocaleString('ko-KR') + '만원';
   return n.toLocaleString('ko-KR') + '원';
 }
+/** 금액 원 단위 표기: 2,500,000원 */
+export const won = n => Math.round(+n || 0).toLocaleString('ko-KR') + '원';
+/** M/M 표기: 소수 둘째 자리까지(0.25 → 0.25). 서버 budget.mm_text 와 같다. */
+export const mmText = v => (Math.round((+v || 0) * 100 + 1e-9) / 100).toFixed(2);
+/** 결의서 '실제 집행 비용' 줄(서버 approval_service.cash_text 와 같은 글) */
+export const cashText = (total, labor) => `${won(total - labor)} (총비용 ${won(total)} − 내부 인건비 ${won(labor)} · 제경비 포함)`;
+const AUTO_KEYS = ['labor', 'out', 'mat', 'etc', 'ovh'];
+/** 예전에 상신된 예산 결의서도 같은 표기로: 실제 집행 비용 줄을 넣고, 인건비 산정 표의 M/M 을 둘째 자리로 다시 적는다. */
+function regView(d) {
+  const p = d.payload;
+  if (d.kind !== 'reg' || !p) return d;
+  let fields = d.fields || [];
+  if (p.amounts && !fields.some(f => f[0] === '실제 집행 비용')) {
+    const total = AUTO_KEYS.reduce((s, k) => s + (+p.amounts[k] || 0), 0), i = fields.findIndex(f => f[0] === '결의 금액');
+    if (i >= 0) fields = [...fields.slice(0, i + 1), ['실제 집행 비용', cashText(total, +p.amounts.labor || 0)], ...fields.slice(i + 1)];
+  }
+  let table3 = d.table3;
+  const ppl = p.people || [];
+  if (table3?.rows && ppl.length && p.months && (table3.head || [])[5] === 'M/M') {
+    table3 = { ...table3, rows: table3.rows.map((r, i) => (i < ppl.length && ppl[i].rate != null ? r.map((c, j) => (j === 5 ? mmText(ppl[i].rate * p.months) : c)) : r)) };
+  }
+  return { ...d, fields, table3 };
+}
+/** 쉼표를 넣어 다시 그리되 커서는 같은 숫자 뒤에 둔다. 읽은 원 단위 정수(빈칸이면 '')를 돌려준다. */
+export function commaInput(el) {
+  const caret = el.selectionStart ?? el.value.length;
+  const before = el.value.slice(0, caret).replace(/\D/g, '').length;
+  const digits = el.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 13);
+  const shown = digits ? (+digits).toLocaleString('ko-KR') : '';
+  if (el.value !== shown) {
+    el.value = shown;
+    let pos = 0, seen = 0;
+    while (pos < shown.length && seen < before) { if (/\d/.test(shown[pos])) seen++; pos++; }
+    try { el.setSelectionRange(pos, pos); } catch { /* 포커스 없음 */ }
+  }
+  return digits ? +digits : '';
+}
 export const docTone = st => (st === '승인' ? 'ok' : st === '반려' ? 'bad' : st === '결재 중' ? 'warn' : '');
 const stepCol = st => (st === '승인' || st === '상신' ? 'var(--accent)' : st === '반려' ? 'var(--bad)' : 'var(--muted)');
 
-const tblHtml = t => `${t.title ? `<div class="small bold mt">${esc(t.title)}</div>` : ''}<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%"><table class="dtbl" style="margin-top:.35rem"><thead><tr>${t.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+const tblHtml = t => `${t.title ? `<div class="small bold mt">${esc(t.title)}</div>` : ''}<div class="tscroll"><table class="dtbl dt" style="margin-top:.35rem"><thead><tr>${t.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
   <tbody>${t.rows.map(r => `<tr>${r.map((c, i) => `<td class="${i ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
 /** d: 서버 문서(또는 미리보기용 초안). table·table2·table3 = { title?, head, rows } (예산 배분 · 구매 · 인건비 산정). opts.note 반려 사유 입력값, opts.preview 초안 여부, opts.editor 결재선 편집 HTML(결재 칸 바로 아래에 넣음) */
 export function docHtml(d, opts = {}) {
+  d = regView(d);
   const uid = S.user?.id;
   const pend = (d.line || []).find(s => s.status === '대기');
   const live = d.status === '결재 중' && !opts.preview;
@@ -50,9 +89,9 @@ export function docHtml(d, opts = {}) {
 /** 결재 문서함 표 */
 export function inboxTable(list, sel) {
   if (!list.length) return '<div class="muted small">문서가 없습니다.</div>';
-  return `<div style="overflow-x:auto"><table class="dtbl"><thead><tr><th>문서번호</th><th>제목</th><th>기안자</th><th>상태</th><th>현재 결재자</th><th></th></tr></thead><tbody>${list.map(d => {
+  return `<div class="tscroll"><table class="dtbl"><thead><tr><th>문서번호</th><th>제목</th><th>기안자</th><th>상태</th><th>현재 결재자</th><th></th></tr></thead><tbody>${list.map(d => {
     const p = d.line.find(s => s.status === '대기');
-    return `<tr class="${sel === d.id ? 'sel' : ''}"><td class="nw">${esc(d.no)}</td><td>${esc(d.title)}</td><td class="nw">${esc(d.drafter_name)}</td>
+    return `<tr class="${sel === d.id ? 'sel' : ''}"><td class="nw">${esc(d.no)}</td><td class="ttl">${esc(d.title)}</td><td class="nw">${esc(d.drafter_name)}</td>
       <td><span class="chip ${docTone(d.status)}">${esc(d.status)}</span></td><td class="nw">${d.status === '결재 중' && p ? `${esc(p.name)}(${esc(p.role)})` : '-'}</td>
       <td class="nw"><button class="btn" data-act="doc-open" data-id="${esc(d.id)}" aria-pressed="${sel === d.id}">${sel === d.id ? '닫기' : '열기'}</button>${d.pid ? ` <button class="btn" data-act="page" data-id="pjt" data-pid="${esc(d.pid)}">PJT 방</button>` : ''}</td></tr>`;
   }).join('')}</tbody></table></div>`;

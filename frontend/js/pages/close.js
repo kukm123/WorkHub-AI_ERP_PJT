@@ -6,7 +6,7 @@
 import { esc, pjtTitle } from '../core/util.js';
 import { get, post } from '../core/api.js';
 import { toast } from '../core/toast.js';
-import { docAct, docHtml, kwon } from '../modal/approval-doc.js';
+import { docAct, docHtml, mmText, won } from '../modal/approval-doc.js';
 import { S } from '../core/state.js';
 import { closeAll, lineAct, lineHtml, pickerInput } from '../modal/org-picker.js';
 
@@ -43,13 +43,17 @@ function body() {
   const dv = info.deliverables.map((n, i) => `<div class="row"><input type="checkbox" id="cd-${i}" data-cdeliv="${i}" ${s.deliv[i] ? 'checked' : ''} ${lock}><label for="cd-${i}" class="small">${esc(n)}</label></div>`).join('');
   const force = info.all_ok ? '' : `<div class="mt"><label class="lbl" for="cl-force">조건 미충족 상태로 완료하는 사유 (${info.force_min}자 이상, 결재 문서에 기록됩니다)</label><textarea id="cl-force" class="fld" rows="2" data-cforce="1" maxlength="300" ${lock}>${esc(s.force)}</textarea></div>`;
   const t = info.total;
-  const tbl = `<table class="dtbl"><thead><tr><th>항목</th><th>배분(결의)</th><th>배정</th><th>사용</th><th>사용률</th><th>잔여(반납)</th></tr></thead><tbody>${info.budget.map(b => `<tr><td>${esc(b.name)}</td><td class="num">${b.share}%</td><td class="num">${kwon(b.alloc)}</td><td class="num">${kwon(b.spent)}</td><td class="num">${b.pct}%</td><td class="num">${kwon(b.left)}</td></tr>`).join('')}
-    <tr><th>합계</th><td class="num">100%</td><td class="num">${kwon(t.alloc)}</td><td class="num">${kwon(t.spent)}</td><td class="num">${t.alloc ? Math.round(t.spent / t.alloc * 1000) / 10 : 0}%</td><td class="num"><b>${kwon(t.left)}</b></td></tr></tbody></table>`;
+  const cs = info.cost;
+  const cost = cs ? `<div class="cost-box small num"><div class="row" style="justify-content:space-between"><span>총비용 <span class="muted">내부 인건비 ${won(cs.labor)} 포함</span></span><b>${won(cs.total)}</b></div>
+    <div class="row" style="justify-content:space-between"><span>실제 집행 비용(계획) <span class="muted">총비용 − 내부 인건비 · 제경비 포함</span></span><b>${won(cs.cash)}</b></div>
+    <div class="row" style="justify-content:space-between"><span>실제 집행 사용 <span class="muted">사용 합계 − 인건비 정산분</span></span><b>${won(cs.cash_spent)}</b></div></div>` : '';
+  const tbl = `${cost}<div class="tscroll"><table class="dtbl"><thead><tr><th>항목</th><th>배분(결의)</th><th>배정</th><th>사용</th><th>사용률</th><th>잔여(반납)</th></tr></thead><tbody>${info.budget.map(b => `<tr><td>${esc(b.name)}</td><td class="num">${b.share}%</td><td class="num">${won(b.alloc)}</td><td class="num">${won(b.spent)}</td><td class="num">${b.pct}%</td><td class="num">${won(b.left)}</td></tr>`).join('')}
+    <tr><th>합계</th><td class="num">100%</td><td class="num">${won(t.alloc)}</td><td class="num">${won(t.spent)}</td><td class="num">${t.alloc ? Math.round(t.spent / t.alloc * 1000) / 10 : 0}%</td><td class="num"><b>${won(t.left)}</b></td></tr></tbody></table></div>`;
   const pu = info.purchases;
   const purTbl = pu.rows.length || pu.extra.length ? `<div style="overflow-x:auto"><table class="dtbl"><thead><tr><th>품목</th><th>수량(계획/실제)</th><th>계획 금액</th><th>실제 금액</th><th>차이</th><th>상태</th></tr></thead><tbody>
-    ${pu.rows.map(r => `<tr><td>${esc(r.item)}</td><td class="num">${r.qty} / ${r.actual_qty}</td><td class="num">${kwon(r.plan_amt)}</td><td class="num">${kwon(r.actual)}</td><td class="num">${kwon(r.diff)}</td><td><span class="chip ${r.status === '입고 완료' ? 'ok' : r.status === '미발주' ? 'bad' : 'warn'}">${esc(r.status)}</span></td></tr>`).join('')}
-    ${pu.extra.map(x => `<tr><td>${esc(x.item)} <span class="chip">계획 외</span></td><td class="num">- / ${x.qty}</td><td class="num">-</td><td class="num">${kwon(x.amount)}</td><td class="num">${kwon(-x.amount)}</td><td><span class="chip">${esc(x.status)}</span></td></tr>`).join('')}
-    <tr><th>합계</th><td></td><td class="num">${kwon(pu.plan_total)}</td><td class="num">${kwon(pu.actual_total + pu.extra_total)}</td><td class="num"><b>${kwon(pu.plan_total - pu.actual_total - pu.extra_total)}</b></td><td></td></tr></tbody></table></div>`
+    ${pu.rows.map(r => `<tr><td>${esc(r.item)}</td><td class="num">${r.qty} / ${r.actual_qty}</td><td class="num">${won(r.plan_amt)}</td><td class="num">${won(r.actual)}</td><td class="num">${won(r.diff)}</td><td><span class="chip ${r.status === '입고 완료' ? 'ok' : r.status === '미발주' ? 'bad' : 'warn'}">${esc(r.status)}</span></td></tr>`).join('')}
+    ${pu.extra.map(x => `<tr><td>${esc(x.item)} <span class="chip">계획 외</span></td><td class="num">- / ${x.qty}</td><td class="num">-</td><td class="num">${won(x.amount)}</td><td class="num">${won(-x.amount)}</td><td><span class="chip">${esc(x.status)}</span></td></tr>`).join('')}
+    <tr><th>합계</th><td></td><td class="num">${won(pu.plan_total)}</td><td class="num">${won(pu.actual_total + pu.extra_total)}</td><td class="num"><b>${won(pu.plan_total - pu.actual_total - pu.extra_total)}</b></td><td></td></tr></tbody></table></div>`
     : '<div class="small muted">등록된 구매 계획과 승인된 발주가 없습니다.</div>';
   const e = readyErr();
   const submit = doc ? docHtml(doc) : `<div><button id="close-submit" class="btn btn-p" data-act="close-submit" ${e.length ? 'disabled' : ''}>완료 보고 상신</button>
@@ -59,12 +63,12 @@ function body() {
   return `<div class="grid">
     <section class="pane">${pick}<div class="bold mb">1. 완료 조건 점검</div>${chk}<div class="bold mt mb">2. 산출물</div>${dv}${force}</section>
     <section class="pane"><div class="bold mb">3. 예산 정산 <span class="small muted">(잔여 예산은 반납 처리)</span></div>${tbl}
-      <div class="small muted mt">인건비 '사용'에는 투입 인력의 실제 투입 M/M × 기준 월 투입금이 정산일 기준으로 포함됩니다${info.labor.settle ? ` (원장 추가 예정 ${kwon(info.labor.settle)})` : ''}. 정산 기준일은 완료 보고를 상신한 날이며, 결재가 끝나면 이 숫자 그대로 확정됩니다.</div>
+      <div class="small muted mt">인건비 '사용'에는 투입 인력의 실제 투입 M/M × 기준 월 투입금이 정산일 기준으로 포함됩니다${info.labor.settle ? ` (원장 추가 예정 ${won(info.labor.settle)})` : ''}. 정산 기준일은 완료 보고를 상신한 날이며, 결재가 끝나면 이 숫자 그대로 확정됩니다.</div>
       <div class="bold mt mb">4. 구매/매입품 결산 <span class="small muted">(계획 대비 실제 · 승인·입고 기준)</span></div>${purTbl}
-      <div class="bold mt mb">5. 투입 인력 해제</div><div style="overflow-x:auto"><table class="dtbl"><thead><tr><th>이름</th><th>역할</th><th>등급</th><th>기준 월 투입금</th><th>투입율</th><th>M/M</th><th>인건비</th></tr></thead><tbody>
-        ${info.roster.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.role)}</td><td class="nw">${esc(r.grade)}${r.unknown ? '(미분류)' : ''}</td><td class="num">${kwon(r.monthly)}</td><td class="num">${Math.round(r.rate * 100)}%</td><td class="num">${(+r.mm).toFixed(1)}</td><td class="num">${kwon(r.cost)}</td></tr>`).join('')}
-        <tr><th>합계</th><td></td><td></td><td></td><td></td><td class="num">${info.mm}</td><td class="num"><b>${kwon(info.labor.plan)}</b></td></tr></tbody></table></div>
-      <div class="small mt">인건비 정산(투입 M/M, ${esc(info.settle_date)} 기준) ${kwon(info.labor.plan)} · 인건비 배정 ${kwon(info.labor.alloc)} · 인건비 사용 ${kwon(info.labor.spent)} ${info.labor.over ? '<span class="chip bad">배정 초과</span>' : ''}</div>
+      <div class="bold mt mb">5. 투입 인력 해제</div><div class="tscroll"><table class="dtbl"><thead><tr><th>이름</th><th>역할</th><th>등급</th><th>기준 월 투입금</th><th>투입율</th><th>M/M</th><th>인건비</th></tr></thead><tbody>
+        ${info.roster.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.role)}</td><td class="nw">${esc(r.grade)}${r.unknown ? '(미분류)' : ''}</td><td class="num">${won(r.monthly)}</td><td class="num">${Math.round(r.rate * 100)}%</td><td class="num">${mmText(r.mm)}</td><td class="num">${won(r.cost)}</td></tr>`).join('')}
+        <tr><th>합계</th><td></td><td></td><td></td><td></td><td class="num">${mmText(info.mm)}</td><td class="num"><b>${won(info.labor.plan)}</b></td></tr></tbody></table></div>
+      <div class="small mt">인건비 정산(투입 M/M, ${esc(info.settle_date)} 기준) ${won(info.labor.plan)} · 인건비 배정 ${won(info.labor.alloc)} · 인건비 사용 ${won(info.labor.spent)} ${info.labor.over ? '<span class="chip bad">배정 초과</span>' : ''}</div>
       <div class="small muted">인건비 = 기준 월 투입금 × 투입율 × 투입 개월(계획 종료일 기준, 완료 승인 시 승인일까지로 확정) · 완료 승인일에 방 참여가 종료되고 읽기 전용으로 남습니다.</div></section></div>
     <section class="pane"><div class="bold mb">6. 완료 보고 결재</div>${lineBox}${submit}</section>`;
 }
@@ -72,7 +76,7 @@ function body() {
 export function html() {
   const done = list.filter(p => p.closed);
   const arch = done.length ? `<div style="overflow-x:auto"><table class="dtbl"><thead><tr><th>프로젝트</th><th>기간</th><th>총 사용 / 배정</th><th>반납</th><th>구매 계획 / 실제</th><th>완료일</th><th></th></tr></thead><tbody>${done.map(p => `<tr><td>${esc(p.code)} ${pjtTitle(p)}</td>
-    <td class="nw">${esc(p.period.start)} ~ ${esc(p.period.end)}</td><td class="num">${p.settle ? `${kwon(p.settle.spent)} / ${kwon(p.settle.alloc)}` : '-'}</td><td class="num">${p.settle ? kwon(p.settle.returned) : '-'}</td><td class="num">${p.settle?.purchases ? `${kwon(p.settle.purchases.plan)} / ${kwon(p.settle.purchases.actual + p.settle.purchases.extra)}` : '-'}</td>
+    <td class="nw">${esc(p.period.start)} ~ ${esc(p.period.end)}</td><td class="num">${p.settle ? `${won(p.settle.spent)} / ${won(p.settle.alloc)}` : '-'}</td><td class="num">${p.settle ? won(p.settle.returned) : '-'}</td><td class="num">${p.settle?.purchases ? `${won(p.settle.purchases.plan)} / ${won(p.settle.purchases.actual + p.settle.purchases.extra)}` : '-'}</td>
     <td class="nw">${esc(p.settle?.at || '-')}</td><td><button class="btn" data-act="page" data-id="pjt" data-pid="${esc(p.id)}">열람(읽기 전용)</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">보관된 프로젝트가 없습니다.</div>';
   return `<div class="wrap"><div class="mb2"><div class="small muted">PJT완료</div><h1>프로젝트 완료 처리</h1>
     <p class="muted">완료 조건을 점검하고 예산을 정산한 뒤 완료 보고를 상신합니다. 승인되면 인력이 해제되고, 방은 읽기 전용으로 보관됩니다.</p></div>

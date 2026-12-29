@@ -3,9 +3,9 @@
  * 신규 등록은 PJT등록, 연결은 PJT수행 화면으로 잇는다.
  */
 import { get } from '../core/api.js';
+import { mmText, won } from '../modal/approval-doc.js';
 import * as M from './messages.js';
 
-const won = n => Number(n || 0).toLocaleString('ko-KR') + '원';
 const TASK = { todo: '할일', doing: '진행중', done: '완료' };
 
 export function openReg() {
@@ -58,11 +58,21 @@ function lineOf(p, d) {
   const ordBits = ['요청', '승인완료', '입고완료', '반려'].filter(s => orders.some(o => o.status === s))
     .map(s => `${s} ${orders.filter(o => o.status === s).length}`);
   const ord = orders.length ? `발주 ${orders.length}건${ordBits.length ? ' · ' + ordBits.join(' · ') : ''}` : '발주 없음';
-  const people = (d.roster || []).length;
+  const roster = d.roster || [];
+  const c = d.cost;
+  const cost = c ? `총비용 ${won(c.total)}(내부 인건비 ${won(c.labor)} 포함) · 실제 집행 비용 ${won(c.cash)}(제경비 포함) 중 ${won(c.cash_spent)} 집행` : '';
+  const items = (d.budget || []).map(b => `${b.name} ${won(b.spent)} / ${won(b.alloc)}`).join(' · ');
+  const ppl = roster.map(r => `${r.name}(${r.role} ${Math.round(r.rate * 100)}% · ${mmText(r.mm)} M/M)`).join(', ');
+  const phases = (d.project?.phases || []).map(x => `${x.name}${x.status === '진행' ? '(진행)' : x.status === '완료' ? '(완료)' : ''}`).join(' → ');
+  const docs = (d.docs || []).map(x => `${x.no} ${x.kind === 'reg' ? '예산 결의' : '완료 보고'} · ${x.status}`).join(', ');
   return [
     head,
     bits.join(' · '),
-    `예산 ${won(alloc)} 중 ${won(spent)} 사용 · 투입 ${people}명 · 인건비 M/M ${d.mm ?? '-'}`,
+    cost,
+    `예산 ${won(alloc)} 중 ${won(spent)} 사용${items ? ' — ' + items : ''}`,
+    `투입 ${roster.length}명 · 총 ${mmText(d.mm)} M/M${ppl ? ' — ' + ppl : ''}`,
+    phases && d.stage_type !== 'quant' ? `단계 ${phases}` : '',
+    docs ? `결재 문서 ${docs}` : '',
     taskTxt + (titles ? ` — ${titles}` : ''),
     ord,
     d.closing ? '완료 보고가 결재 중입니다.' : '',

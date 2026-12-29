@@ -9,6 +9,7 @@ PJT 완료: 완료 조건 점검(4항목)·산출물 확인·강제 완료 사�
 구현 시점: Phase 5
 """
 from app.audit import record
+from app.domain import budget as B
 from app.domain import close_check as C
 from app.services import project_service as P
 
@@ -43,7 +44,7 @@ def checklist(ctx, pid, user) -> dict:
     labor = {"plan": sum(r["cost"] for r in roster), "alloc": lab["alloc"], "spent": lab["spent"], "settle": extra, "over": lab["spent"] > lab["alloc"]}
     return {"purchases": P.purchases_of(ctx, p), "labor": labor, "checks": chk, "all_ok": all(c["ok"] for c in chk),
             "deliverables": list(C.DELIVERABLES), "force_min": C.FORCE_MIN, "settle_date": upto,
-            "budget": rows, "total": {"alloc": A, "spent": Sp, "left": max(0, A - Sp)}, "roster": roster, "mm": mm,
+            "budget": rows, "total": {"alloc": A, "spent": Sp, "left": max(0, A - Sp)}, "cost": B.cost_split(rows), "roster": roster, "mm": mm,
             "live_doc": live["id"] if live else None, "is_pm": P.acting_role(p, user) == "PM", "closed": bool(p.get("closed"))}
 
 
@@ -77,7 +78,7 @@ def commit(ctx, doc: dict, actor) -> dict:
     returned = sum(max(0, r["left"]) for r in rows)
     lab = next(r for r in rows if r["k"] == "labor")
     settle = {"labor": {"plan": sum(r["cost"] for r in roster), "alloc": lab["alloc"], "spent": lab["spent"], "settle": extra, "over": lab["spent"] > lab["alloc"]},
-              "alloc": A, "spent": Sp, "returned": returned, "at": today, "settle_date": upto, "force": doc["payload"].get("force", ""), "doc": doc["no"],
+              "alloc": A, "spent": Sp, "returned": returned, "cost": B.cost_split(rows), "at": today, "settle_date": upto, "force": doc["payload"].get("force", ""), "doc": doc["no"],
               "items": [{"k": r["k"], "name": r["name"], "share": r["share"], "alloc": r["alloc"], "spent": r["spent"], "left": r["left"]} for r in rows],
               "purchases": {"plan": pu["plan_total"], "actual": pu["actual_total"], "extra": pu["extra_total"], "rows": len(pu["rows"])},
               "cancelled": {"orders": n_ord, "proposals": n_prop, "gates": n_gate}}

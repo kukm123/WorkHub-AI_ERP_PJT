@@ -7,11 +7,10 @@
  * 구현 시점: v4.78
  */
 import { esc } from '../core/util.js';
-import { kwon } from '../modal/approval-doc.js';
+import { commaInput, won } from '../modal/approval-doc.js';
 
 let f = null;        // { plan, item, cat, qty, price(text) } — 열려 있으면 양식 표시
 
-const won = n => Number(n || 0).toLocaleString('ko-KR') + '원';
 
 /** '4000만', '1.5억', '6,500,000원' → 원 단위 정수(읽지 못하면 0) */
 export function parseWon(v) {
@@ -53,9 +52,9 @@ function summary(d) {
   const over = r.amount > 0 && r.after < 0;
   return `<div class="po-sum ${over ? 'bad' : ''}">
     <div class="row" style="justify-content:space-between"><span class="small muted">발주 금액</span><b class="num">${r.amount ? won(r.amount) : '-'}</b></div>
-    <div class="row small" style="justify-content:space-between"><span class="muted">${esc(r.b.name)} 사용 가능</span><span class="num">${kwon(r.usable)}</span></div>
-    ${r.pending ? `<div class="small muted">잔여 ${kwon(r.b.left)} − 승인 대기 발주 ${kwon(r.pending)}</div>` : ''}
-    <div class="row small" style="justify-content:space-between"><span class="muted">이 발주 후</span><b class="num" style="color:var(--${over ? 'bad' : 'ok'})">${r.amount ? kwon(r.after) : '-'}</b></div>
+    <div class="row small" style="justify-content:space-between"><span class="muted">${esc(r.b.name)} 사용 가능</span><span class="num">${won(r.usable)}</span></div>
+    ${r.pending ? `<div class="small muted">잔여 ${won(r.b.left)} − 승인 대기 발주 ${won(r.pending)}</div>` : ''}
+    <div class="row small" style="justify-content:space-between"><span class="muted">이 발주 후</span><b class="num" style="color:var(--${over ? 'bad' : 'ok'})">${r.amount ? won(r.after) : '-'}</b></div>
     ${over ? '<div class="small" style="color:var(--bad)">사용 가능 예산을 넘습니다. 금액을 줄이거나 PM과 예산을 조정하세요.</div>' : ''}</div>`;
 }
 
@@ -71,7 +70,7 @@ export function html(d) {
     <div class="po-grid mt">
       <div><label class="lbl" for="po-cat">예산 항목</label><select id="po-cat" class="sel" ${f.plan ? 'disabled' : ''}>${cs.map(b => `<option value="${b.k}" ${f.cat === b.k ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>
       <div><label class="lbl" for="po-qty">수량</label><input id="po-qty" class="fld" type="number" min="1" inputmode="numeric" value="${esc(f.qty)}"></div>
-      <div><label class="lbl" for="po-price">단가(원)</label><input id="po-price" class="fld" inputmode="numeric" placeholder="예: 6500000 · 4000만" value="${esc(f.price)}"></div>
+      <div><label class="lbl" for="po-price">단가(원)</label><input id="po-price" class="fld" inputmode="numeric" placeholder="예: 6,500,000 · 4000만" value="${esc(f.price)}"></div>
     </div>
     <div id="po-sum">${summary(d)}</div>
     <div class="row mt" style="justify-content:flex-end"><button class="btn" data-act="po-close">취소</button><button class="btn btn-p" id="po-ok" data-act="po-submit" ${ok ? '' : 'disabled'}>확인 · 발주서 올리기</button></div>
@@ -83,6 +82,7 @@ export function input(el, d) {
   if (!f) return false;
   const k = { 'po-item': 'item', 'po-qty': 'qty', 'po-price': 'price' }[el.id];
   if (!k) return false;
+  if (k === 'price' && /^[\d,\s]*$/.test(el.value)) commaInput(el);      // v5.6 숫자만 적으면 입력칸에도 쉼표('4000만' 같은 글은 그대로)
   f[k] = el.value;
   const s = document.getElementById('po-sum'), b = document.getElementById('po-ok');
   if (s) s.innerHTML = summary(d);
@@ -97,7 +97,7 @@ export function change(el, d) {
   if (el.id === 'po-plan') {
     f.plan = el.value;
     const p = plans(d).find(x => x.id === f.plan);
-    if (p) Object.assign(f, { item: p.item, cat: p.cat || 'mat', qty: String(p.qty), price: String(p.price) });
+    if (p) Object.assign(f, { item: p.item, cat: p.cat || 'mat', qty: String(p.qty), price: Number(p.price).toLocaleString('ko-KR') });
     return true;
   }
   if (el.id === 'po-cat') { f.cat = el.value; return true; }

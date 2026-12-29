@@ -77,6 +77,22 @@ def rows(budget: list, ledger: list) -> list:
              "pct": round(sp.get(b["k"], 0) / b["alloc"] * 100, 1) if b["alloc"] else 0.0} for b in budget]
 
 
+def cost_split(rows_: list) -> dict:
+    """총비용과 실제 집행 비용(v5.6). 내부 인건비는 현금이 나가지 않는 비용이라 실제 집행에서 뺀다. 제경비는 넣는다.
+    - total: 총비용(배정 합, 내부 인건비·제경비 포함) · labor: 내부 인건비 배정 · cash: 실제 집행 계획 = total − labor
+    - spent: 원장 사용 합 · cash_spent: 원장 사용 중 인건비(완료 정산의 인건비 정산 포함)를 뺀 실제 집행"""
+    total = sum(int(r["alloc"]) for r in rows_)
+    labor = sum(int(r["alloc"]) for r in rows_ if r["k"] == "labor")
+    spent = sum(int(r.get("spent", 0)) for r in rows_)
+    labor_spent = sum(int(r.get("spent", 0)) for r in rows_ if r["k"] == "labor")
+    return {"total": total, "labor": labor, "cash": total - labor, "spent": spent, "labor_spent": labor_spent, "cash_spent": spent - labor_spent}
+
+
+def mm_text(v) -> str:
+    """M/M 표기: 소수 둘째 자리까지(0.25 → '0.25', 1 → '1.00'). 화면마다 같은 자리로 맞춘다."""
+    return f"{float(v) + 1e-9:.2f}"
+
+
 def can_spend(alloc: int, spent: int, amount: int) -> bool:
     return amount > 0 and spent + amount <= alloc
 

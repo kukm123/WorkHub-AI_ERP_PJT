@@ -157,13 +157,20 @@ def reg_errors(ctx, user, f: dict) -> list:
     return e
 
 
+def cash_text(amounts: dict) -> str:
+    """결의서 '실제 집행 비용' 줄: 총비용 − 내부 인건비. 외주비·재료/장비비·기타비용·제경비를 넣는다(v5.6)."""
+    total = sum(int(amounts.get(k, 0)) for k, _ in B.AUTO_ITEMS)
+    labor = int(amounts.get("labor", 0))
+    return f"{total - labor:,}원 (총비용 {total:,}원 − 내부 인건비 {labor:,}원 · 제경비 포함)"
+
+
 def _reg_fields(ctx, f):
     nm = P.names(ctx)
     start = f.get("start") or ctx.clock.today()
     end = add_days(add_months(start, f["months"]), -1)
     total = B.total_of(f)
     fields = [["사업명", P.title_of(f)], ["고객사", f.get("client") or "(미정)"], ["사업 기간", f"{start} ~ {end} ({f['months']}개월)"],
-              ["결의 금액", f"{total:,}원"], ["단계 구성", G.stage_label(f["stage"])],
+              ["결의 금액", f"{total:,}원"], *([["실제 집행 비용", cash_text(f["amounts"])]] if f.get("amounts") else []), ["단계 구성", G.stage_label(f["stage"])],
               ["투입 인력", ", ".join(f"{nm.get(x['uid'], x['uid'])}({x['role']}{' ' + str(round(x['rate'] * 100)) + '%' if x.get('rate') else ''})" for x in f["people"])],
               ["구매/매입품", f"{len(f.get('purchases') or [])}건 · {sum(x['qty'] * x['price'] for x in f.get('purchases') or []):,}원" if f.get("purchases") else "없음"]]
     pur = f.get("purchases") or []
@@ -229,7 +236,7 @@ def labor_table(ctx, f) -> dict:
         c = cost(x["monthly"], x["rate"] * f["months"])
         tot += c
         rows.append([nm.get(x["uid"], x["uid"]), x["role"], f"{x.get('rank') or '-'} · {x['grade']}{' (미분류)' if x.get('unknown') else ''}",
-                     f"{x['monthly']:,}원", f"{round(x['rate'] * 100)}%", f"{x['rate'] * f['months']:.1f}", f"{c:,}원"])
+                     f"{x['monthly']:,}원", f"{round(x['rate'] * 100)}%", B.mm_text(x['rate'] * f['months']), f"{c:,}원"])
     labor = int(f["amounts"]["labor"]) if f.get("amounts") else f["budget"] * 1_000_000 * f["split"]["labor"] // 100
     rows.append(["합계", "", "", "", "", "", f"{tot:,}원"])
     return {"title": f"인건비 산정(기준 월 투입금 × 투입율 × {f['months']}개월) · 인건비 배정 {labor:,}원" + (" · 배정 초과" if tot > labor else ""),
@@ -272,6 +279,9 @@ def submit_close(ctx, pid, user, deliv: list, force: str, line: dict | None = No
               ["완료 점검", f"충족 {sum(c['ok'] for c in chk)}/{len(chk)}" + (" · 조건부(강제) 완료" if force else "")],
               ["강제 완료 사유", force or "-"], ["산출물", ", ".join(C.DELIVERABLES)],
               ["예산 정산", f"배정 {t['alloc']:,}원 · 사용 {t['spent']:,}원 · 반납 {t['left']:,}원"]]
+    cs = info["cost"]
+    fields.append(["총비용 · 실제 집행", f"총비용 {cs['total']:,}원(내부 인건비 {cs['labor']:,}원 포함) · 실제 집행 계획 {cs['cash']:,}원 · "
+                   f"실제 집행 사용 {cs['cash_spent']:,}원(인건비 정산분 제외, 제경비 포함)"])
     pu = info["purchases"]
     if pu["rows"] or pu["extra"]:
         fields.append(["구매/매입 결산", f"계획 {pu['plan_total']:,}원 · 실제 {pu['actual_total']:,}원 · 계획 외 {pu['extra_total']:,}원"])
@@ -282,8 +292,8 @@ def submit_close(ctx, pid, user, deliv: list, force: str, line: dict | None = No
     fields.append(["인건비 정산", f"투입 M/M 기준 {lab['plan']:,}원(정산일 {info['settle_date']}) · 인건비 배정 {lab['alloc']:,}원 · 사용 {lab['spent']:,}원"
                    + (" · 배정 초과" if lab["over"] else "")])
     table3 = {"title": f"인건비 정산(기준 월 투입금 × 투입율 × 투입 개월, 착수일~{info['settle_date']})", "head": ["이름", "역할", "등급", "기준 월 투입금", "투입율", "기간", "M/M", "인건비"],
-              "rows": [[r["name"], r["role"], r["grade"], f"{r['monthly']:,}원", f"{round(r['rate'] * 100)}%", f"{r['from']}~{r['to']}", f"{r['mm']:.1f}", f"{r['cost']:,}원"] for r in info["roster"]]
-              + [["합계", "", "", "", "", "", f"{info['mm']}", f"{lab['plan']:,}원"]]}
+              "rows": [[r["name"], r["role"], r["grade"], f"{r['monthly']:,}원", f"{round(r['rate'] * 100)}%", f"{r['from']}~{r['to']}", B.mm_text(r['mm']), f"{r['cost']:,}원"] for r in info["roster"]]
+              + [["합계", "", "", "", "", "", B.mm_text(info['mm']), f"{lab['plan']:,}원"]]}
     return _submit(ctx, user, "close", f"[완료 보고] {p['name']}", {"pid": pid, "force": force, "deliv": [True] * len(C.DELIVERABLES), "settle_date": info["settle_date"]}, fields, table, pid, table2, table3, chosen)
 
 

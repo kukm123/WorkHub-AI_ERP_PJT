@@ -4,6 +4,8 @@
  *   권한은 역할 글을 그룹(PM·PL·구매(역할에 '구매' 포함)·구성원)으로 묶어 적용한다.
  * - 단계 방식: 정성형(n단계, 단계마다 명칭 직접 기재 · SI/앱/유지보수는 예시 채우기) / 정량형(지표·목표치·단위, 실적을 숫자로 입력).
  * - 총액 = (인건비 + 매입 합계 + 외주비 + 기타비용) / 0.88. 제경비는 총액의 12%(원 단위 반올림). 비율은 금액에서 계산한다.
+ * - v5.6 총비용(총 PJT 투입 비용, 내부 인건비 포함)과 실제 집행 비용(총비용 − 내부 인건비, 제경비 포함)을 같이 보여 준다.
+ *   금액 입력칸(외주비·기타비용·구매 단가)은 입력하는 대로 천 단위 쉼표를 넣고, 저장 값은 원 단위 정수다.
  * - 구매/매입품(주요 장비·품목)은 재료/장비비로 합산되고, 발주와 연결되어 완료 결산에 계획 대비 실제로 나온다.
  * 결재선(기안 → 팀장 검토 → 재무 결재)은 서버가 정하고, 최종 승인되면 프로젝트 방이 자동으로 열린다.
  * 구현 시점: Phase 5
@@ -12,7 +14,7 @@ import { S } from '../core/state.js';
 import { esc } from '../core/util.js';
 import { get, post } from '../core/api.js';
 import { toast } from '../core/toast.js';
-import { docAct, docHtml, inboxTable, kwon } from '../modal/approval-doc.js';
+import { cashText, commaInput as moneyInput, docAct, docHtml, inboxTable, mmText, won as wonT } from '../modal/approval-doc.js';
 import { closeAll, lineAct, lineHtml, pickerAct, pickerHtml, pickerInput, previewLine, previewNotify, toggleBtn } from '../modal/org-picker.js';
 
 const TPL = { SI: ['착수', '설계', '개발', '테스트', '종료'], APP: ['기획', '디자인', '개발', 'QA', '출시'], OPS: ['접수', '분석', '조치', '검수', '종료'] };
@@ -59,6 +61,8 @@ const person = uid => people.find(p => p.id === uid) || {};
 /** 인건비 산정: 기준 월 투입금(설정) × 투입율 × 기간 */
 const laborRows = () => chosen().map(x => { const p = person(x.uid), mm = x.rate * (+f.months || 0); return { ...x, p, mm, cost: Math.round((p.monthly || 0) * mm) }; });
 const won0 = n => Math.max(0, Math.trunc(+n) || 0);
+/** 금액 입력칸 표시: 200000 → '200,000' (빈 값은 빈칸) */
+const moneyVal = v => (v === '' || v == null ? '' : won0(v).toLocaleString('ko-KR'));
 /** 총액 = 직접비 / 0.88 (제경비 12%). 서버 compose 와 같은 정수 나눗셈. */
 const compose = () => {
   const labor = laborRows().reduce((s, r) => s + r.cost, 0);
@@ -107,7 +111,10 @@ function pctLabel(v) {
 function splitInner() {
   const c = compose(), won = n => (+n || 0).toLocaleString('ko-KR') + '원';
   const rows = ITEMS.map(([k, n, src]) => `<div class="row small" style="justify-content:space-between;gap:.6rem"><span>${n} <span class="muted">${src}${k === 'ovh' ? ' · 고정' : ''}</span></span><span class="tabular nw"><b>${pctLabel(c.pct(k))}</b> · ${won(c.amounts[k])}</span></div>`).join('');
-  return `${rows}<div class="row small mt" style="justify-content:space-between"><b>총 PJT 투입 비용</b><b class="tabular" id="reg-total">${won(c.total)}</b></div>`;
+  return `${rows}<div class="row small mt" style="justify-content:space-between"><b>총 PJT 투입 비용</b><b class="tabular" id="reg-total">${won(c.total)}</b></div>
+    <div class="small muted">총비용 · 내부 인건비 ${won(c.amounts.labor)} 포함</div>
+    <div class="row small mt" style="justify-content:space-between"><b>실제 집행 비용</b><b class="tabular" id="reg-cash">${won(c.total - c.amounts.labor)}</b></div>
+    <div class="small muted">총비용 − 내부 인건비 · 외주비·재료/장비비·기타비용·제경비 포함</div>`;
 }
 function splitTable() {
   return `<div id="reg-split" class="mb">${splitInner()}</div>`;
@@ -117,7 +124,7 @@ function draftDoc() {
   const won = n => (+n || 0).toLocaleString('ko-KR') + '원';
   return {
     kind: 'reg', status: '작성 중', no: '', drafter_name: S.user.name, line: previewLine(f.line || { approvers: [], notify: [] }, people, S.user.id, S.user.name), notify: previewNotify(f.line || { approvers: [], notify: [] }, people),
-    fields: [['사업명', `${f.kind ? `[${f.kind}] ` : ''}${f.name || '(미입력)'}`], ['고객사', f.client || '(미정)'], ['사업 기간', `${f.start || '결재 승인일'}부터 ${f.months}개월`], ['결의 금액', won(c.total)],
+    fields: [['사업명', `${f.kind ? `[${f.kind}] ` : ''}${f.name || '(미입력)'}`], ['고객사', f.client || '(미정)'], ['사업 기간', `${f.start || '결재 승인일'}부터 ${f.months}개월`], ['결의 금액', won(c.total)], ['실제 집행 비용', cashText(c.total, c.amounts.labor)],
       ['단계 구성', stageLabel(f.stage)], ['투입 인력', crew.map(x => `${nameOf(x.uid)}(${x.role || '역할 미기재'} ${Math.round(x.rate * 100)}%)`).join(', ')],
       ['구매/매입품', f.purchases.length ? `${f.purchases.length}건 · ${won(pb)}` : '없음']],
     table: { title: '예산 배분(자동 산정) · 제경비 12% 고정', head: ['예산 항목', '비율', '배정 금액', '산출'], rows: ITEMS.map(([k, n, src]) => [n, pctLabel(c.pct(k)), won(c.amounts[k]), src]) },
@@ -130,7 +137,7 @@ function laborTable(alloc) {
   const rows = laborRows(), tot = rows.reduce((s, r) => s + r.cost, 0), won = n => (+n || 0).toLocaleString('ko-KR') + '원';
   return { title: `인건비 산정(기준 월 투입금 × 투입율 × ${f.months}개월) · 인건비 배정 ${won(alloc)}`,
     head: ['이름', '역할', '직급·등급', '기준 월 투입금', '투입율', 'M/M', '인건비'],
-    rows: [...rows.map(r => [nameOf(r.uid), r.role || '-', `${r.p.rank || '-'} · ${r.p.grade || '-'}${r.p.unknown ? ' (미분류)' : ''}`, won(r.p.monthly), Math.round(r.rate * 100) + '%', r.mm.toFixed(1), won(r.cost)]),
+    rows: [...rows.map(r => [nameOf(r.uid), r.role || '-', `${r.p.rank || '-'} · ${r.p.grade || '-'}${r.p.unknown ? ' (미분류)' : ''}`, won(r.p.monthly), Math.round(r.rate * 100) + '%', mmText(r.mm), won(r.cost)]),
       ['합계', '', '', '', '', '', won(tot)]] };
 }
 
@@ -142,7 +149,7 @@ function personRow(p, dis) {
     <select class="sel" data-regk="${p.id}" aria-label="${esc(p.name)} 역할 구분" ${off}>${[['PM', 'PM'], ['PL', 'PL'], ['etc', '직접 기재']].map(([v, n]) => `<option value="${v}" ${x.kind === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
     ${x.kind === 'etc' ? `<input class="fld" style="width:9rem" id="rt-${p.id}" data-regt="${p.id}" maxlength="${ROLE_MAX}" placeholder="예: 백엔드 개발" aria-label="${esc(p.name)} 역할" value="${esc(x.text)}" ${off}>` : ''}
     <span class="row" style="flex-wrap:nowrap;gap:.2rem"><input class="fld" style="width:4.2rem" type="number" min="5" max="100" step="5" id="rr-${p.id}" data-regrate="${p.id}" aria-label="${esc(p.name)} 투입율(%)" value="${x.on ? rateOf(x) : ''}" ${off}><span class="small muted">%</span></span>
-    <span class="small muted nw" title="기준 월 투입금(설정)">${esc(p.grade || '')}${p.unknown ? '(미분류)' : ''} ${p.monthly != null ? kwon(p.monthly) : ''}</span></div>`;
+    <span class="small muted nw" title="기준 월 투입금(설정)">${esc(p.grade || '')}${p.unknown ? '(미분류)' : ''} ${p.monthly != null ? wonT(p.monthly) : ''}</span></div>`;
 }
 
 function stageForm(dis) {
@@ -162,11 +169,11 @@ function stageForm(dis) {
 
 function laborChip() {
   const tot = laborRows().reduce((s, r) => s + r.cost, 0);
-  return `인건비 <b class="num">${kwon(tot)}</b> <span class="chip ok">예산에 그대로 반영</span>`;
+  return `인건비 <b class="num">${wonT(tot)}</b> <span class="chip ok">예산에 그대로 반영</span>`;
 }
 function purChip() {
   const mat = planTotal();
-  return mat ? `<span class="chip">재료/장비비 ${kwon(mat)}</span>` : '';
+  return mat ? `<span class="chip">재료/장비비 ${wonT(mat)}</span>` : '';
 }
 
 function form(lock) {
@@ -178,7 +185,7 @@ function form(lock) {
   const pur = f.purchases.map((x, i) => `<div class="pur-row">
       <input class="fld" data-pur="${i}|item" maxlength="60" placeholder="품목(예: 개발 서버)" aria-label="구매 ${i + 1} 품목" value="${esc(x.item)}" ${dis}>
       <input class="fld" type="number" min="1" data-pur="${i}|qty" aria-label="구매 ${i + 1} 수량" placeholder="수량" value="${esc(x.qty)}" ${dis}>
-      <input class="fld" type="number" min="1" data-pur="${i}|price" aria-label="구매 ${i + 1} 단가(원)" placeholder="단가(원)" value="${esc(x.price)}" ${dis}>
+      <input class="fld num" inputmode="numeric" data-pur="${i}|price" data-money="1" aria-label="구매 ${i + 1} 단가(원)" placeholder="단가(원)" value="${esc(moneyVal(x.price))}" ${dis}>
       <button class="btn btn-d" data-act="reg-pur-del" data-i="${i}" aria-label="구매 ${i + 1} 삭제" ${dis}>삭제</button></div>`).join('');
   return `<section class="pane"><div class="bold mb">1. 프로젝트 정보</div>
     <label class="lbl" for="rg-name">프로젝트명 <span class="muted">(앞에 구분을 고르세요 · 구분은 관리자가 설정 > 관리 > PJT 에서 정함)</span></label>
@@ -190,8 +197,8 @@ function form(lock) {
       <div><label class="lbl" for="rg-start">착수일 <span class="muted">(비우면 승인일)</span></label><input id="rg-start" type="date" class="fld" data-reg="start" value="${esc(f.start)}" ${dis}></div></div>
     ${stageForm(dis)}
     <div class="row mb"><div class="bold">2. 예산 배분</div><span class="small muted">인건비 + 매입 합계 + 외주비 + 기타비용, 제경비는 총액의 12%로 고정</span></div>
-    <div class="grid2 mb"><div><label class="lbl" for="rg-out">외주비 (원)</label><input id="rg-out" type="number" min="0" class="fld" data-reg="outCost" value="${f.outCost}" ${dis}></div>
-      <div><label class="lbl" for="rg-etc">기타비용 (원)</label><input id="rg-etc" type="number" min="0" class="fld" data-reg="etcCost" value="${f.etcCost}" ${dis}></div></div>
+    <div class="grid2 mb"><div><label class="lbl" for="rg-out">외주비 (원)</label><input id="rg-out" inputmode="numeric" class="fld num" data-reg="outCost" data-money="1" value="${esc(moneyVal(f.outCost))}" ${dis}></div>
+      <div><label class="lbl" for="rg-etc">기타비용 (원)</label><input id="rg-etc" inputmode="numeric" class="fld num" data-reg="etcCost" data-money="1" value="${esc(moneyVal(f.etcCost))}" ${dis}></div></div>
     ${splitTable()}
     <div class="row mb"><div class="bold">3. 투입 인력</div><span class="small muted">역할: PM·PL 은 선택, 그 외는 직접 기재 · PM 한 명 · 선택 ${chosen().length}명</span></div>
     <div>${ppl}</div>
@@ -285,7 +292,7 @@ export function input(el) {
   if (pickerInput(el)) return 'rerender';
   if (el.dataset.reg) {
     const k = el.dataset.reg;
-    f[k] = ['months', 'outCost', 'etcCost'].includes(k) ? (el.value === '' ? '' : Math.trunc(+el.value)) : el.value;
+    f[k] = el.dataset.money ? moneyInput(el) : k === 'months' ? (el.value === '' ? '' : Math.trunc(+el.value)) : el.value;
     refresh();
   } else if (el.dataset.regt) {
     f.people[el.dataset.regt].text = el.value;
@@ -301,7 +308,7 @@ export function input(el) {
     refresh();
   } else if (el.dataset.pur) {
     const [i, k] = el.dataset.pur.split('|');
-    f.purchases[+i][k] = k === 'item' || k === 'cat' ? el.value : (el.value === '' ? '' : Math.trunc(+el.value));
+    f.purchases[+i][k] = k === 'item' || k === 'cat' ? el.value : el.dataset.money ? moneyInput(el) : (el.value === '' ? '' : Math.trunc(+el.value));
     refresh();
   }
 }

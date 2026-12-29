@@ -149,8 +149,8 @@ def test_labor_cost_by_rank_and_settings(client, auth, ctx):
     assert client.post("/approvals/reg", json={**body, "people": [{"uid": "u_jh", "role": "PL", "rate": 1.5}]}, headers=me).status_code == 422
     d = client.post("/approvals/reg", json=body, headers=me).json()
     rows = {r[0]: r for r in d["table3"]["rows"]}
-    assert rows["김서연"][3:] == ["8,000,000원", "50%", "3.0", "24,000,000원"]        # PM 기본 50% × 6개월
-    assert rows["박지훈"][3:] == ["5,500,000원", "50%", "3.0", "16,500,000원"]        # 바뀐 설정 반영
+    assert rows["김서연"][3:] == ["8,000,000원", "50%", "3.00", "24,000,000원"]        # PM 기본 50% × 6개월
+    assert rows["박지훈"][3:] == ["5,500,000원", "50%", "3.00", "16,500,000원"]        # 바뀐 설정 반영
     assert rows["이한솔"][6] == "48,000,000원" and rows["합계"][6] == "88,500,000원"
     lab["grades"][2]["monthly"] = 9_000_000                                         # 상신 후 설정을 바꿔도
     client.put("/admin/labor", json=lab, headers=owner)

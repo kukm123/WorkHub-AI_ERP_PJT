@@ -92,8 +92,10 @@ STOCK_TOOL = {
 PJT_TOOL = {
     "name": "lookup_pjt",
     "description": "사용자가 볼 수 있는 PJT(프로젝트) 현황을 조회한다(읽기 전용): 진행/완료, 단계, 내 역할, 예산 소진율, 내 할일·지연 할일, 내 승인 대기 건수. "
-                   "q 에 프로젝트 이름·코드·거래처 일부를 주면 그 프로젝트만. 결과에 없는 숫자는 지어내지 말 것.",
-    "input_schema": {"type": "object", "properties": {"q": {"type": "string", "description": "프로젝트 이름·코드·거래처 일부. 전체면 비움"}}},
+                   "q 에 프로젝트 이름·코드·거래처 일부나 결재 문서번호(예: BR-2026-0401)를 주면 그 프로젝트만 찾고, 수행 창과 같은 상세를 준다: "
+                   "단계 목록(phases), 투입 인력(이름·역할·투입율·M/M·인건비), 발주 건수·상태, 할일, 그 프로젝트의 결재 문서(docs), 예산 항목별 배정·사용·잔여, "
+                   "총비용·실제 집행 비용(cost). 결과에 없는 숫자는 지어내지 말 것.",
+    "input_schema": {"type": "object", "properties": {"q": {"type": "string", "description": "프로젝트 이름·코드·거래처 일부 또는 결재 문서번호. 전체면 비움"}}},
 }
 # 본인 대시보드(모달): 주제·기간만 고르면 숫자는 서버가 계산한다(my_dash.TOOL 과 같은 이름·형식)
 from app.services.my_dash import TOOL as DASH_TOOL  # noqa: E402

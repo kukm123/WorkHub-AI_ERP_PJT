@@ -286,6 +286,8 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
     if kind not in KINDS:
         return {"error": "할 일을 알아듣지 못했습니다. 예: '회의록 투두 완료', '내일 일정 지워 줘', '다음 주 월요일 연차 취소'."}
     said = _clause(said, kind)                       # v5.4c 복합 문장은 이 종류의 절만 본다(조회 판정·대상 찾기)
+    if kind == "pjt_screen" and said and is_query(said) and not re.search(r"등록해|만들어|개설|올려|지시|요청해", said):
+        return {"none": "PJT 조회 질문이라 화면 안내를 하지 않았습니다.", "lookup": True, "pjt": True}      # v5.6 '○○ 프로젝트 발주 현황 보여줘'는 lookup_pjt
     if kind not in VIEWS and kind != "pjt_screen" and said and is_query(said):      # v5.4b 조회 문장에는 카드를 띄우지 않는다
         kind = _view(said) or VIEW_OF.get(kind)
         if not kind:
@@ -643,6 +645,8 @@ def _view_result(ctx, user, kind, said, today) -> dict:
 
 
 def tool_result(r: dict) -> dict:
+    if r.get("pjt"):
+        return {"ok": True, "none": True, "note": "PJT 조회 질문이다. 확인 카드나 화면 안내 대신 lookup_pjt(q=프로젝트 이름·코드·문서번호)로 조회해 결과(발주·투입 인력·예산 항목·결재 문서)로만 답할 것."}
     if r.get("lookup"):
         return {"ok": True, "none": True, "note": "조회 질문이라 확인 카드를 만들지 않았다. lookup_my_info 등 조회 도구로 찾아 결과만 답할 것('완료할까요?' 같은 실행 제안을 붙이지 말 것)."}
     if r.get("view"):

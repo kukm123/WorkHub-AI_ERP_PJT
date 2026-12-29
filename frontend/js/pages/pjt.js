@@ -9,7 +9,7 @@ import { S } from '../core/state.js';
 import { esc, pjtTitle } from '../core/util.js';
 import { get, patch, post, put } from '../core/api.js';
 import { toast } from '../core/toast.js';
-import { kwon } from '../modal/approval-doc.js';
+import { mmText, won } from '../modal/approval-doc.js';
 import { nowIso } from '../core/clock.js';
 import { shouldAutoOpen } from './pjtGuide.js';
 import * as pd from './pjtDemo.js';
@@ -140,8 +140,8 @@ function orderCard(o) {
     <div class="po-doc"><table><tbody>
       <tr><th>품목</th><td class="bold">${esc(o.item)}${o.plan ? ' <span class="chip ok">구매 계획</span>' : ''}</td></tr>
       <tr><th>수량 × 단가</th><td class="num">${n(o.qty)}개 × ${n(o.price)}원</td></tr>
-      <tr><th>발주 금액</th><td class="bold num">${n(o.amount)}원 <span class="small muted">(${kwon(o.amount)})</span></td></tr>
-      <tr><th>예산 항목</th><td>${esc(b.name || '')} · 잔여 <span class="num">${kwon(b.left || 0)}</span></td></tr>
+      <tr><th>발주 금액</th><td class="bold num">${n(o.amount)}원</td></tr>
+      <tr><th>예산 항목</th><td>${esc(b.name || '')} · 잔여 <span class="num">${won(b.left || 0)}</span></td></tr>
       <tr><th>요청</th><td>${esc(nm(o.by))} · ${esc(String(o.t || '').slice(5, 16).replace('T', ' '))}</td></tr>
       ${decided ? `<tr><th>${o.status === '반려' ? '반려' : 'PM 승인'}</th><td>${decided}</td></tr>` : ''}
     </tbody></table></div>${stepper(o.status)}${act ? `<div class="row mt">${act}</div>` : ''}</div>`;
@@ -160,7 +160,7 @@ function propBox(p) {
   if (!p) return '';
   const need = p.kind === 'task' ? 'pjt' : 'budget', st = p.status;
   const detail = p.kind === 'task' ? `담당 ${esc(p.payload.asg ? nm(p.payload.asg) : '미지정')}${p.payload.due ? ' · 마감 ' + mdd(p.payload.due) : ''}`
-    : `${p.payload.qty}개 × ${p.payload.price.toLocaleString('ko-KR')}원 = ${kwon(p.payload.qty * p.payload.price)} · 재료/장비비`;
+    : `${p.payload.qty}개 × ${p.payload.price.toLocaleString('ko-KR')}원 = ${won(p.payload.qty * p.payload.price)} · 재료/장비비`;
   const btns = st === '대기' ? (can(need, 'approve') ? `<button class="btn btn-p" data-act="pjt-prop" data-ok="1" data-id="${p.id}">승인하고 등록</button><button class="btn btn-d" data-act="pjt-prop" data-ok="0" data-id="${p.id}">반려</button>`
     : `<span class="small muted">승인 권한자(PM) 대기 중${d.my_role ? ` · 내 역할 ${esc(d.my_role)}` : ''}</span>`)
     : `<span class="chip ${st === '실행됨' ? 'ok' : 'bad'}">${esc(p.ref || st)}</span>`;
@@ -263,7 +263,14 @@ function gauge(name, spent, alloc, share) {
   const p = alloc ? spent / alloc : 0, cls = p >= 1 ? 'bad' : p >= 0.8 ? 'warn' : '';
   return `<div class="mb"><div class="row small" style="justify-content:space-between"><span><span class="bold">${esc(name)}</span>${share != null ? ` <span class="muted">배분 ${share}%</span>` : ''}</span><span class="num ${cls ? 'bold' : ''}" style="${cls ? `color:var(--${cls})` : ''}">${Math.round(p * 100)}%</span></div>
     <div class="track" role="img" aria-label="${esc(name)} 소진율 ${Math.round(p * 100)}%"><div class="fill ${cls}" style="width:${Math.min(100, p * 100)}%"></div><i class="tick"></i></div>
-    <div class="small muted num">${kwon(spent)} / ${kwon(alloc)}</div></div>`;
+    <div class="small muted num">${won(spent)} / ${won(alloc)}</div></div>`;
+}
+/** v5.6 총비용(내부 인건비 포함)과 실제 집행 비용(총비용 − 내부 인건비, 제경비 포함). 집행은 원장(발주 승인 등)에 잡힌 것에서 인건비를 뺀 값 */
+function costBox(c) {
+  if (!c) return '';
+  const line = (k, v, note, b = true) => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span>${k}</span>${b ? `<b>${v}</b>` : `<span>${v}</span>`}</div>${note ? `<div class="muted" style="font-size:.6875rem">${note}</div>` : ''}`;
+  return `<div class="cost-box small num">${line('총비용', won(c.total), `내부 인건비 ${won(c.labor)} 포함`)}${line('실제 집행 비용', won(c.cash), '총비용 − 내부 인건비 · 제경비 포함')}
+    ${line('지금까지 집행', won(c.cash_spent), '원장 사용 − 인건비. 아래 총 예산 사용에는 완료 정산 때 인건비 정산이 들어갑니다.', false)}</div>`;
 }
 function right() {
   const p = d.project, sec = (t, b) => `<div class="sec"><h3>${t}</h3>${b}</div>`;
@@ -274,23 +281,23 @@ function right() {
   if (d.stage_type === 'quant') h += sec('정량형 · 실적', quantHtml(p.metric));
   else h += sec('단계 · ' + esc(d.tpl_name), `<div class="row mb">${p.phases.map((x, i) => `<span class="chip ${x.status === '완료' ? 'ok' : x.status === '진행' ? 'warn' : ''}">${i + 1}. ${esc(x.name)}</span>`).join('')}</div>`
     + (can('pjt', 'propose') ? '<button class="btn" data-act="pjt-gate-propose">단계 전환 제안</button>' : ''));
-  if (p.closed && p.settle) h += sec('완료 정산', `<div class="small num">배정 ${kwon(p.settle.alloc)} · 사용 ${kwon(p.settle.spent)}<br><b>반납 ${kwon(p.settle.returned)}</b></div>${(p.settle.items || []).map(i => `<div class="small muted num">${esc(i.name)} 배분 ${i.share}% · 사용 ${kwon(i.spent)} / ${kwon(i.alloc)}</div>`).join('')}${p.settle.purchases ? `<div class="small num">구매 계획 ${kwon(p.settle.purchases.plan)} · 실제 ${kwon(p.settle.purchases.actual)}${p.settle.purchases.extra ? ` · 계획 외 ${kwon(p.settle.purchases.extra)}` : ''}</div>` : ''}<div class="small muted">${esc(p.settle.at)} 완료 처리${p.settle.force ? ` · 강제 완료: ${esc(p.settle.force)}` : ''}</div>`);
-  h += sec('예산 · 항목 배분 / 소진율 (눈금 = 80%)', gauge('총 예산', d.total.spent, d.total.alloc, 100) + d.budget.map(b => gauge(b.name, b.spent, b.alloc, b.share)).join(''));
+  if (p.closed && p.settle) h += sec('완료 정산', `<div class="small num">배정 ${won(p.settle.alloc)} · 사용 ${won(p.settle.spent)}<br><b>반납 ${won(p.settle.returned)}</b></div>${p.settle.cost ? `<div class="small num">총비용 ${won(p.settle.cost.total)} · 실제 집행 사용 ${won(p.settle.cost.cash_spent)} <span class="muted">(인건비 정산분 제외)</span></div>` : ''}${(p.settle.items || []).map(i => `<div class="small muted num">${esc(i.name)} 배분 ${i.share}% · 사용 ${won(i.spent)} / ${won(i.alloc)}</div>`).join('')}${p.settle.purchases ? `<div class="small num">구매 계획 ${won(p.settle.purchases.plan)} · 실제 ${won(p.settle.purchases.actual)}${p.settle.purchases.extra ? ` · 계획 외 ${won(p.settle.purchases.extra)}` : ''}</div>` : ''}<div class="small muted">${esc(p.settle.at)} 완료 처리${p.settle.force ? ` · 강제 완료: ${esc(p.settle.force)}` : ''}</div>`);
+  h += sec('예산 · 항목 배분 / 소진율 (눈금 = 80%)', costBox(d.cost) + gauge('총 예산', d.total.spent, d.total.alloc, 100) + d.budget.map(b => gauge(b.name, b.spent, b.alloc, b.share)).join(''));
   const pu = d.purchases;
   if (pu.rows.length) h += sec(`구매 계획 · 주요 장비/품목 (${pu.rows.length})`, pu.rows.map(x => `<div class="pur-item"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="small bold trunc">${esc(x.item)}</span>
       <span class="chip ${x.status === '입고 완료' ? 'ok' : x.status === '미발주' ? '' : 'warn'}">${esc(x.status)}</span></div>
-      <div class="small muted num">${x.qty.toLocaleString('ko-KR')}개 × ${x.price.toLocaleString('ko-KR')}원 = ${kwon(x.plan_amt)} · ${esc({ labor: '인건비', out: '외주비', mat: '재료/장비비', etc: '기타비용', ovh: '제경비' }[x.cat] || x.cat)}${x.actual ? ` · 실제 ${kwon(x.actual)}` : ''}</div>
+      <div class="small muted num">${x.qty.toLocaleString('ko-KR')}개 × ${x.price.toLocaleString('ko-KR')}원 = ${won(x.plan_amt)} · ${esc({ labor: '인건비', out: '외주비', mat: '재료/장비비', etc: '기타비용', ovh: '제경비' }[x.cat] || x.cat)}${x.actual ? ` · 실제 ${won(x.actual)}` : ''}</div>
       ${x.status === '미발주' && can('budget', 'propose') ? `<button class="btn tiny mt" data-act="pjt-pur-order" data-id="${esc(x.id)}">발주 요청</button>` : ''}</div>`).join('')
-    + `<div class="small muted num mt">계획 ${kwon(pu.plan_total)} · 실제 ${kwon(pu.actual_total)}${pu.extra_total ? ` · 계획 외 ${kwon(pu.extra_total)}` : ''}</div>`);
+    + `<div class="small muted num mt">계획 ${won(pu.plan_total)} · 실제 ${won(pu.actual_total)}${pu.extra_total ? ` · 계획 외 ${won(pu.extra_total)}` : ''}</div>`);
   h += sec(`구매/발주 (${d.orders.length})`, d.orders.length ? d.orders.map(o => `<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span class="trunc">${esc(o.item)}</span><span class="chip ${o.status === '입고완료' ? 'ok' : o.status === '반려' ? 'bad' : o.status === '승인완료' ? 'warn' : ''}">${esc(o.status)}</span></div>`).join('') : '<div class="small muted">/발주 로 요청하세요.</div>');
   h += sec('투입 인력', d.roster.map(r => `<div class="row" style="flex-wrap:nowrap;margin-bottom:.4rem"><div class="avatar" style="background:${hue(r.uid)};width:1.6rem;height:1.6rem">${initial(r.name)}</div>
-      <div style="min-width:0"><div class="small bold">${esc(r.name)} <span class="chip ${['PM', 'PL'].includes(r.role) ? 'ok' : ''}">${esc(r.role)}</span>${r.released ? ' <span class="chip">해제</span>' : ''}</div><div class="small muted num">${mdd(r.from)}~${mdd(r.to)} · 투입율 ${Math.round(r.rate * 100)}% · ${(+r.mm).toFixed(1)} M/M</div>
-      <div class="small muted num">${esc(r.grade || '')}${r.unknown ? '(미분류)' : ''} 월 ${kwon(r.monthly)} → 인건비 ${kwon(r.cost)}</div></div></div>`).join('')
-    + `<div class="small num">총 ${d.mm} M/M · 인건비 산정 <b>${kwon(d.labor.plan)}</b> / 배정 ${kwon(d.labor.alloc)} ${d.labor.over ? '<span class="chip bad">배정 초과</span>' : ''}</div>
+      <div style="min-width:0"><div class="small bold">${esc(r.name)} <span class="chip ${['PM', 'PL'].includes(r.role) ? 'ok' : ''}">${esc(r.role)}</span>${r.released ? ' <span class="chip">해제</span>' : ''}</div><div class="small muted num">${mdd(r.from)}~${mdd(r.to)} · 투입율 ${Math.round(r.rate * 100)}% · ${mmText(r.mm)} M/M</div>
+      <div class="small muted num">${esc(r.grade || '')}${r.unknown ? '(미분류)' : ''} 월 ${won(r.monthly)} → 인건비 ${won(r.cost)}</div></div></div>`).join('')
+    + `<div class="small num">총 ${mmText(d.mm)} M/M · 인건비 산정 <b>${won(d.labor.plan)}</b> / 배정 ${won(d.labor.alloc)} ${d.labor.over ? '<span class="chip bad">배정 초과</span>' : ''}</div>
     <div class="small muted">인건비 = 기준 월 투입금(설정 > PJT 인건비 기준) × 투입율 × 개월</div>`);
   h += sec('칸반', `<div class="kanban">${['todo', 'doing', 'done'].map(k => `<div><div class="small bold muted">${ST[k]} ${d.tasks.filter(t => t.status === k).length}</div>${d.tasks.filter(t => t.status === k).map(t => `<div class="kb">${esc(t.title)}<div class="muted">${esc(t.asg ? nm(t.asg) : '미지정')}${t.due ? ' · ' + mdd(t.due) : ''}</div></div>`).join('')}</div>`).join('')}</div>`);
-  const grid = showPerm ? `<div style="overflow-x:auto;margin-top:.5rem"><table class="dtbl"><thead><tr><th>권한 그룹</th>${Object.values(d.servers).map(s => `<th>${esc(s)}</th>`).join('')}</tr></thead><tbody>${Object.entries(d.perms).map(([role, row]) => `<tr><th>${esc(role)}</th>${Object.keys(d.servers).map(s => `<td>${d.my_role === 'PM' && role !== 'PM' && !d.readonly
-    ? `<select class="sel" data-perm="${esc(role)}|${s}" aria-label="${esc(role)} ${esc(d.servers[s])} 권한">${Object.entries(LVN).map(([k, n]) => `<option value="${k}" ${row[s] === k ? 'selected' : ''}>${n}</option>`).join('')}</select>` : LVN[row[s]]}</td>`).join('')}</tr>`).join('')}</tbody></table><div class="small muted">역할이 PM·PL 이면 그 그룹, 역할에 '구매'가 들어가면 구매, 그 외는 구성원 그룹입니다. PM만 바꿀 수 있고, 변경은 감사 로그에 남습니다.</div></div>` : '';
+  const grid = showPerm ? `<div class="tscroll" style="margin-top:.5rem"><table class="dtbl"><thead><tr><th>권한 그룹</th>${Object.values(d.servers).map(s => `<th>${esc(s)}</th>`).join('')}</tr></thead><tbody>${Object.entries(d.perms).map(([role, row]) => `<tr><th>${esc(role)}</th>${Object.keys(d.servers).map(s => `<td>${d.my_role === 'PM' && role !== 'PM' && !d.readonly
+    ? `<select class="sel" data-perm="${esc(role)}|${s}" aria-label="${esc(role)} ${esc(d.servers[s])} 권한">${Object.entries(LVN).map(([k, n]) => `<option value="${k}" ${row[s] === k ? 'selected' : ''}>${n}</option>`).join('')}</select>` : LVN[row[s]]}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="small muted">역할이 PM·PL 이면 그 그룹, 역할에 '구매'가 들어가면 구매, 그 외는 구성원 그룹입니다. PM만 바꿀 수 있고, 변경은 감사 로그에 남습니다.</div>` : '';
   h += sec('내 권한 · 에이전트', Object.entries(d.servers).map(([s, n]) => `<div class="row small" style="justify-content:space-between"><span>${esc(n)}</span><span class="chip ${lv(s) >= 2 ? 'ok' : lv(s) === 1 ? '' : 'bad'}">${LVN[d.perm_codes[s]]}</span></div>`).join('')
     + `<div class="small muted mt">@에이전트는 읽기·제안만 합니다. 제안은 PM이 승인해야 등록됩니다.</div><button class="btn mt" data-act="pjt-perm" aria-expanded="${showPerm}">${showPerm ? '권한표 접기' : '권한 그룹표'}</button>${grid}`);
   if (d.docs.length) h += sec('결재 문서', d.docs.map(x => `<div class="small">${esc(x.no)} ${esc(x.kind === 'reg' ? '예산 결의' : '완료 보고')} · <span class="chip">${esc(x.status)}</span></div>`).join(''));

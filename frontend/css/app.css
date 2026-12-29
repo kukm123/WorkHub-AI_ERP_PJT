@@ -80,6 +80,11 @@ button{font-family:inherit}
 .dtbl td.addr{min-width:14rem;line-height:1.45;word-break:keep-all;overflow-wrap:break-word}
 .dtbl input,.dtbl select{max-width:100%}
 .dtbl td.nw,.dtbl th.nw{white-space:nowrap}
+/* v5.6 좁은 화면: 한글을 글자 중간에서 끊지 않는다. 금액·문서 표 칸은 한 줄, 넘치면 감싼 상자가 가로로 스크롤 */
+.dtbl td{word-break:keep-all;overflow-wrap:break-word}
+.dtbl td.num,.dtbl.dt td{white-space:nowrap}
+.dtbl td.ttl{min-width:11rem}
+.tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
 .track{position:relative;height:.6rem;background:var(--sunken);border-radius:999px;overflow:hidden}
 .fill{height:100%;background:var(--accent)} .fill.warn{background:var(--warn)}
 .tick{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);opacity:.35}
@@ -523,8 +528,13 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .stamp-b{text-align:center;padding:.4rem .2rem;font-size:.8125rem;word-break:keep-all}
 .dtbl tr.sel td{background:var(--accent-soft)}
 .ppl-row{display:flex;gap:.5rem;align-items:center;margin-bottom:.3rem}
+.ppl-row>label{word-break:keep-all}
 .pur-row{display:grid;grid-template-columns:minmax(8rem,2fr) 4.5rem minmax(6rem,1fr) 7.5rem auto;gap:.35rem;margin-bottom:.35rem;align-items:center}
-@media(max-width:560px){.pur-row{grid-template-columns:1fr 1fr}.ppl-row{flex-wrap:wrap}}
+@media(max-width:560px){.pur-row{grid-template-columns:1fr 1fr}.ppl-row{flex-wrap:wrap}.ppl-row>label{flex:1 1 calc(100% - 2rem)}.ppl-row>label .muted{white-space:nowrap}}
+/* v5.6 PJT 수행 오른쪽 패널: 단어 중간 줄바꿈 금지, 권한표는 패널 안에서 가로 스크롤 */
+.m-right{word-break:keep-all}.m-right .sec{min-width:0}
+.m-right .tscroll .dtbl td,.m-right .tscroll .dtbl th{white-space:nowrap}
+.cost-box{border:1px solid var(--line);border-radius:.5rem;padding:.45rem .6rem;margin:.4rem 0;background:var(--sunken)}
 .pur-item{padding:.35rem 0;border-bottom:1px dashed var(--line)}
 .pur-item:last-of-type{border-bottom:0}
 .stage-kind{display:flex;gap:.35rem;align-items:center;padding:.4rem .7rem;border:1px solid var(--line);border-radius:.6rem;cursor:pointer}
@@ -788,6 +798,7 @@ button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 
 /* PJT 구분 표시 [구축] (v4.56) */
 .pk-tag { color: var(--accent); font-weight: 600; }
+.m-left .pk-tag { color: var(--sidebar-ink); font-weight: 700; }   /* v5.6 어두운 목록 배경에서 대비 */
 .pk-list { margin: 0 0 .6rem; padding-left: 1.4rem; }
 /* 사용 예시 시연 모달(v4.57): 데스크톱은 가운데 휴대폰 크기 대화창, 모바일은 전체 화면 */
 .demo-view{position:fixed;z-index:1001;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,94vw);height:min(780px,90vh);display:flex;flex-direction:column;background:var(--bg,var(--surface));color:var(--ink);border-radius:1rem;box-shadow:0 12px 40px rgba(0,0,0,.3);overflow:hidden}

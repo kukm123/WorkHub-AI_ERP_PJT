@@ -129,12 +129,8 @@ def sys(ctx, pid, text, th="main", warn=False, ref=None):
 
 
 def won(n) -> str:
-    n = int(n)
-    if abs(n) >= 100_000_000:
-        return f"{n / 100_000_000:.2f}".rstrip("0").rstrip(".") + "억원"
-    if abs(n) >= 10_000:
-        return f"{n // 10_000:,}만원"
-    return f"{n:,}원"
+    """금액 표기(v5.6): 원 단위 천 단위 쉼표(2,500,000원). 만원 줄임은 쓰지 않는다."""
+    return f"{int(n):,}원"
 
 
 def budget_rows(ctx, p) -> list:
@@ -257,7 +253,7 @@ def roster_view(ctx, p) -> tuple[list, float]:
         base = {"grade": r["grade"], "monthly": r["monthly"], "unknown": r.get("unknown", False)} if r.get("monthly") is not None else monthly_of(ctx, r["uid"], lab)
         out.append({**r, **base, "name": nm.get(r["uid"], r["uid"]), "from": f, "to": t, "mm": round(mm, 2), "cost": cost(base["monthly"], mm),
                     "released": bool(r.get("to") and p.get("closed"))})
-    return out, round(tot, 1)
+    return out, round(tot + 1e-9, 2)
 
 
 def labor_summary(ctx, p, roster=None, rows=None) -> dict:
@@ -290,7 +286,7 @@ def detail(ctx, pid, user) -> dict:
         "closing": bool(ctx.repo.find("approvals", where={"pid": pid, "kind": "close", "status": "결재 중"}, limit=1)),
         "my_group": g, "perm_codes": {s: perms[g][s] if g else "none" for s in SERVERS},
         "perms": perms, "groups": list(GROUPS), "servers": SERVERS, "purchases": purchases_of(ctx, p, orders),
-        "budget": rows, "total": {"alloc": sum(r["alloc"] for r in rows), "spent": sum(r["spent"] for r in rows)},
+        "budget": rows, "total": {"alloc": sum(r["alloc"] for r in rows), "spent": sum(r["spent"] for r in rows)}, "cost": B.cost_split(rows),
         "roster": roster, "mm": mm, "labor": labor_summary(ctx, p, roster, rows), "tasks": tasks, "orders": orders,
         "gates": ctx.repo.find("gates", where={"pid": pid}, order_by="t"),
         "proposals": ctx.repo.find("proposals", where={"pid": pid}, order_by="t"),
