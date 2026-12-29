@@ -541,6 +541,19 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 /* v5.6b 결재 문서함: 좁은 화면은 [열기]·[PJT 방]을 제목 아래에 */
 .ib-in{display:none}
 @media(max-width:560px){.ib-in{display:flex;gap:.3rem;margin-top:.3rem}.dtbl th.ib-act,.dtbl td.ib-act{display:none}}
+/* v5.6d 좁은 화면 카드형 표: 한 행 = 카드, 칸 = '머리글 · 값' 한 줄. 밀지 않아도 모든 열이 보인다(데스크톱은 표 그대로) */
+@media(max-width:560px){
+  .dtbl.cardy,.dtbl.cardy tbody,.dtbl.cardy tr,.dtbl.cardy td,.dtbl.cardy tbody th{display:block;width:100%}
+  .dtbl.cardy thead{display:none}
+  .dtbl.cardy tr{border:1px solid var(--line);border-radius:.5rem;padding:.35rem .6rem;margin-bottom:.45rem;background:var(--surface)}
+  .dtbl.cardy td,.dtbl.cardy tbody th{border:0;padding:.12rem 0;display:flex;justify-content:space-between;align-items:baseline;gap:.75rem;text-align:right;white-space:normal;min-width:0;background:none}
+  .dtbl.cardy td::before,.dtbl.cardy tbody th::before{content:attr(data-th);color:var(--muted);font-weight:600;font-size:.75rem;text-align:left;white-space:nowrap;flex:none}
+  .dtbl.cardy td:empty,.dtbl.cardy td[data-th=""]:not(.ttl):empty{display:none}
+  .dtbl.cardy td:first-child{font-weight:700}
+  .dtbl.cardy td.ib-act{display:none}
+  .dtbl.ibox td.ttl{display:block;text-align:left;min-width:0}
+  .dtbl.ibox td.ttl::before{display:block;margin-bottom:.1rem}
+}
 /* v5.6b 가로 스크롤 안내: 오른쪽 끝 그림자 + 표 아래 한 줄(끝까지 밀면 숨김) */
 .tscroll.more{box-shadow:inset -14px 0 10px -10px rgba(0,0,0,.28)}
 .tscroll-hint{font-size:.6875rem;color:var(--muted);text-align:right;margin-top:.15rem}

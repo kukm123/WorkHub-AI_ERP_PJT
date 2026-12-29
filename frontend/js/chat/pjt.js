@@ -95,10 +95,53 @@ export async function lookup() {
   openRun(open);
 }
 
+const DOC_RE = /(?<![A-Za-z0-9])((?:BR|CR)-\d{4}-\d{3,5})(?!\d)/i;
+const CODE_RE = /(?<![A-Za-z0-9])(PJT-\d{4}-\d{3})(?!\d)/i;
+const ASK_RE = /현황|상황|상태|조회|보여|알려|얼마|몇|어때|뭐|예산|비용|인력|투입|인원|단계|할일|태스크|발주|문서|결재|소진|진척|\?/;
+const keyOf = s => String(s || '').toLowerCase().replace(/[\s[\]()【】<>「」'"·.,]/g, '');
+
+/** v5.6d AI 가 없을 때: 문서번호·PJT 코드·프로젝트 이름이 든 조회면 그 한 건만 답한다. 처리했으면 true. */
+async function lookupOne(raw) {
+  const s = String(raw || '');
+  const doc = s.match(DOC_RE)?.[1]?.toUpperCase(), code = s.match(CODE_RE)?.[1]?.toUpperCase();
+  const k = keyOf(s);
+  if (!doc && !code && !ASK_RE.test(k)) return false;
+  if (/등록해|만들어|신규/.test(k) && !doc && !code) return false;
+  let list;
+  try { list = await get('/projects'); } catch { return false; }
+  if (!Array.isArray(list) || !list.length) return false;
+  const detail = p => get('/projects/' + encodeURIComponent(p.id)).catch(() => null);
+  let hit = null, d = null;
+  if (doc) {
+    for (const p of list.slice(0, 30)) {
+      const x = await detail(p);
+      if ((x?.docs || []).some(y => String(y.no).toUpperCase() === doc)) { hit = p; d = x; break; }
+    }
+    if (!hit) { M.bot(`문서번호 ${doc} 인 결재 문서를 내 프로젝트에서 찾지 못했습니다. 번호를 다시 확인해 주세요.`); return true; }
+  } else if (code) {
+    hit = list.find(p => String(p.code || '').toUpperCase() === code);
+    if (!hit) { M.bot(`${code} 프로젝트를 찾지 못했습니다. 참여 중인 프로젝트가 아니거나 코드가 다를 수 있어요.`); return true; }
+  } else {
+    // 이름: 공백·괄호를 뺀 이름이 문장에 들어 있으면 그 프로젝트. 여럿이면 가장 긴 이름
+    const names = list.map(p => {
+      const full = keyOf(p.name), bare = keyOf(String(p.name || '').replace(/^\s*[[(【][^\])】]*[\])】]\s*/, ''));
+      const m = [full, bare].filter(x => x.length >= 3 && k.includes(x)).sort((a, b) => b.length - a.length)[0];
+      return m ? { p, n: m.length } : null;
+    }).filter(Boolean).sort((a, b) => b.n - a.n);
+    if (!names.length) return false;
+    hit = names[0].p;
+  }
+  if (!d) d = await detail(hit);
+  M.bot(lineOf(hit, d));
+  openRun([hit]);
+  return true;
+}
+
 /** 채팅 문장이 PJT 조회·등록·연결이면 처리하고 true. */
 export async function fromText(raw) {
   const t = String(raw || '').replace(/\s+/g, '');
   if (!t || t.length > 80) return false;
+  if (await lookupOne(raw)) return true;
   if (/^(PJT|프로젝트)(현황|조회|보여|알려|뭐)/i.test(t) || /내(PJT|프로젝트)/i.test(t) || /(진행|참여|참가|투입)중(인)?(PJT|프로젝트)/i.test(t)
       || (/(PJT|프로젝트)(들)?(의)?(상태|현황|상황)/i.test(t) && !/등록|신규|만들/.test(t))) {   // v5.0 AI 가 없을 때도 "참여 중인 프로젝트 상태 알려줘"
     await lookup();

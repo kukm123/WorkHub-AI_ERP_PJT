@@ -92,28 +92,29 @@ t = await text();
 if (t.includes('결재 중')) { await clickIf('[data-act="doc-open"]'); await click('[data-act="doc-ok"]'); await clickIf('[data-dlg="yes"]'); await sleep(800); }   // 수퍼관리자 전결 확인창
 t = await text();
 ok(t.includes('BR-2026-') && t.includes('승인'), '상신 → 문서번호 · 승인(프로젝트 개설)');
+const docNo = (t.match(/BR-2026-\d{3,5}/) || [''])[0];
 // ---------- 2. 375px: 결의서 인건비 산정 표 · 결재 문서함 ----------
 await click('[data-act="reg-tab"][data-id="mine"]');
 if (!(await ev(`!!document.querySelector('#reg-prev, .doc')`))) { }
 if (!(await ev(`!!document.querySelector('.dtbl.dt')`))) await clickIf('[data-act="doc-open"]');
 await vp(375);
-const tb = await ev(`(()=>{const tbls=[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')); const tbl=tbls[tbls.length-1]; if(!tbl) return null; const row=[...tbl.rows].find(r=>r.cells[0]?.textContent==='한대표');
-  const one = c => c.getClientRects().length === 1 && c.getBoundingClientRect().height < 34;
-  const th = [...tbl.rows[0].cells].pop(); const wrap = tbl.parentElement;
-  return {name: one(row.cells[0]), rank: one(row.cells[2]), cost: one(row.cells[6]), costTxt: row.cells[6].textContent, thFull: th.scrollWidth <= th.clientWidth + 1, scroll: wrap.scrollWidth > wrap.clientWidth, wrapIn: wrap.getBoundingClientRect().right <= innerWidth + 1};})()`);
-ok(tb && tb.name && tb.rank && tb.cost && tb.costTxt === '2,500,000원' && tb.thFull && tb.scroll && tb.wrapIn, `375px 인건비 산정 표: 이름·직급·금액 한 줄, '인건비' 머리글 다 보임, 표는 가로 스크롤 (${JSON.stringify(tb)})`);
-const ib = await ev(`(()=>{const td=document.querySelector('.dtbl td.ttl'); if(!td) return null; const b=td.closest('tr').querySelector('[data-act="doc-open"]'); const wrap=td.closest('.tscroll');
-  return {w: td.getBoundingClientRect().width, lines: Math.round(td.getBoundingClientRect().height / parseFloat(getComputedStyle(td).lineHeight || 18)), btn: b.scrollWidth <= b.clientWidth + 1, wrapIn: wrap.getBoundingClientRect().right <= innerWidth + 1, scroll: wrap.scrollWidth >= wrap.clientWidth};})()`);
-ok(ib && ib.w >= 170 && ib.btn && ib.wrapIn, `375px 결재 문서함: 제목 칸 최소 폭(글자 단위 세로 줄 없음), [열기] 다 보임 (${JSON.stringify(ib)})`);
+const tb = await ev(`(()=>{const tbls=[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.textContent.includes('기준 월 투입금')); const tbl=tbls[tbls.length-1]; if(!tbl) return null; const row=[...tbl.rows].find(r=>r.cells[0]?.textContent==='한대표');
+  const wrap = tbl.parentElement, cells=[...row.cells];
+  const vis = cells.filter(c => c.textContent.trim()).every(c => { const r=c.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth + 1 && r.left >= 0; });
+  return {card: tbl.classList.contains('cardy') && getComputedStyle(tbl.tHead).display === 'none' && getComputedStyle(row).display === 'block', vis, costTxt: row.cells[6].textContent, label: getComputedStyle(row.cells[6], '::before').content, noScroll: wrap.scrollWidth <= wrap.clientWidth + 1, wrapIn: wrap.getBoundingClientRect().right <= innerWidth + 1, docW: document.documentElement.scrollWidth <= innerWidth + 1};})()`);
+ok(tb && tb.card && tb.vis && tb.costTxt === '2,500,000원' && tb.label.includes('인건비') && tb.noScroll && tb.wrapIn && tb.docW, `375px 인건비 산정 표: 카드형 — 한 사람이 한 카드, 모든 값이 '머리글 값' 줄로 보이고 가로로 밀 필요 없음 (${JSON.stringify(tb)})`);
+const ib = await ev(`(()=>{const td=document.querySelector('.dtbl td.ttl'); if(!td) return null; const tr=td.closest('tr'), wrap=td.closest('.tscroll'); const no=tr.cells[0];
+  return {w: td.getBoundingClientRect().width, card: getComputedStyle(tr).display === 'block', noLbl: getComputedStyle(no, '::before').content.includes('문서번호'), noScroll: wrap.scrollWidth <= wrap.clientWidth + 1, wrapIn: wrap.getBoundingClientRect().right <= innerWidth + 1};})()`);
+ok(ib && ib.card && ib.w >= 250 && ib.noLbl && ib.noScroll && ib.wrapIn, `375px 결재 문서함: 카드형 — 제목이 카드 폭 그대로, 문서번호·기안자·상태에 머리글, 가로 스크롤 없음 (${JSON.stringify(ib)})`);
 const ib2 = await ev(`(()=>{const b=document.querySelector('.dtbl td.ttl .ib-in [data-act="doc-open"]'); if(!b) return null; const r=b.getBoundingClientRect(), w=b.closest('.tscroll').getBoundingClientRect(); return {shown: r.width > 0, inView: r.right <= w.right + 1 && r.left >= w.left - 1, colHidden: getComputedStyle(document.querySelector('.dtbl td.ib-act')).display === 'none'};})()`);
-ok(ib2 && ib2.shown && ib2.inView && ib2.colHidden, `375px 결재 문서함: [열기]가 제목 아래에 처음부터 보임(가로로 밀지 않아도) (${JSON.stringify(ib2)})`);
-const hint = await ev(`(()=>{const t=[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')).pop(); const w=t.parentElement, h=w.nextElementSibling; return {more: w.classList.contains('more'), hint: !!h && h.classList.contains('tscroll-hint') && getComputedStyle(h).visibility !== 'hidden', txt: h?.textContent};})()`);
-ok(hint.more && hint.hint, `375px 인건비 산정 표: 오른쪽에 열이 더 있다는 그림자·안내 (${JSON.stringify(hint)})`);
-await ev(`(()=>{const t=[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')).pop(); const w=t.parentElement; w.scrollLeft = w.scrollWidth; w.dispatchEvent(new Event('scroll'));})()`);
-ok(await ev(`[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')).pop().parentElement.nextElementSibling.classList.contains('end')`), '끝까지 밀면 안내 숨김');
-await ev(`[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')).pop()?.scrollIntoView({block:'center'})`);
+ok(ib2 && ib2.shown && ib2.inView && ib2.colHidden, `375px 결재 문서함: [열기]가 제목 아래에 처음부터 보임 (${JSON.stringify(ib2)})`);
+const hint = await ev(`(()=>{const t=[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.textContent.includes('기준 월 투입금')).pop(); const w=t.parentElement, h=w.nextElementSibling; return {more: w.classList.contains('more'), hintShown: !!h && h.classList.contains('tscroll-hint') && getComputedStyle(h).visibility !== 'hidden' && getComputedStyle(h).display !== 'none'};})()`);
+ok(!hint.more && !hint.hintShown, `375px 카드형 표: 밀 것이 없으니 '옆으로 밀기' 안내도 없음 (${JSON.stringify(hint)})`);
+const small = await ev(`(()=>{const t=[...document.querySelectorAll('.dtbl.dt')].find(x=>!x.classList.contains('cardy')); return t ? getComputedStyle(t.tHead).display : 'none-found';})()`);
+ok(small !== 'none', `열이 적은 표(예산 4열)는 카드로 바꾸지 않고 표 그대로 (${small})`);
+await ev(`[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.textContent.includes('기준 월 투입금')).pop()?.scrollIntoView({block:'center'})`);
 await shot('reg-labor-375', 375);
-await ev(`document.querySelector('.dtbl td.ttl')?.scrollIntoView({block:'center'})`);
+await vp(375); await ev(`document.querySelector('.dtbl td.ttl')?.scrollIntoView({block:'center'})`);
 await shot('reg-inbox-375', 375);
 await vp(1400);
 // ---------- 3. 수행 창: 총비용/실제 집행, 원 단위, M/M ----------
@@ -187,6 +188,23 @@ await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value='참�
 await ev(`document.querySelector('[data-act="chat-send"]').click()`); await sleep(3000);
 t = await text();
 ok(t.includes('총비용 3,068,182원') && t.includes('실제 집행 비용 568,182원') && t.includes('M/M') && t.includes('예산 결의'), 'myAI PJT 조회: 총비용·실제 집행·투입 인력 M/M·결재 문서');
+// v5.6d AI 가 없을 때 문서번호·이름이 든 조회는 그 프로젝트 한 건만
+const ask = async q => { const n0 = await ev(`document.querySelectorAll('.mrow .bubble').length`);
+  await ev(`(()=>{const e=document.getElementById('inp'); e.focus(); e.value=${JSON.stringify(q)}; e.dispatchEvent(new Event('input',{bubbles:true}));})()`); await sleep(150);
+  await ev(`document.querySelector('[data-act="chat-send"]').click()`); await sleep(3000);
+  return ev(`(()=>{const b=[...document.querySelectorAll('.mrow .bubble')]; return b.slice(${n0}).map(x=>x.innerText).join(String.fromCharCode(10));})()`); };
+let a1 = await ask(`${docNo} 프로젝트 현황 보여줘`);
+ok(!!docNo && a1.includes('테스트 등록') && a1.includes('총비용 3,068,182원') && !a1.includes('현장점검 모바일앱') && !a1.includes('현재 PJT'), `AI 없음 · "${docNo} 프로젝트 현황 보여줘" → 그 프로젝트 한 건만 (${a1.slice(0, 120)})`);
+a1 = await ask('[제안] 테스트 등록 예산이랑 투입 인력 보여줘');
+ok(a1.includes('테스트 등록') && a1.includes('M/M') && a1.includes('예산') && !a1.includes('현장점검 모바일앱') && !a1.includes('현재 PJT'), `AI 없음 · "[제안] 테스트 등록 예산이랑 투입 인력 보여줘" → 한 건만 (${a1.slice(0, 120)})`);
+a1 = await ask('BR-2026-99999 현황 보여줘');
+ok(a1.includes('찾지 못했습니다') && !a1.includes('현재 PJT'), `없는 문서번호 → 찾지 못함 안내 (${a1.slice(0, 80)})`);
+a1 = await ask('PJT-2099-001 현황 알려줘');
+ok(a1.includes('찾지 못했습니다'), `없는 PJT 코드 → 찾지 못함 안내 (${a1.slice(0, 80)})`);
+// v5.6d 대시보드 PJT 카드도 원 단위
+await ev(`(()=>{const b=document.querySelector('[data-act="page"][data-id="dash"]'); if(b) b.click();})()`); await sleep(1500); await clickIf('[data-act="dash-tab"][data-id="pjt"]'); await sleep(800);
+const dk = await ev(`(()=>{const s=[...document.querySelectorAll('.dash-card')].find(x=>x.querySelector('h2')?.textContent==='PJT'); return s ? s.innerText : '';})()`);
+ok(dk && /[0-9],[0-9]{3}원/.test(dk) && !/[0-9]만원/.test(dk), `대시보드 PJT 카드: 금액이 원 단위 쉼표 (${dk.replace(/\s+/g, ' ').slice(0, 140)})`);
 
 ok(errors.length === 0, '화면 오류 없음 ' + errors.join(' / '));
 console.log(`\n${n}개 확인`);

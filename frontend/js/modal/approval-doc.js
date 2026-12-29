@@ -1,21 +1,13 @@
 /**
  * 전자결재 문서 렌더: 결재 도장(결재선), 항목표, 배정표, 결재·반려·회수 버튼(docHTML 860행).
  * 결재 버튼은 지금 내 차례일 때만, 회수는 기안자가 결재 중일 때만 보인다(차단은 서버가 한다).
- * PJT 화면 공통 금액 표기도 여기 둔다: won(원 단위 쉼표 · 등록·수행·완료) · kwon(만원 줄임 · 대시보드 요약 칸만).
+ * PJT 화면 공통 금액 표기도 여기 둔다: won(원 단위 쉼표). v5.6d 대시보드·시연도 원 단위(만원·억원 줄임 없음).
  * v5.6 총비용(내부 인건비 포함)과 실제 집행 비용(총비용 − 내부 인건비, 제경비 포함)을 같이 보여 준다.
  * 구현 시점: Phase 5
  */
 import { S } from '../core/state.js';
 import { esc } from '../core/util.js';
 
-/** 금액 줄임 표기: 2.14억원 · 6,500만원 · 9,000원 */
-export function kwon(n) {
-  n = Math.round(+n || 0);
-  const a = Math.abs(n);
-  if (a >= 1e8) return (n / 1e8).toFixed(2).replace(/\.?0+$/, '') + '억원';
-  if (a >= 1e4) return Math.trunc(n / 1e4).toLocaleString('ko-KR') + '만원';
-  return n.toLocaleString('ko-KR') + '원';
-}
 /** 금액 원 단위 표기: 2,500,000원 */
 export const won = n => Math.round(+n || 0).toLocaleString('ko-KR') + '원';
 /** M/M 표기: 소수 둘째 자리까지(0.25 → 0.25). 서버 budget.mm_text 와 같다. */
@@ -56,7 +48,7 @@ export function commaInput(el) {
 export const docTone = st => (st === '승인' ? 'ok' : st === '반려' ? 'bad' : st === '결재 중' ? 'warn' : '');
 const stepCol = st => (st === '승인' || st === '상신' ? 'var(--accent)' : st === '반려' ? 'var(--bad)' : 'var(--muted)');
 
-const tblHtml = t => `${t.title ? `<div class="small bold mt">${esc(t.title)}</div>` : ''}<div class="tscroll"><table class="dtbl dt" style="margin-top:.35rem"><thead><tr>${t.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+const tblHtml = t => `${t.title ? `<div class="small bold mt">${esc(t.title)}</div>` : ''}<div class="tscroll"><table class="dtbl dt${t.head.length >= 5 ? ' cardy' : ''}" style="margin-top:.35rem"><thead><tr>${t.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
   <tbody>${t.rows.map(r => `<tr>${r.map((c, i) => `<td class="${i ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 
 /** d: 서버 문서(또는 미리보기용 초안). table·table2·table3 = { title?, head, rows } (예산 배분 · 구매 · 인건비 산정). opts.note 반려 사유 입력값, opts.preview 초안 여부, opts.editor 결재선 편집 HTML(결재 칸 바로 아래에 넣음) */
@@ -89,7 +81,7 @@ export function docHtml(d, opts = {}) {
 /** 결재 문서함 표 */
 export function inboxTable(list, sel) {
   if (!list.length) return '<div class="muted small">문서가 없습니다.</div>';
-  return `<div class="tscroll"><table class="dtbl"><thead><tr><th>문서번호</th><th>제목</th><th>기안자</th><th>상태</th><th>현재 결재자</th><th class="ib-act"></th></tr></thead><tbody>${list.map(d => {
+  return `<div class="tscroll"><table class="dtbl cardy ibox"><thead><tr><th>문서번호</th><th>제목</th><th>기안자</th><th>상태</th><th>현재 결재자</th><th class="ib-act"></th></tr></thead><tbody>${list.map(d => {
     const p = d.line.find(s => s.status === '대기');
     const btns = `<button class="btn" data-act="doc-open" data-id="${esc(d.id)}" aria-pressed="${sel === d.id}">${sel === d.id ? '닫기' : '열기'}</button>${d.pid ? ` <button class="btn" data-act="page" data-id="pjt" data-pid="${esc(d.pid)}">PJT 방</button>` : ''}`;
     return `<tr class="${sel === d.id ? 'sel' : ''}"><td class="nw">${esc(d.no)}</td><td class="ttl">${esc(d.title)}<div class="ib-in">${btns}</div></td><td class="nw">${esc(d.drafter_name)}</td>

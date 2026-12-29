@@ -10,7 +10,7 @@ import { S } from '../core/state.js';
 import { esc } from '../core/util.js';
 import { nowIso } from '../core/clock.js';
 import { addDays, dayOf, hm, md } from '../core/dates.js';
-import { kwon } from '../modal/approval-doc.js';
+import { won } from '../modal/approval-doc.js';
 import { DOTS } from './pjtDocs.js';
 import { canDo, topics } from './pjtGuide.js';
 
@@ -27,7 +27,6 @@ async function wait(ms) {
 }
 let seq = 0;
 function add(m) { m.id = 'pd' + (++seq); m.t = nowIso(); D.list.push(m); paint(); return m; }
-const won = n => Number(n || 0).toLocaleString('ko-KR') + '원';
 
 export const isOpen = () => D.open;
 export function openPicker() { D.run++; Object.assign(D, { open: true, id: null, list: [], typing: '', done: false }); }
@@ -155,8 +154,8 @@ const SCENES = {
       <div class="po-grid mt"><div><div class="small muted">예산 항목</div><div class="fld">${esc(c.mat.name)}</div></div>
         <div><div class="small muted">수량</div><div class="fld">${esc(f.qty)}</div></div><div><div class="small muted">단가(원)</div><div class="fld">${esc(f.price)}</div></div></div>
       <div class="po-sum"><div class="row" style="justify-content:space-between"><span class="small muted">발주 금액</span><b class="num">${amount() ? won(amount()) : '-'}</b></div>
-        <div class="row small" style="justify-content:space-between"><span class="muted">${esc(c.mat.name)} 사용 가능</span><span class="num">${kwon(c.mat.left)}</span></div>
-        <div class="row small" style="justify-content:space-between"><span class="muted">이 발주 후</span><b class="num" style="color:var(--ok)">${amount() ? kwon(c.mat.left - amount()) : '-'}</b></div></div>
+        <div class="row small" style="justify-content:space-between"><span class="muted">${esc(c.mat.name)} 사용 가능</span><span class="num">${won(c.mat.left)}</span></div>
+        <div class="row small" style="justify-content:space-between"><span class="muted">이 발주 후</span><b class="num" style="color:var(--ok)">${amount() ? won(c.mat.left - amount()) : '-'}</b></div></div>
       <div class="row mt" style="justify-content:flex-end">${f.state ? '<span class="chip ok">발주서를 올렸습니다</span>' : btn(f, 'ok', '확인 · 발주서 올리기', true)}</div></div>`;
     card('bot', form);
     for (const [k, v] of [['item', '개발 서버'], ['qty', '2'], ['price', '300만']]) {
@@ -175,7 +174,7 @@ const SCENES = {
     card('bot', doc);
     await beat(); sys(`PM(${c.pm})에게 승인 요청이 갔습니다`);
     await press(o, 'ap'); o.st = '승인완료'; paint();
-    sys(`발주 승인 · 개발 서버 600만원 → ${c.mat.name} 차감 (잔여 ${kwon(c.mat.left - 6_000_000)})`);
+    sys(`발주 승인 · 개발 서버 6,000,000원 → ${c.mat.name} 차감 (잔여 ${won(c.mat.left - 6_000_000)})`);
     await press(o, 'rc'); o.st = '입고완료'; paint();
     sys('입고 완료 · 개발 서버');
   },
@@ -223,7 +222,7 @@ const SCENES = {
   agent: async (d, c) => {
     await beat(); await me('@에이전트 예산 소진 현황 알려줘');
     await beat();
-    const rows = (d.budget || []).slice(0, 4).map(b => `<div class="small"><b>${esc(b.name)}</b><span class="muted"> · ${b.pct ?? 0}% (${kwon(b.spent || 0)} / ${kwon(b.alloc || 0)})</span></div>`).join('');
+    const rows = (d.budget || []).slice(0, 4).map(b => `<div class="small"><b>${esc(b.name)}</b><span class="muted"> · ${b.pct ?? 0}% (${won(b.spent || 0)} / ${won(b.alloc || 0)})</span></div>`).join('');
     card('ai', () => `<div class="card"><div class="card-k">에이전트 · ${esc(d.my_role || '열람')} 권한으로 조회 · 쓰기는 제안만</div><div class="bold">예산 소진 현황</div>${rows || '<div class="small muted">예산 항목 없음</div>'}</div>`);
     await beat(HOLD); await me(`@에이전트 로그 수집기 점검 할일 등록해줘 ~${c.due2}`);
     await beat();
@@ -238,7 +237,7 @@ const SCENES = {
   panel: async (d, c) => {
     await beat(); await me('(오른쪽 [정보] 버튼)');
     await beat();
-    const rows = (d.budget || []).slice(0, 4).map(b => `<div class="small row" style="justify-content:space-between"><span>${esc(b.name)}</span><span class="num">${b.pct ?? 0}% · 잔여 ${kwon(b.left || 0)}</span></div>`).join('');
+    const rows = (d.budget || []).slice(0, 4).map(b => `<div class="small row" style="justify-content:space-between"><span>${esc(b.name)}</span><span class="num">${b.pct ?? 0}% · 잔여 ${won(b.left || 0)}</span></div>`).join('');
     card('bot', () => `<div class="card"><div class="card-k">오른쪽 정보 패널</div><div class="bold small">승인 대기</div><div class="small muted">발주 · 제안 · 단계 전환이 여기 모입니다</div>
       <div class="bold small mt">예산(눈금 = 80%)</div>${rows}<div class="bold small mt">그 밖에</div><div class="small muted">구매 계획 · 구매/발주 현황 · 투입 인력(투입율·M/M) · 칸반 · 내 권한</div></div>`);
   },

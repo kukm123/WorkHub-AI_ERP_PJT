@@ -9,8 +9,16 @@ export const leaveName = l => (l.unit === 'hours' ? `${l.type} ${l.label || l.ho
   : `${l.type} ${l.half === 'am' || l.unit === 'am' ? '오전반차' : l.half === 'pm' || l.unit === 'pm' ? '오후반차' : '반차'}`);   // v4.98 unit(day|am|pm|hours)
 export const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
 /** PJT 표시 이름 '[구분] 프로젝트명'(v4.56, HTML 이스케이프 포함). 구분이 없는 예전 PJT 는 이름만 */
+/** v5.6d 좁은 화면 카드형 표(.dtbl.cardy): 칸마다 머리글 글자를 data-th 로 붙여, CSS 가 560px 이하에서 한 행을 '머리글 값' 줄로 세운다. */
+export function cardify(root = document) {
+  for (const t of root.querySelectorAll('table.dtbl.cardy')) {
+    const head = [...(t.tHead?.rows[0]?.cells || [])].map(c => c.textContent.trim());
+    for (const r of t.tBodies[0]?.rows || []) [...r.cells].forEach((c, i) => { if (!c.hasAttribute('data-th')) c.setAttribute('data-th', head[i] || ''); });
+  }
+}
 /** v5.6b 가로로 넘치는 표 상자(.tscroll) 아래에 '옆으로 밀어 보기' 안내를 붙이고, 끝까지 밀면 숨긴다. 화면을 그릴 때마다 부른다. */
 export function markScroll(root = document) {
+  cardify(root);
   for (const w of root.querySelectorAll('.tscroll')) {
     const over = w.scrollWidth > w.clientWidth + 2;
     let h = w.nextElementSibling;

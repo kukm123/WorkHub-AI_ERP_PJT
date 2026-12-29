@@ -5,7 +5,7 @@
  */
 import { esc, skel } from '../core/util.js';
 import { get } from '../core/api.js';
-import { kwon } from '../modal/approval-doc.js';
+import { won } from '../modal/approval-doc.js';
 import * as att from './dashAtt.js';
 import { mlist } from './dashSales.js';
 import * as salesUi from './dashSales.js';
@@ -52,7 +52,7 @@ function sales(s) {
 
 function pjt(p) {
   return `<section class="pane dash-card"><div class="row" style="justify-content:space-between"><h2>PJT</h2><button class="btn tiny" data-act="page" data-id="pjt">PJT수행으로</button></div>
-    <div class="kpis">${tile('진행 중', p.open + '건')}${tile('완료', p.closed + '건')}${tile('결재 중 문서', p.approvals + '건', '', p.approvals ? 'warn' : '')}${tile('진행 PJT 예산 소진', p.alloc ? Math.round(p.spent / p.alloc * 100) + '%' : '-', `${kwon(p.spent)} / ${kwon(p.alloc)}`)}</div>
+    <div class="kpis">${tile('진행 중', p.open + '건')}${tile('완료', p.closed + '건')}${tile('결재 중 문서', p.approvals + '건', '', p.approvals ? 'warn' : '')}${tile('진행 PJT 예산 소진', p.alloc ? Math.round(p.spent / p.alloc * 100) + '%' : '-', `${won(p.spent)} / ${won(p.alloc)}`)}</div>
     ${att.phone() ? mlist(p.rows.map(r => [`${esc(r.code)} · ${esc(r.client)}`, `<b>${esc(r.name)}</b> ${r.closed ? '<span class="chip ok">완료</span>' : `<span class="small muted">${esc(r.phase)}</span>`}${r.pending ? ` <span class="chip warn">승인 대기 ${r.pending}</span>` : ''}`,
       `${bar(r.pct, 100, r.pct >= 100 ? 'bad' : r.hot ? 'warn' : '')}예산 소진 ${r.pct}%${r.hot ? ' · 80% 초과 항목' : ''}`, `<button class="btn tiny" data-act="page" data-id="pjt" data-pid="${esc(r.id)}">열기</button>`])) : `<div style="overflow-x:auto" class="mt"><table class="dtbl"><thead><tr><th>프로젝트</th><th>단계·진척</th><th>예산 소진</th><th>승인 대기</th><th></th></tr></thead><tbody>
     ${p.rows.map(r => `<tr><td><b>${esc(r.name)}</b><div class="small muted">${esc(r.code)} · ${esc(r.client)}</div></td>
