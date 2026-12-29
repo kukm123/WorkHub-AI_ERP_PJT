@@ -9,6 +9,19 @@ export const leaveName = l => (l.unit === 'hours' ? `${l.type} ${l.label || l.ho
   : `${l.type} ${l.half === 'am' || l.unit === 'am' ? '오전반차' : l.half === 'pm' || l.unit === 'pm' ? '오후반차' : '반차'}`);   // v4.98 unit(day|am|pm|hours)
 export const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
 /** PJT 표시 이름 '[구분] 프로젝트명'(v4.56, HTML 이스케이프 포함). 구분이 없는 예전 PJT 는 이름만 */
+/** v5.6b 가로로 넘치는 표 상자(.tscroll) 아래에 '옆으로 밀어 보기' 안내를 붙이고, 끝까지 밀면 숨긴다. 화면을 그릴 때마다 부른다. */
+export function markScroll(root = document) {
+  for (const w of root.querySelectorAll('.tscroll')) {
+    const over = w.scrollWidth > w.clientWidth + 2;
+    let h = w.nextElementSibling;
+    if (!h?.classList.contains('tscroll-hint')) { h = null; }
+    if (!over) { h?.remove(); w.classList.remove('more'); continue; }
+    w.classList.add('more');
+    if (!h) { h = document.createElement('div'); h.className = 'tscroll-hint'; h.setAttribute('aria-hidden', 'true'); h.textContent = '옆으로 밀면 오른쪽 열이 더 있습니다 →'; w.after(h); }
+    const end = () => { const at = w.scrollLeft + w.clientWidth >= w.scrollWidth - 2; h.classList.toggle('end', at); w.classList.toggle('more', !at); };
+    w.onscroll = end; end();
+  }
+}
 export const pjtTitle = p => (p?.kind ? `<span class="pk-tag">[${esc(p.kind)}]</span> ` : '') + esc(p?.name);
 export const chip = (text, kind = '') => `<span class="chip ${kind}">${esc(text)}</span>`;
 export const $ = (sel, root = document) => root.querySelector(sel);

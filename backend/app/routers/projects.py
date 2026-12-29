@@ -102,6 +102,11 @@ def get_project(pid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
     return svc.detail(ctx, pid, user)
 
 
+@router.get("/projects/{pid}/messages")
+def older(pid: str, before: str, before_id: str = "", limit: int = 400, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return svc.older_msgs(ctx, pid, user, before, before_id, limit)
+
+
 @router.post("/projects/{pid}/messages")
 def send(pid: str, b: MsgIn, ctx=Depends(get_ctx), user=Depends(active_user)):
     with ctx.repo.atomic():

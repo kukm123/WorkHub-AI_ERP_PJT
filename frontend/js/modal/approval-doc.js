@@ -89,11 +89,12 @@ export function docHtml(d, opts = {}) {
 /** 결재 문서함 표 */
 export function inboxTable(list, sel) {
   if (!list.length) return '<div class="muted small">문서가 없습니다.</div>';
-  return `<div class="tscroll"><table class="dtbl"><thead><tr><th>문서번호</th><th>제목</th><th>기안자</th><th>상태</th><th>현재 결재자</th><th></th></tr></thead><tbody>${list.map(d => {
+  return `<div class="tscroll"><table class="dtbl"><thead><tr><th>문서번호</th><th>제목</th><th>기안자</th><th>상태</th><th>현재 결재자</th><th class="ib-act"></th></tr></thead><tbody>${list.map(d => {
     const p = d.line.find(s => s.status === '대기');
-    return `<tr class="${sel === d.id ? 'sel' : ''}"><td class="nw">${esc(d.no)}</td><td class="ttl">${esc(d.title)}</td><td class="nw">${esc(d.drafter_name)}</td>
+    const btns = `<button class="btn" data-act="doc-open" data-id="${esc(d.id)}" aria-pressed="${sel === d.id}">${sel === d.id ? '닫기' : '열기'}</button>${d.pid ? ` <button class="btn" data-act="page" data-id="pjt" data-pid="${esc(d.pid)}">PJT 방</button>` : ''}`;
+    return `<tr class="${sel === d.id ? 'sel' : ''}"><td class="nw">${esc(d.no)}</td><td class="ttl">${esc(d.title)}<div class="ib-in">${btns}</div></td><td class="nw">${esc(d.drafter_name)}</td>
       <td><span class="chip ${docTone(d.status)}">${esc(d.status)}</span></td><td class="nw">${d.status === '결재 중' && p ? `${esc(p.name)}(${esc(p.role)})` : '-'}</td>
-      <td class="nw"><button class="btn" data-act="doc-open" data-id="${esc(d.id)}" aria-pressed="${sel === d.id}">${sel === d.id ? '닫기' : '열기'}</button>${d.pid ? ` <button class="btn" data-act="page" data-id="pjt" data-pid="${esc(d.pid)}">PJT 방</button>` : ''}</td></tr>`;
+      <td class="nw ib-act">${btns}</td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
 

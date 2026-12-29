@@ -18,12 +18,19 @@ import * as po from './pjtOrder.js';
 
 export const fill = true;
 const ST = { todo: '할일', doing: '진행중', done: '완료' };
+const MSG_MAX = 2000;       // 서버 send 와 같은 한도
 const LVN = { none: '차단', read: '읽기', propose: '제안', approve: '승인' };
 const LV = { none: 0, read: 1, propose: 2, approve: 3 };
 const docs = makeDocs({ files: '/pjt-files', upload: pid => `/projects/${pid}/files`, get notice() { return d?.doc_notice || ''; }, label: '증빙 문서' });
 let list = [], d = null, th = 'main', draft = '', drawer = null, showPerm = false, sig = '', timer = null, goThread = null;
+// v5.6b 대화 스크롤: 아래쪽에 있을 때만 새 글을 따라 내려가고, 이전 글을 보는 중이면 보던 자리를 지킨다(새 글은 [새 글 n개 ↓]로 알림)
+let chat = { key: '', bottom: true, top: 0, fromBottom: 0, seen: 0, anchor: '' };
+// v5.6b 최근 400개보다 앞선 대화: [이전 대화 더 보기]로 받아 앞에 붙인다(이 방에 있는 동안 유지)
+let older = [], olderPid = '', olderMore = false;
+const allMsgs = () => (d && olderPid === d.project.id ? [...older, ...d.msgs] : d?.msgs || []);
+const olderLeft = () => (d ? (olderPid === d.project.id ? (olderMore ? Math.max(1, d.msgs_older - older.length) : 0) : d.msgs_older || 0) : 0);
 
-export function reset() { list = []; d = null; th = 'main'; draft = ''; drawer = null; showPerm = false; msOpen = false; pd.close(); S.pjtId = null; docs.reset(); }
+export function reset() { list = []; d = null; th = 'main'; draft = ''; older = []; olderPid = ''; olderMore = false; chat = { key: '', bottom: true, top: 0, fromBottom: 0, seen: 0, anchor: '' }; drawer = null; showPerm = false; msOpen = false; pd.close(); S.pjtId = null; docs.reset(); }
 
 const signature = x => x ? `${(x.files || []).map(f => f.status).join()}:${x.project.metric?.value ?? ''}:${x.purchases?.rows.map(r => r.status).join()}:${x.msgs.length}:${x.msgs.at(-1)?.id}:${x.tasks.map(t => t.status + t.asg).join()}:${x.orders.map(o => o.status).join()}:${x.gates.map(g => g.status).join()}:${x.proposals.map(p => p.status).join()}` : '';
 
@@ -62,7 +69,7 @@ const hue = uid => { let h = 0; for (const c of String(uid)) h = (h * 31 + c.cha
 const SEEN_K = pid => `wh_pjt_seen2_${S.user?.id}_${pid}`;
 function seenMap() { try { return JSON.parse(localStorage.getItem(SEEN_K(d.project.id)) || 'null'); } catch { return null; } }
 function saveSeen(m) { try { localStorage.setItem(SEEN_K(d.project.id), JSON.stringify(m)); } catch { /* 저장 못 해도 표시만 빠짐 */ } }
-const inTh = id => d.msgs.filter(m => m.th === id);
+const inTh = id => allMsgs().filter(m => m.th === id);
 const lastOf = id => { const l = inTh(id).at(-1); return l ? { id: l.id, t: l.t } : { id: '', t: '' }; };
 function markSeen() {
   if (!d) return;
@@ -189,8 +196,9 @@ const cardKey = c => c.type === 'agent' ? (c.prop ? `prop:${c.prop}` : '') : `${
 let MS = new Map(), CARDS = new Map();       // 카드키 → 마일스톤 목록, 카드키 → 스레드
 function indexMs() {
   MS = new Map(); CARDS = new Map();
-  for (const m of d.msgs) if (m.kind === 'card') { const k = cardKey(m.card); if (k) CARDS.set(k, m.th); }
-  for (const m of d.msgs) if (m.kind === 'system' && m.ref && CARDS.has(refKey(m.ref))) { const k = refKey(m.ref); MS.set(k, [...(MS.get(k) || []), m]); }
+  const ms = allMsgs();
+  for (const m of ms) if (m.kind === 'card') { const k = cardKey(m.card); if (k) CARDS.set(k, m.th); }
+  for (const m of ms) if (m.kind === 'system' && m.ref && CARDS.has(refKey(m.ref))) { const k = refKey(m.ref); MS.set(k, [...(MS.get(k) || []), m]); }
 }
 const when = t => `${hm(t)}${t && t.slice(0, 10) !== nowIso().slice(0, 10) ? ' ' + mdd(t) : ''}`;
 function msList(list) {
@@ -210,7 +218,7 @@ function msCat(m) {
 let msOpen = false, msF = '';
 function msModal() {
   if (!msOpen || !d) return '';
-  const all = d.msgs.filter(m => m.kind === 'system').slice().reverse();
+  const all = allMsgs().filter(m => m.kind === 'system').slice().reverse();
   const list = msF ? all.filter(m => msCat(m) === msF) : all;
   const thn = id => d.project.threads.find(t => t.id === id)?.name || '전체';
   const cnt = k => k ? all.filter(m => msCat(m) === k).length : all.length;
@@ -225,7 +233,7 @@ function msModal() {
   }).join('');
   return `<div class="sheet-back" data-act="pjt-ms" aria-hidden="true"></div>
   <div class="demo-view" role="dialog" aria-modal="true" aria-label="마일스톤 기록">
-    <div class="sheet-head"><span class="avatar" style="background:#2f4156" aria-hidden="true">봇</span><div class="grow" style="min-width:0"><div class="bold trunc">마일스톤 기록</div><div class="small muted trunc">${esc(d.project.code)} · 승인·전환·처리 결과 ${all.length}건(최근 대화 범위)</div></div>
+    <div class="sheet-head"><span class="avatar" style="background:#2f4156" aria-hidden="true">봇</span><div class="grow" style="min-width:0"><div class="bold trunc">마일스톤 기록</div><div class="small muted trunc">${esc(d.project.code)} · 승인·전환·처리 결과 ${all.length}건(${olderLeft() ? '불러온 대화 범위 · 대화창 맨 위 [이전 대화 더 보기]로 더 볼 수 있음' : '전체 대화'})</div></div>
       <button class="btn" data-act="pjt-ms" data-esc="1" aria-label="마일스톤 닫기">✕</button></div>
     <div class="chips" style="padding:.5rem .7rem;border-bottom:1px solid var(--line);flex:none">${MS_CAT.filter(([k]) => !k || cnt(k)).map(([k, n]) => `<button class="chipbtn ${msF === k ? 'on' : ''}" data-act="pjt-ms-f" data-id="${k}">${n} ${cnt(k)}</button>`).join('')}</div>
     <div class="demo-log" style="padding:.4rem .7rem"><ol class="ms-log">${rows || '<li class="small muted center" style="padding:2rem">기록이 없습니다.</li>'}</ol></div></div>`;
@@ -296,7 +304,7 @@ function right() {
     + `<div class="small num">총 ${mmText(d.mm)} M/M · 인건비 산정 <b>${won(d.labor.plan)}</b> / 배정 ${won(d.labor.alloc)} ${d.labor.over ? '<span class="chip bad">배정 초과</span>' : ''}</div>
     <div class="small muted">인건비 = 기준 월 투입금(설정 > PJT 인건비 기준) × 투입율 × 개월</div>`);
   h += sec('칸반', `<div class="kanban">${['todo', 'doing', 'done'].map(k => `<div><div class="small bold muted">${ST[k]} ${d.tasks.filter(t => t.status === k).length}</div>${d.tasks.filter(t => t.status === k).map(t => `<div class="kb">${esc(t.title)}<div class="muted">${esc(t.asg ? nm(t.asg) : '미지정')}${t.due ? ' · ' + mdd(t.due) : ''}</div></div>`).join('')}</div>`).join('')}</div>`);
-  const grid = showPerm ? `<div class="tscroll" style="margin-top:.5rem"><table class="dtbl"><thead><tr><th>권한 그룹</th>${Object.values(d.servers).map(s => `<th>${esc(s)}</th>`).join('')}</tr></thead><tbody>${Object.entries(d.perms).map(([role, row]) => `<tr><th>${esc(role)}</th>${Object.keys(d.servers).map(s => `<td>${d.my_role === 'PM' && role !== 'PM' && !d.readonly
+  const grid = showPerm ? `<div class="tscroll" style="margin-top:.5rem"><table class="dtbl perm-t"><thead><tr><th>권한 그룹</th>${Object.values(d.servers).map(s => `<th>${esc(s).replace('·', '·<wbr>')}</th>`).join('')}</tr></thead><tbody>${Object.entries(d.perms).map(([role, row]) => `<tr><th>${esc(role)}</th>${Object.keys(d.servers).map(s => `<td>${d.my_role === 'PM' && role !== 'PM' && !d.readonly
     ? `<select class="sel" data-perm="${esc(role)}|${s}" aria-label="${esc(role)} ${esc(d.servers[s])} 권한">${Object.entries(LVN).map(([k, n]) => `<option value="${k}" ${row[s] === k ? 'selected' : ''}>${n}</option>`).join('')}</select>` : LVN[row[s]]}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="small muted">역할이 PM·PL 이면 그 그룹, 역할에 '구매'가 들어가면 구매, 그 외는 구성원 그룹입니다. PM만 바꿀 수 있고, 변경은 감사 로그에 남습니다.</div>` : '';
   h += sec('내 권한 · 에이전트', Object.entries(d.servers).map(([s, n]) => `<div class="row small" style="justify-content:space-between"><span>${esc(n)}</span><span class="chip ${lv(s) >= 2 ? 'ok' : lv(s) === 1 ? '' : 'bad'}">${LVN[d.perm_codes[s]]}</span></div>`).join('')
     + `<div class="small muted mt">@에이전트는 읽기·제안만 합니다. 제안은 PM이 승인해야 등록됩니다.</div><button class="btn mt" data-act="pjt-perm" aria-expanded="${showPerm}">${showPerm ? '권한표 접기' : '권한 그룹표'}</button>${grid}`);
@@ -317,7 +325,10 @@ export function html() {
   }
   markSeen();                     // 지금 보고 있는 스레드는 읽은 것으로
   indexMs();
-  const p = d.project, msgs = d.msgs.filter(m => m.th === th);
+  const p = d.project, msgs = allMsgs().filter(m => m.th === th);
+  const key = `${p.id}|${th}`, fresh = chat.key === key && !chat.bottom ? Math.max(0, msgs.length - chat.seen) : 0;
+  const more = olderLeft() ? `<div class="row" style="justify-content:center;padding:.5rem"><button class="btn tiny" data-act="pjt-older">이전 대화 더 보기 · 앞선 글 ${olderLeft().toLocaleString('ko-KR')}개</button></div>` : '';
+  const newBtn = fresh ? `<button class="btn btn-p tiny chat-new" data-act="pjt-chat-bottom" aria-label="새 글 ${fresh}개, 맨 아래로">새 글 ${fresh}개 ↓</button>` : '';
   const thName = p.threads.find(t => t.id === th)?.name || '전체';
   const pp = pop();
   const foot = !d.can_chat
@@ -338,7 +349,7 @@ export function html() {
         <button class="btn" data-act="pjt-guide" aria-haspopup="dialog" title="이 방에서 할 수 있는 일을 시연으로 보기(나에게만 보임)">사용 방법</button>
         <button class="btn m-mid" data-act="pjt-drawer" data-side="right">정보</button></header>
       ${threadBar()}${docs.mdSheet()}${docs.dropHint()}
-      <div id="pjt-chat" class="m-chat" role="log" aria-live="polite">${msgs.map(rowHtml).join('') || '<div class="center muted small" style="padding:2rem">아직 메시지가 없습니다.</div>'}</div>
+      <div id="pjt-chat" class="m-chat" role="log" aria-live="polite">${more}${msgs.map(rowHtml).join('') || '<div class="center muted small" style="padding:2rem">아직 메시지가 없습니다.</div>'}${newBtn}</div>
       ${foot}
     </section>${right()}</div>${pd.modalHtml(d)}${msModal()}`;
 }
@@ -365,7 +376,21 @@ export function afterRender() {
     if (focus) setTimeout(() => document.getElementById('fd-title')?.focus(), 30);
   });
   const c = document.getElementById('pjt-chat');
-  if (c) c.scrollTop = c.scrollHeight;
+  if (c && d) {
+    const key = `${d.project.id}|${th}`, n = allMsgs().filter(m => m.th === th).length;
+    if (chat.key !== key) chat = { key, bottom: true, top: 0, fromBottom: 0, seen: n, anchor: '' };
+    if (chat.anchor === 'older') c.scrollTop = c.scrollHeight - chat.fromBottom;     // 앞에 붙인 글만큼 밀어 보던 글을 그대로
+    else if (chat.bottom) c.scrollTop = c.scrollHeight;
+    else c.scrollTop = chat.top;
+    chat.anchor = '';
+    if (chat.bottom) chat.seen = n;
+    c.onscroll = () => {
+      const was = chat.bottom;
+      chat.top = c.scrollTop; chat.fromBottom = c.scrollHeight - c.scrollTop;
+      chat.bottom = c.scrollHeight - c.scrollTop - c.clientHeight < 48;
+      if (chat.bottom) { chat.seen = allMsgs().filter(m => m.th === th).length; if (!was) document.querySelector('#pjt-chat .chat-new')?.remove(); }
+    };
+  }
   const i = document.getElementById('pjt-inp');
   if (i) { i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 120) + 'px'; }
 }
@@ -379,10 +404,23 @@ export async function act(a, el) {
     if (r === 'render') setTimeout(() => document.getElementById('fd-title')?.focus(), 30);
     return false;
   }
-  if (a === 'pjt-open') { S.pjtId = el.dataset.id; th = 'main'; drawer = null; return true; }
+  if (a === 'pjt-open') { S.pjtId = el.dataset.id; th = 'main'; drawer = null; if (el.dataset.id !== olderPid) { older = []; olderPid = ''; olderMore = false; } return true; }
   if (a === 'pjt-th') { th = el.dataset.id; drawer = null; return false; }
   if (a === 'pjt-drawer') { drawer = el.dataset.side || null; return false; }
   if (a === 'pjt-perm') { showPerm = !showPerm; return false; }
+  if (a === 'pjt-chat-bottom') { chat.bottom = true; return false; }
+  if (a === 'pjt-older') {
+    const first = allMsgs()[0];
+    if (!first) return false;
+    const r = await get(`/projects/${encodeURIComponent(pid)}/messages?before=${encodeURIComponent(first.t)}&before_id=${encodeURIComponent(first.id)}`);
+    if (olderPid !== pid) { older = []; olderPid = pid; }
+    older = [...r.msgs, ...older]; olderMore = r.more;
+    chat.seen += r.msgs.filter(m => m.th === th).length;          // 앞에 붙인 글은 새 글이 아니다
+    const c = document.getElementById('pjt-chat');
+    if (c) { chat.fromBottom = c.scrollHeight - c.scrollTop; chat.anchor = 'older'; chat.bottom = false; chat.top = c.scrollTop; }
+    if (!r.msgs.length) toast('더 앞선 대화가 없습니다.');
+    return false;
+  }
   if (a === 'pjt-ms') { msOpen = !msOpen; msF = ''; return false; }
   if (a === 'pjt-ms-f') { msF = el.dataset.id; return false; }
   if (a === 'pjt-ms-go') {                     // 그 카드가 있는 스레드로 가서 카드에 맞춘다
@@ -417,11 +455,19 @@ export async function act(a, el) {
   if (a === 'pjt-send') {
     const t = draft.trim();
     if (!t) return false;
-    draft = '';
-    if (['/도움말', '/', '/?', '/help'].includes(t)) { pd.openPicker(); return false; }   // 설명서는 방에 올리지 않고 나에게만 연다(시연 모달)
-    if (t === '/발주' || t.startsWith('/발주 ')) { openOrder(t.slice(3).replace(/[\d,]+(만|억)?원?/g, '').replace(/[\/]+/g, ' ').trim()); return false; }   // 직접 친 /발주 도 양식으로(품목 글자만 채움)
+    if (['/도움말', '/', '/?', '/help'].includes(t)) { draft = ''; pd.openPicker(); return false; }   // 설명서는 방에 올리지 않고 나에게만 연다(시연 모달)
+    if (t === '/발주' || t.startsWith('/발주 ')) { draft = ''; openOrder(t.slice(3).replace(/[\d,]+(만|억)?원?/g, '').replace(/[\/]+/g, ' ').trim()); return false; }   // 직접 친 /발주 도 양식으로(품목 글자만 채움)
+    if (t.length > MSG_MAX) { toast(`메시지는 ${MSG_MAX.toLocaleString('ko-KR')}자까지 보낼 수 있습니다(지금 ${t.length.toLocaleString('ko-KR')}자). 쓴 글은 입력창에 그대로 두었습니다.`); return false; }
+    // v5.6b 서버가 받은 뒤에만 입력창을 비운다. 실패하면 글은 그대로 남고 이유는 화면 공통 오류 안내로 뜬다
+    try {
+      await post(`/projects/${pid}/messages`, { th, text: t });
+    } catch (e) {
+      if (e && e.message && !/입력창/.test(e.message)) e.message += ' · 쓴 글은 입력창에 그대로 두었습니다.';
+      throw e;
+    }
     if (t.startsWith('/스레드 ')) goThread = t.slice(5).trim().slice(0, 30);
-    await post(`/projects/${pid}/messages`, { th, text: t });
+    draft = '';
+    chat.bottom = true;
   } else if (a === 'pjt-task') await patch(`/tasks/${el.dataset.id}`, { status: el.dataset.to });
   else if (a === 'pjt-ord') {
     await post(`/orders/${el.dataset.id}/${el.dataset.do}`);

@@ -10,6 +10,7 @@ import { finishRedirect, loadConfig, restoreSession } from './core/auth.js';
 import { checkVersion, watchVersion } from './core/pwa.js';
 import { ensureLocation } from './core/locGate.js';
 import { S, isAdmin, canTax } from './core/state.js';
+import { markScroll } from './core/util.js';
 import { toast } from './core/toast.js';
 import { confirmDialog } from './core/dialog.js';
 import { esc, skel, spinner } from './core/util.js';
@@ -91,6 +92,7 @@ function render() {
     : pageModule().html();
   el.scrollTop = top;
   if (!loadError) mod.afterRender?.();
+  try { markScroll(el); } catch { /* 표 안내는 보조 */ }
   document.title = titleOf() + ' · 워크 허브';
   if (focusId) {
     const f = document.getElementById(focusId);
@@ -222,6 +224,8 @@ globalThis.addEventListener('wh:slow', e => {
   el.classList.toggle('on', !!e.detail);
 });
 globalThis.addEventListener('wh:render', () => render());
+let rsz = 0;
+globalThis.addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { try { markScroll(document.getElementById('page')); } catch { /* 보조 */ } }, 150); });   // v5.6b 화면 회전·창 크기 변경 때 표 스크롤 안내 다시
 globalThis.addEventListener('wh:busy', e => setBusy(!!e.detail));                 // my AI 뒤에서 도는 처리: 진행 막대만(화면은 막지 않음)
 globalThis.addEventListener('wh:error', async e => { handleError(e.detail); if (e.detail?.status === 401) await reload(); else render(); });      // 오래 걸리는 동작 중간에 화면 갱신(예: my AI 생각 중 표시)
 

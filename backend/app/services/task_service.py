@@ -33,6 +33,9 @@ def from_message(ctx, mid, user) -> dict:
     m = ctx.repo.get("pjt_msgs", mid)
     if not m or m.get("kind") != "text":
         raise not_found("메시지를 찾을 수 없습니다.")
+    text = (m.get("text") or "").strip()
+    if m.get("who") in ("bot", "ai", "sys", "system") or text.startswith(("/", "@")):    # v5.6b 화면 버튼과 같은 기준
+        raise bad_request("명령문·@에이전트 호출과 봇·에이전트 안내는 할일로 만들 수 없습니다. 사람이 쓴 일반 말풍선만 할일로 등록합니다.")
     if any(t.get("from_msg") == mid for t in ctx.repo.find("tasks", where={"pid": m["pid"]})):
         raise bad_request("이미 할일로 등록된 메시지입니다.")
     return create(ctx, m["pid"], user, {"title": m["text"][:80], "th": m["th"], "from_msg": mid})

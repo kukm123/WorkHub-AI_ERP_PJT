@@ -533,7 +533,20 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 @media(max-width:560px){.pur-row{grid-template-columns:1fr 1fr}.ppl-row{flex-wrap:wrap}.ppl-row>label{flex:1 1 calc(100% - 2rem)}.ppl-row>label .muted{white-space:nowrap}}
 /* v5.6 PJT 수행 오른쪽 패널: 단어 중간 줄바꿈 금지, 권한표는 패널 안에서 가로 스크롤 */
 .m-right{word-break:keep-all}.m-right .sec{min-width:0}
-.m-right .tscroll .dtbl td,.m-right .tscroll .dtbl th{white-space:nowrap}
+/* v5.6b 권한표: 20rem 패널 안에 다섯 열이 처음부터 보이게 머리글을 · 에서 줄바꿈, 칸·선택 상자를 작게 */
+.dtbl.perm-t{font-size:.6875rem;width:100%;table-layout:auto}
+.dtbl.perm-t th,.dtbl.perm-t td{padding:.2rem .25rem;white-space:normal;word-break:keep-all;text-align:center}
+.dtbl.perm-t tbody th{text-align:left}
+.dtbl.perm-t .sel{font-size:.6875rem;padding:.15rem .1rem;min-width:0;width:100%;-webkit-appearance:none;appearance:none;background-image:none;text-align:center;text-align-last:center;cursor:pointer;border-style:dashed}
+/* v5.6b 결재 문서함: 좁은 화면은 [열기]·[PJT 방]을 제목 아래에 */
+.ib-in{display:none}
+@media(max-width:560px){.ib-in{display:flex;gap:.3rem;margin-top:.3rem}.dtbl th.ib-act,.dtbl td.ib-act{display:none}}
+/* v5.6b 가로 스크롤 안내: 오른쪽 끝 그림자 + 표 아래 한 줄(끝까지 밀면 숨김) */
+.tscroll.more{box-shadow:inset -14px 0 10px -10px rgba(0,0,0,.28)}
+.tscroll-hint{font-size:.6875rem;color:var(--muted);text-align:right;margin-top:.15rem}
+.tscroll-hint.end{visibility:hidden}
+/* v5.6b 대화창 새 글 알림(이전 글을 보는 중) */
+.chat-new{position:sticky;bottom:.6rem;display:block;margin:.3rem auto 0;z-index:2;box-shadow:0 2px 8px rgba(0,0,0,.2)}
 .cost-box{border:1px solid var(--line);border-radius:.5rem;padding:.45rem .6rem;margin:.4rem 0;background:var(--sunken)}
 .pur-item{padding:.35rem 0;border-bottom:1px dashed var(--line)}
 .pur-item:last-of-type{border-bottom:0}

@@ -276,7 +276,8 @@ def detail(ctx, pid, user) -> dict:
     me = acting_role(p, user)
     tasks = ctx.repo.find("tasks", where={"pid": pid}, order_by="t")
     orders = ctx.repo.find("orders", where={"pid": pid}, order_by="t")
-    msgs = ctx.repo.find("pjt_msgs", where={"pid": pid}, order_by="t")[-MSG_LIMIT:]
+    every = ctx.repo.find("pjt_msgs", where={"pid": pid}, order_by="t")
+    msgs = every[-MSG_LIMIT:]
     docs = [d for d in ctx.repo.find("approvals") if d.get("pid") == pid or d["id"] == p.get("doc_id")]
     perms, g = normalize(p.get("perms")), group_of(me)
     return {
@@ -290,11 +291,25 @@ def detail(ctx, pid, user) -> dict:
         "roster": roster, "mm": mm, "labor": labor_summary(ctx, p, roster, rows), "tasks": tasks, "orders": orders,
         "gates": ctx.repo.find("gates", where={"pid": pid}, order_by="t"),
         "proposals": ctx.repo.find("proposals", where={"pid": pid}, order_by="t"),
-        "msgs": msgs, "names": names(ctx), "help": HELP,
+        "msgs": msgs, "msgs_older": max(0, len(every) - MSG_LIMIT), "names": names(ctx), "help": HELP,
         "files": [{k: f.get(k) for k in ("id", "th", "title", "name", "ext", "size", "by", "t", "status", "ai", "summary", "note", "md_chars", "truncated", "tries", "fail")}
                   for f in _docs_healed(ctx, pid)], "doc_notice": DOC_NOTICE,
         "docs": [{"id": d["id"], "no": d["no"], "kind": d["kind"], "title": d["title"], "status": d["status"]} for d in docs],
     }
+
+
+def older_msgs(ctx, pid, user, before: str, before_id: str = "", limit: int = MSG_LIMIT) -> dict:
+    """v5.6b 최근 MSG_LIMIT 개보다 앞선 대화: before(시각)·before_id 보다 앞선 글을 최근 쪽부터 limit 개. more = 그보다 더 앞선 글이 있는지."""
+    guard_view(ctx, pid, user)
+    limit = max(1, min(int(limit or MSG_LIMIT), MSG_LIMIT))
+    every = ctx.repo.find("pjt_msgs", where={"pid": pid}, order_by="t")
+    cut = len(every)
+    for i, m in enumerate(every):
+        if m["t"] > before or (m["t"] == before and (not before_id or m["id"] == before_id)):
+            cut = i
+            break
+    head = every[:cut]
+    return {"msgs": head[-limit:], "more": len(head) > limit}
 
 
 # ---------- 스레드·메시지 ----------

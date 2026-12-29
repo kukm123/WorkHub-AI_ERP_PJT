@@ -103,6 +103,12 @@ ok(tb && tb.name && tb.rank && tb.cost && tb.costTxt === '2,500,000원' && tb.th
 const ib = await ev(`(()=>{const td=document.querySelector('.dtbl td.ttl'); if(!td) return null; const b=td.closest('tr').querySelector('[data-act="doc-open"]'); const wrap=td.closest('.tscroll');
   return {w: td.getBoundingClientRect().width, lines: Math.round(td.getBoundingClientRect().height / parseFloat(getComputedStyle(td).lineHeight || 18)), btn: b.scrollWidth <= b.clientWidth + 1, wrapIn: wrap.getBoundingClientRect().right <= innerWidth + 1, scroll: wrap.scrollWidth >= wrap.clientWidth};})()`);
 ok(ib && ib.w >= 170 && ib.btn && ib.wrapIn, `375px 결재 문서함: 제목 칸 최소 폭(글자 단위 세로 줄 없음), [열기] 다 보임 (${JSON.stringify(ib)})`);
+const ib2 = await ev(`(()=>{const b=document.querySelector('.dtbl td.ttl .ib-in [data-act="doc-open"]'); if(!b) return null; const r=b.getBoundingClientRect(), w=b.closest('.tscroll').getBoundingClientRect(); return {shown: r.width > 0, inView: r.right <= w.right + 1 && r.left >= w.left - 1, colHidden: getComputedStyle(document.querySelector('.dtbl td.ib-act')).display === 'none'};})()`);
+ok(ib2 && ib2.shown && ib2.inView && ib2.colHidden, `375px 결재 문서함: [열기]가 제목 아래에 처음부터 보임(가로로 밀지 않아도) (${JSON.stringify(ib2)})`);
+const hint = await ev(`(()=>{const t=[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')).pop(); const w=t.parentElement, h=w.nextElementSibling; return {more: w.classList.contains('more'), hint: !!h && h.classList.contains('tscroll-hint') && getComputedStyle(h).visibility !== 'hidden', txt: h?.textContent};})()`);
+ok(hint.more && hint.hint, `375px 인건비 산정 표: 오른쪽에 열이 더 있다는 그림자·안내 (${JSON.stringify(hint)})`);
+await ev(`(()=>{const t=[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')).pop(); const w=t.parentElement; w.scrollLeft = w.scrollWidth; w.dispatchEvent(new Event('scroll'));})()`);
+ok(await ev(`[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')).pop().parentElement.nextElementSibling.classList.contains('end')`), '끝까지 밀면 안내 숨김');
 await ev(`[...document.querySelectorAll('.dtbl.dt')].filter(x=>x.innerText.includes('기준 월 투입금')).pop()?.scrollIntoView({block:'center'})`);
 await shot('reg-labor-375', 375);
 await ev(`document.querySelector('.dtbl td.ttl')?.scrollIntoView({block:'center'})`);
@@ -123,6 +129,48 @@ ok(await ev(`getComputedStyle(document.querySelector('.m-left .item.on .pk-tag')
 await clickIf('[data-act="pjt-perm"]');
 const pm = await ev(`(()=>{const w=document.querySelector('.m-right .tscroll'); if(!w) return null; const s=w.closest('.sec'); return {inPanel: w.getBoundingClientRect().right <= s.getBoundingClientRect().right + 1, scroll: w.scrollWidth >= w.clientWidth};})()`);
 ok(pm && pm.inPanel, `권한 그룹표: 패널 안에서 가로 스크롤 (${JSON.stringify(pm)})`);
+const pf = await ev(`(()=>{const w=document.querySelector('.m-right .tscroll'); const t=w.querySelector('table'); const last=t.rows[0].cells[t.rows[0].cells.length-1].getBoundingClientRect(); return {fit: t.scrollWidth <= w.clientWidth + 1, lastIn: last.right <= w.getBoundingClientRect().right + 1, head: t.rows[0].cells[t.rows[0].cells.length-1].textContent};})()`);
+ok(pf.fit && pf.lastIn && pf.head === '전자결재', `권한 그룹표: 오른쪽 '전자결재' 열까지 처음부터 패널 안에 보임 (${JSON.stringify(pf)})`);
+// ---------- 3b. 수행 창 대화: 전송 실패 시 글 유지 · 스크롤 유지 · 이전 대화 ----------
+const typeChat = async v => { await ev(`(()=>{const e=document.getElementById('pjt-inp'); e.focus(); e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true}));})()`); await sleep(200); };
+await ev(`(()=>{window.__of = window.fetch; window.fetch = (u, o) => (String(u).includes('/messages') && o && o.method === 'POST') ? Promise.resolve(new Response(JSON.stringify({error:{code:'x', message:'테스트용 전송 실패'}}), {status: 500, headers: {'content-type':'application/json'}})) : window.__of(u, o);})()`);
+await typeChat('보내다 실패할 글입니다');
+await click('[data-act="pjt-send"]');
+ok(await ev(`document.getElementById('pjt-inp').value`) === '보내다 실패할 글입니다' && (await toastT()).includes('입력창에 그대로'), `전송 실패: 쓴 글이 입력창에 남고 이유 안내 (${await toastT()})`);
+await ev(`window.fetch = window.__of`);
+await typeChat('가'.repeat(2001));
+await click('[data-act="pjt-send"]');
+ok((await ev(`document.getElementById('pjt-inp').value.length`)) === 2001 && (await toastT()).includes('2,000자'), '2000자 넘으면 보내지 않고 글 유지');
+await typeChat('');
+// 대화 쌓기(API 로 바로) → 위로 올려 보는 중 새 글이 와도 그 자리
+await ev(`(async()=>{const api = await import('/js/core/api.js'); for (let i = 0; i < 40; i++) await api.post('/projects/${pid}/messages', {th:'main', text:'쌓는 글 ' + i});})()`);
+await click(`[data-act="pjt-open"][data-id="${pid}"]`);
+await clickIf('[data-act="pd-close"]');
+const atBottom = () => ev(`(()=>{const c=document.getElementById('pjt-chat'); return c.scrollHeight - c.scrollTop - c.clientHeight < 48;})()`);
+ok(await atBottom(), '방을 열면 맨 아래');
+await ev(`(()=>{const c=document.getElementById('pjt-chat'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll'));})()`);
+await ev(`(async()=>{const api = await import('/js/core/api.js'); await api.post('/projects/${pid}/messages', {th:'main', text:'다른 사람이 쓴 새 글'});})()`);
+await sleep(9000);                                                  // 8초 새로고침
+const top = await ev(`document.getElementById('pjt-chat').scrollTop`);
+ok(top < 40 && await ev(`!!document.querySelector('#pjt-chat .chat-new')`) && (await text()).includes('새 글 1개'), `8초 새로고침: 위에서 보던 자리 유지, [새 글 1개 ↓] 알림 (scrollTop ${top})`);
+await click('[data-act="pjt-chat-bottom"]');
+ok(await atBottom() && !(await ev(`!!document.querySelector('#pjt-chat .chat-new')`)), '[새 글 ↓] → 맨 아래, 알림 사라짐');
+await typeChat('보내면 맨 아래');
+await click('[data-act="pjt-send"]');
+ok(await ev(`document.getElementById('pjt-inp').value`) === '' && await atBottom(), '전송 성공 → 입력창 비움, 맨 아래');
+// 400개보다 앞선 대화
+await ev(`(async()=>{const api = await import('/js/core/api.js'); for (let i = 0; i < 380; i++) await api.post('/projects/${pid}/messages', {th:'main', text:'오래된 글 ' + i});})()`);
+await click(`[data-act="pjt-open"][data-id="${pid}"]`);
+await clickIf('[data-act="pd-close"]');
+ok(await ev(`!!document.querySelector('[data-act="pjt-older"]')`), `최근 400개보다 앞선 글이 있으면 [이전 대화 더 보기] (${await ev(`document.querySelector('[data-act="pjt-older"]')?.textContent`)})`);
+const n0 = await ev(`document.querySelectorAll('#pjt-chat .mrow').length`);
+await ev(`(()=>{const c=document.getElementById('pjt-chat'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll'));})()`);
+const firstTxt = await ev(`document.querySelector('#pjt-chat .mrow .bubble')?.textContent`);
+await click('[data-act="pjt-older"]');
+const n1 = await ev(`document.querySelectorAll('#pjt-chat .mrow').length`);
+const keep = await ev(`(()=>{const c=document.getElementById('pjt-chat'); const b=[...c.querySelectorAll('.mrow .bubble')].find(x=>x.textContent===${JSON.stringify(firstTxt)}); const r=b.getBoundingClientRect(), cr=c.getBoundingClientRect(); return r.top >= cr.top - 5 && r.top <= cr.bottom;})()`);
+ok(n1 > n0 && (await text()).includes('쌓는 글 0') && keep && !(await ev(`!!document.querySelector('[data-act="pjt-older"]')`)) && !(await ev(`!!document.querySelector('#pjt-chat .chat-new')`)), `[이전 대화 더 보기] → 앞선 글이 붙고 보던 글은 그 자리, 새 글 알림 없음 (${n0} → ${n1})`);
+await ev(`document.querySelector('.m-right .tscroll')?.scrollIntoView({block:'center'})`);
 await shot('pjt-right');
 // ---------- 4. myAI 조회(AI 없음 → 화면 규칙) ----------
 await click('[data-act="page"][data-id="my"]');
