@@ -547,6 +547,7 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .tscroll-hint.end{visibility:hidden}
 /* v5.6b 대화창 새 글 알림(이전 글을 보는 중) */
 .chat-new{position:sticky;bottom:.6rem;display:block;margin:.3rem auto 0;z-index:2;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+#reg-split{word-break:keep-all;overflow-wrap:break-word}   /* v5.6c 등록 요약 안내가 '포 / 함'처럼 글자 단위로 갈라지지 않게 */
 .cost-box{border:1px solid var(--line);border-radius:.5rem;padding:.45rem .6rem;margin:.4rem 0;background:var(--sunken)}
 .pur-item{padding:.35rem 0;border-bottom:1px dashed var(--line)}
 .pur-item:last-of-type{border-bottom:0}

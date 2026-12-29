@@ -38,7 +38,7 @@ export async function load() {
   list = await get('/projects');
   const want = S.pjtId || d?.project.id || list.find(p => !p.closed)?.id || list[0]?.id;
   S.pjtId = null;
-  d = want ? await get('/projects/' + want) : null;
+  adopt(want ? await get('/projects/' + want) : null);
   if (d && goThread) { const t = d.project.threads.find(x => x.name === goThread); if (t) th = t.id; goThread = null; }   // /스레드 로 만든 스레드로 이동
   if (d && !d.project.threads.some(t => t.id === th)) th = 'main';
   sig = signature(d);
@@ -46,11 +46,24 @@ export async function load() {
   if (!timer) timer = setInterval(poll, 8000);
 }
 
+/** v5.6c 새 상세로 바꾼다. 앞선 대화를 불러 둔 방이면, 최근 400개 창에서 밀려난 글을 older 끝으로 옮겨 중간 글이 빠지지 않게 한다.
+ *  창이 통째로 건너뛰어(숨긴 채 400개 넘게 쌓임) 이어 붙일 수 없으면 불러 둔 글을 비우고 [이전 대화 더 보기]로 다시 받게 한다. */
+function adopt(x) {
+  if (x && d && olderPid && olderPid === x.project.id && d.project.id === x.project.id) {
+    const now = new Set(x.msgs.map(m => m.id)), last = d.msgs.at(-1);
+    if (last && !now.has(last.id)) { older = []; olderPid = ''; olderMore = false; }
+    else {
+      const have = new Set(older.map(m => m.id));
+      older = [...older, ...d.msgs.filter(m => !now.has(m.id) && !have.has(m.id))];
+    }
+  }
+  d = x;
+}
 async function poll() {
   if (S.page !== 'pjt' || !d || document.hidden || document.body.classList.contains('busy')) return;
   try {
     const x = await get('/projects/' + d.project.id);
-    if (signature(x) !== sig) { d = x; sig = signature(x); globalThis.dispatchEvent(new Event('wh:render')); }
+    if (signature(x) !== sig) { adopt(x); sig = signature(x); globalThis.dispatchEvent(new Event('wh:render')); }
   } catch { /* 다음 주기에 다시 */ }
 }
 

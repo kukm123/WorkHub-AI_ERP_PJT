@@ -83,6 +83,8 @@ await click('[data-act="reg-pur-del"]');
 await vp(375);
 const lab = await ev(`(()=>{const l=document.querySelector('.ppl-row>label'); const m=l.querySelector('.muted'); return {h:l.getBoundingClientRect().height, mRects:m.getClientRects().length, w:l.getBoundingClientRect().width, nameRects:l.querySelector('b').getClientRects().length};})()`);
 ok(lab.mRects === 1 && lab.nameRects === 1 && lab.w > 250, `375px 투입 인력: 이름·직급·부서가 글자 단위로 접히지 않음 (${JSON.stringify(lab)})`);
+const incl = await ev(`(()=>{const out=[]; const w=document.createTreeWalker(document.getElementById('reg-split'), NodeFilter.SHOW_TEXT); let n; while((n=w.nextNode())){ let i=-1; while((i=n.data.indexOf('포함', i+1))>=0){ const r=document.createRange(); r.setStart(n,i); r.setEnd(n,i+2); out.push(r.getClientRects().length); } } return out;})()`);
+ok(incl.length >= 2 && incl.every(x => x === 1), `375px 등록 요약: '포함'이 글자 단위로 갈라지지 않음 (${JSON.stringify(incl)})`);
 await shot('reg-375', 375);
 await vp(1400);
 await click('[data-act="reg-submit"]');
@@ -170,6 +172,12 @@ await click('[data-act="pjt-older"]');
 const n1 = await ev(`document.querySelectorAll('#pjt-chat .mrow').length`);
 const keep = await ev(`(()=>{const c=document.getElementById('pjt-chat'); const b=[...c.querySelectorAll('.mrow .bubble')].find(x=>x.textContent===${JSON.stringify(firstTxt)}); const r=b.getBoundingClientRect(), cr=c.getBoundingClientRect(); return r.top >= cr.top - 5 && r.top <= cr.bottom;})()`);
 ok(n1 > n0 && (await text()).includes('쌓는 글 0') && keep && !(await ev(`!!document.querySelector('[data-act="pjt-older"]')`)) && !(await ev(`!!document.querySelector('#pjt-chat .chat-new')`)), `[이전 대화 더 보기] → 앞선 글이 붙고 보던 글은 그 자리, 새 글 알림 없음 (${n0} → ${n1})`);
+// 앞선 대화를 다 받은 뒤 새 글 5개 → 최근 400개 창에서 밀려난 글도 대화에 남음
+const firstWin = await ev(`(async()=>{const api = await import('/js/core/api.js'); const x = await api.get('/projects/${pid}'); return x.msgs[0].text;})()`);
+await ev(`(async()=>{const api = await import('/js/core/api.js'); for (let i = 0; i < 5; i++) await api.post('/projects/${pid}/messages', {th:'main', text:'밀어내는 새 글 ' + i});})()`);
+await sleep(9000);
+const after = await ev(`(()=>{const t=[...document.querySelectorAll('#pjt-chat .mrow .bubble')].map(b=>b.textContent); return {n: t.length, dup: t.length - new Set(t).size, hasFirst: t.includes(${JSON.stringify(firstWin)}), hasNew: t.includes('밀어내는 새 글 4')};})()`);
+ok(after.n === n1 + 5 && after.dup === 0 && after.hasFirst && after.hasNew, `앞선 대화를 불러온 뒤 새 글 5개: 밀려난 글('${firstWin}')도 남고 중복 없음 (${JSON.stringify(after)})`);
 await ev(`document.querySelector('.m-right .tscroll')?.scrollIntoView({block:'center'})`);
 await shot('pjt-right');
 // ---------- 4. myAI 조회(AI 없음 → 화면 규칙) ----------
