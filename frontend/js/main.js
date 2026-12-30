@@ -174,7 +174,7 @@ document.addEventListener('click', async e => {
   const unskel = skelFor(a);
   try {
     if (name === 'retry') return await reload();
-    if (name === 'page') { if (a.dataset.pid) S.pjtId = a.dataset.pid; return await go(a.dataset.id); }
+    if (name === 'page') { if (a.dataset.pid) S.pjtId = a.dataset.pid; if (a.dataset.sec && a.dataset.id === 'att') att.setSec(a.dataset.sec); return await go(a.dataset.id); }   // v5.6f data-sec: 업무 안의 탭
     if (AUTH_ACTS.includes(name)) { await login.act(name, a); Object.values(PAGES).forEach(m => m.reset?.()); forgetPages(); return await go('my'); }
     const handled = await pageModule().act(name, a);
     if (handled === 'keep') return;                      // 화면을 그대로 둔다(예: 파일 선택 창을 연 직후)

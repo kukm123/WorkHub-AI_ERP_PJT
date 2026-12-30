@@ -57,6 +57,12 @@ button{font-family:inherit}
 .grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(21rem,1fr))}
 .att-quad{grid-template-columns:1fr}
 .att-quad>.pane{min-width:0}
+/* v5.6f 휴대폰: 업무 탭 안의 탭(일정투두 · 근태 · 경비). PC 는 탭 없이 전부 */
+.tabs-l1.att-tabs{display:none}
+@media(max-width:560px){
+  .att-m .tabs-l1.att-tabs{display:flex;position:sticky;top:0;z-index:5;margin-bottom:.6rem}
+  .att-m.sec-cal [data-sec]:not([data-sec="cal"]),.att-m.sec-att [data-sec]:not([data-sec="att"]),.att-m.sec-exp [data-sec]:not([data-sec="exp"]){display:none}
+}
 .att-quad .pane-h{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin-bottom:.5rem}
 .att-quad .pane-h .bold{flex:1 1 12rem;min-width:min(100%,9rem);line-height:1.35;word-break:keep-all}
 .att-quad .pane-nav{display:inline-flex;align-items:center;gap:.35rem;flex:none;margin-left:auto;white-space:nowrap}

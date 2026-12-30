@@ -96,7 +96,7 @@ export function monthHtml(mid) {
     <div class="bm-nav"><button type="button" class="btn tiny" data-act="bm-nav" data-d="-1" aria-label="이전 달">‹</button><b class="grow tc">${m.first.slice(0, 4)}년 ${+m.first.slice(5, 7)}월</b><button type="button" class="btn tiny" data-act="bm-nav" data-d="0">오늘</button><button type="button" class="btn tiny" data-act="bm-nav" data-d="1" aria-label="다음 달">›</button></div>
     <div class="bm-g bm-h" aria-hidden="true">${DOW.map(x => `<span>${x}</span>`).join('')}</div><div class="bm-g">${days.map(cell).join('')}</div>
     <div class="bm-day">${detail}</div>
-    <div class="bm-foot"><span class="small muted"><i class="wb-st ok">승인</i> <i class="wb-st wait">신청</i></span><button type="button" class="btn btn-p" data-act="page" data-id="att">캘린더/근태로 이동 →</button></div></div>`;
+    <div class="bm-foot"><span class="small muted"><i class="wb-st ok">승인</i> <i class="wb-st wait">신청</i></span><button type="button" class="btn btn-p" data-act="page" data-id="att" data-sec="att">캘린더/근태로 이동 →</button></div></div>`;
 }
 
 export function shift(n) {

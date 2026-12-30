@@ -409,12 +409,19 @@ const TYPE = { fixed: '일반', flex: '시차', field: '외근', free: '자율' 
 const rgDesc = r => `${TYPE[r.type]} · 주 ${r.target}시간` + (r.type === 'fixed' || r.type === 'flex' ? `, ${r.start}~${r.end}, 휴게 ${r.brk}분 자동 차감, 지각·조퇴 판정`
   : r.type === 'field' ? `, GPS 인정 시간대 ${r.start}~${r.end} 안에 기록이 1회라도 있으면 1일 ${(r.target / 5).toFixed(1)}시간 인정` : `, 휴게 ${r.brk}분 차감, 시간·위치 자유`);
 
+/** v5.6f 휴대폰 업무 탭 안의 탭: 일정투두(캘린더·투두) · 근태(주간·초과근무·휴가) · 경비. PC 에서는 탭 없이 전부 */
+const SECS = [['cal', '일정투두'], ['att', '근태'], ['exp', '경비']];
+let sec = 'cal';
+export const setSec = k => { if (SECS.some(x => x[0] === k)) sec = k; };
+const secOf = (k, h) => h.replace('<section class="pane', `<section data-sec="${k}" class="pane`);
+
 export function html() {
   const d = A.day;
   if (!d) return `<div class="wrap">${skel(8, 'card')}</div>`;
   const rg = d.regime, open = d.open;
   const state = open ? `근무 중 (${hm(open.t)} ${esc(open.kind_name)})` : d.punches.length ? '퇴근' : '근무 전';
-  return `<div class="wrap"><div class="mb2"><div class="small muted">캘린더근태</div><h1>내 근태와 일정</h1>
+  return `<div class="wrap att-m sec-${sec}"><div class="tabs-l1 att-tabs" role="tablist" aria-label="업무 영역">${SECS.map(([k, n]) => `<button class="tab ${sec === k ? 'on' : ''}" role="tab" aria-selected="${sec === k}" data-act="att-sec" data-id="${k}">${n}</button>`).join('')}</div>
+    <div class="mb2" data-sec="att"><div class="small muted">캘린더근태</div><h1>내 근태와 일정</h1>
     <div class="badges" aria-label="근태 요약">
       <span class="chip ok" title="${esc(rgDesc(rg))}">${esc(rg.name)}</span>
       <span class="chip" title="${esc(d.regime_source)}">${esc(d.regime_source)}</span>
@@ -422,8 +429,8 @@ export function html() {
       <span class="chip warn">📍 출퇴근은 모바일 my AI</span>
     </div>
     <div class="badges" aria-label="오늘 상태"><span class="chip">${md(d.date)}</span><span class="chip ${open ? 'ok' : ''}">${state}</span>${d.has_field ? '<span class="chip">외근 기록 있음</span>' : ''}</div></div>
-  <div class="grid cal-grid">${calHtml()}${todoHtml()}</div>
-  <div class="grid att-quad">${weekHtml()}${otHtml()}${expHtml()}${leaveHtml()}</div>
+  <div class="grid cal-grid" data-sec="cal">${calHtml()}${todoHtml()}</div>
+  <div class="grid att-quad">${secOf('att', weekHtml())}${secOf('att', otHtml())}${secOf('exp', expHtml())}${secOf('att', leaveHtml())}</div>
   ${calSheet()}
   ${S.cfg?.dev ? '' : '<!-- 운영: 개발 도구 숨김 -->'}<details class="devbox small mt" ${S.cfg?.dev ? '' : 'hidden'}><summary style="cursor:pointer"><b>개발 도구</b> <span class="muted">(운영에서는 사용할 수 없음)</span></summary>
    <div class="row end mt"><div><label class="lbl" for="dv-t">서버 가상 시각</label><input id="dv-t" type="datetime-local" class="fld" value="${d.server_now.slice(0, 16)}"></div>
@@ -431,6 +438,7 @@ export function html() {
 }
 
 export async function act(a, el) {
+  if (a === 'att-sec') { setSec(el.dataset.id); const p = document.getElementById('page'); if (p) p.scrollTop = 0; return false; }
   const uid = S.user.id, c = A.cal;
   if (a === 'cal-view') { c.view = el.dataset.v; c.anchor = c.sel || c.anchor; await loadCal(); return false; }
   if (a === 'cal-nav') { const n = +el.dataset.d; c.anchor = c.view === 'month' ? addMonths(c.anchor, n) : addDays(c.anchor, 14 * n); c.sel = c.anchor; await loadCal(); return false; }

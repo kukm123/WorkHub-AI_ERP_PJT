@@ -61,7 +61,7 @@ ok(t.includes('서버 저장') && !t.includes('이 기기만 저장'), '캘린�
 ok(t.includes('로컬에 있던 투두') && !t.includes('시연용'), '예전 로컬 투두는 서버로 한 번 옮김(시연용 지시받은 투두 제외)');
 ok(await ev(`localStorage.getItem('wh_ext_todo_u_me') === null && localStorage.getItem('wh_ext_moved_u_me') === '1'`), '옮긴 뒤 로컬 사본 삭제');
 const evs = await apiCall('GET', '/calendar/events?start=2026-11-01&end=2026-12-31');
-ok(evs.some(e => e.title === '로컬에 있던 일정' && /^seoyeon\.kim@company\.kr_\d{6}_\d{3}$/.test(e.id)), '서버 문서 번호 이메일_YYMMDD_###: ' + evs.map(e => e.id).join(','));
+ok(evs.some(e => e.title === '로컬에 있던 일정' && /^\d{6}_seoyeon\.kim_\d{4}$/.test(e.id)), '서버 문서 번호 YYMMDD_이메일아이디_####: ' + evs.map(e => e.id).join(','));
 ok(t.includes('주간 업무보고 작성') && t.includes('오지원 과장'), '지시받은 투두(서버)');
 await apiCall('POST', '/calendar/events', { events: [{ date: '2026-11-30', title: '팀 공개 회의', vis: '전사' }, { date: '2026-11-30', title: '개인 병원', vis: '개인' }] });
 await apiCall('POST', '/todos', { title: '박과장 지시 투두', to: 'u_jh', toName: '박지훈 과장' });
