@@ -298,6 +298,8 @@ def _run_read(ctx, user, call, local, today, said):
         out = chat_lookup.stock(ctx, inp)
     elif name == "lookup_pjt":
         out = chat_lookup.pjt(ctx, user, inp, today)
+    elif name == "lookup_pjt_thread":                # v5.7b 프로젝트 대화 스레드(읽기 전용)
+        out = chat_lookup.pjt_threads(ctx, user, inp, today)
     elif name == "make_dashboard":                   # 본인 대시보드: 주제·기간만, 숫자는 화면이 /me/dashboard 로
         evs.append({"type": "dashboard", "spec": my_dash.choose(said, inp, today)})
         out = {"ok": True, "note": "대시보드를 화면에 띄웠다. 숫자를 나열하지 말고 '대시보드를 열었어요' 정도로 한 문장만 답할 것."}
@@ -390,7 +392,7 @@ def _system_rounds(ctx, user, ai, system, msgs, local, today, text="", prev=""):
                 if c.get("name") == "propose_action":                # v5.4 이 종류는 서버가 이미 찾아봄(카드든 대상 없음이든 다시 만들지 않음)
                     shown.add("act:" + str((c.get("input") or {}).get("kind") or ""))
                     shown.add("acted")
-                if c.get("name") in ("lookup_my_info", "lookup_stock", "lookup_pjt"):
+                if c.get("name") in ("lookup_my_info", "lookup_stock", "lookup_pjt", "lookup_pjt_thread"):
                     reads.append((c["name"], out))
                 results.append({"type": "tool_result", "tool_use_id": ids[i], "content": json.dumps(out, ensure_ascii=False)})
             msgs.append({"role": "user", "content": results})
@@ -450,6 +452,10 @@ def action_events(ctx, user, todo, today, said):
     notes = []
     for k, part in todo:
         r = chat_actions.resolve(ctx, user, {"kind": k}, today, part if len(part) > 4 else said)
+        if r.get("thread"):                          # v5.7b 스레드 말: 할 일 화면 안내 대신 그 스레드를 먼저 보여 준다(올리기는 확인 카드로만)
+            out = chat_lookup.pjt_threads(ctx, user, {"q": part if len(part) > 4 else said}, today)
+            notes.append(CG.answer([("lookup_pjt_thread", out)], said) + ("\n\n" + r["none"] if k == "pjt_post" else ""))
+            continue
         if r.get("action"):
             yield {"type": "action", "action": r["action"]}
             notes.append(chat_actions.guide(k, r["action"]["title"], bool(r["action"].get("blank"))))
@@ -482,7 +488,7 @@ CARD_TALK = re.compile(r"확인\s*카드|카드를\s*띄|카드로\s*(준비|보
 TOPIC = [(re.compile(r"^todo_"), chat_actions._TD), (re.compile(r"^event_"), chat_actions._EV), (re.compile(r"^leave_"), r"연차|휴가|반차"),
          (re.compile(r"^ot_"), r"연장|야근"), (re.compile(r"^expense_"), r"경비"), (re.compile(r"^approval_"), r"결재|기안|품의"),
          (re.compile(r"^stock_"), r"재고|입고|불출|출고|품목"), (re.compile(r"^(worklog|daily_report)"), chat_actions._LOG + r"|업무\s*기록"),
-         (re.compile(r"^pjt_"), r"PJT|프로젝트")]
+         (re.compile(r"^pjt_screen"), r"PJT|프로젝트"), (re.compile(r"^pjt_post"), r"스레드|쓰레드|대화방")]
 
 
 def _sentences(s: str) -> list:
@@ -492,7 +498,8 @@ def _sentences(s: str) -> list:
 VERB = [(re.compile(r"_delete$"), r"지울|지우|지워|삭제|빼"), (re.compile(r"_(done|undone)$"), r"완료|끝|되돌"), (re.compile(r"_cancel$"), r"취소"),
         (re.compile(r"_edit$"), r"고칠|고쳐|수정|바꿀|바꿔"), (re.compile(r"^stock_"), r"입고|불출|출고|품목"),
         (re.compile(r"^expense_close$"), r"결재|확정|올려|올릴|모아"), (re.compile(r"^(worklog|daily_report)$"), r"기록|저장|작성|초안"),
-        (re.compile(r"^approval_"), r"승인|반려|결재"), (re.compile(r"^pjt_"), r"등록|지시|발주|PJT")]
+        (re.compile(r"^approval_"), r"승인|반려|결재"), (re.compile(r"^pjt_screen"), r"등록|지시|발주|PJT"),
+        (re.compile(r"^pjt_post"), r"올려|올릴|남겨|게시|공유")]
 
 
 def _part_lookup(ctx, user, part, today, local):

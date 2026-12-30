@@ -97,6 +97,19 @@ PJT_TOOL = {
                    "총비용·실제 집행 비용(cost). 결과에 없는 숫자는 지어내지 말 것.",
     "input_schema": {"type": "object", "properties": {"q": {"type": "string", "description": "프로젝트 이름·코드·거래처 일부 또는 결재 문서번호. 전체면 비움"}}},
 }
+# v5.7b 프로젝트 대화 스레드(읽기 전용). 할 일(칸반)과 다르다.
+PJT_THREAD_TOOL = {
+    "name": "lookup_pjt_thread",
+    "description": "PJT수행 대화방의 스레드를 조회한다(읽기 전용). 스레드 = '# 전체'와 서브 스레드(예: # 발주파트), 그리고 글에 달린 답글 스레드. 할 일과 다르다. "
+                   "thread 를 비우면 스레드 목록(이름·주제·보관 여부·만든 사람·글 수·마지막 글 시각·내가 쓴 적 있는지), "
+                   "thread 를 주면 그 스레드의 최근 글(작성자·시각·내용, 답글은 원글 아래)과 그 스레드에 연결된 할 일. "
+                   "mine=true 면 내가 쓰거나 답글을 단 답글 스레드. 결과에 없는 글은 지어내지 말 것.",
+    "input_schema": {"type": "object", "properties": {
+        "q": {"type": "string", "description": "프로젝트 이름·코드·결재 문서번호. 비우면 진행 중인 내 프로젝트"},
+        "thread": {"type": "string", "description": "스레드 이름(예: 발주파트, 전체). 목록이면 비움"},
+        "mine": {"type": "boolean", "description": "내가 참여한 답글 스레드만"},
+        "n": {"type": "integer", "description": "최근 글 개수(기본 10, 최대 30)"}}},
+}
 # 본인 대시보드(모달): 주제·기간만 고르면 숫자는 서버가 계산한다(my_dash.TOOL 과 같은 이름·형식)
 from app.services.my_dash import TOOL as DASH_TOOL  # noqa: E402
 
@@ -106,7 +119,8 @@ ACTION_TOOL = {
     "description": "확인이 필요한 업무를 확인 카드로 보여 준다(처리하지 않는다: 사용자가 카드의 [실행]을 누르거나 '네'라고 답해야 처리된다). "
                    "투두 완료·완료 되돌리기·삭제·수정(제목·기한), 내 저장된 일정 삭제·수정(시각·제목·회의실·함께할 사람), 휴가·연장 신청 취소, 경비 결재(그달 체크된 경비 확정), "
                    "업무 기록·일일 업무보고 새로 쓰기, 저장된 업무 기록·일보 조회(worklog_view: 결과를 그대로 전함)·수정·삭제, "
-                   "내 차례 결재 문서 승인·반려, 재고 입고·불출(품목·수량), PJT 등록·할 일·발주(pjt_screen: 화면 안내만). "
+                   "내 차례 결재 문서 승인·반려, 재고 입고·불출(품목·수량), PJT 등록·할 일·발주(pjt_screen: 화면 안내만), "
+                   "PJT 대화 스레드에 글 올리기(pjt_post: query=프로젝트, thread=스레드 이름, text=올릴 글 — 사용자가 내용을 분명히 말했을 때만). "
                    "요청이 둘이면 종류마다 한 번씩 부른다. 대상이 여러 개면 카드에서 고른다.",
     "input_schema": {
         "type": "object",
@@ -114,7 +128,7 @@ ACTION_TOOL = {
             "kind": {"type": "string", "enum": ["todo_done", "todo_undone", "todo_delete", "todo_edit", "event_delete", "event_edit",
                                                 "leave_cancel", "ot_cancel", "expense_close", "worklog", "daily_report",
                                                 "worklog_view", "worklog_edit", "worklog_delete", "approval_ok", "approval_reject",
-                                                "stock_in", "stock_out", "pjt_screen", "expense_delete", "expense_edit",
+                                                "stock_in", "stock_out", "pjt_screen", "pjt_post", "expense_delete", "expense_edit",
                                                 "todo_view", "leave_view", "ot_view", "expense_status", "approval_view", "event_deleted_view"]},
             "query": {"type": "string", "description": "대상 제목·품목 이름의 단어(예: 회의록, A4 용지). 모르면 비움"},
             "date": {"type": "string", "description": "대상 날짜 YYYY-MM-DD(하루). 업무 기록·보고는 그 날짜(없으면 오늘). 투두 수정이면 새 기한"},
@@ -126,13 +140,14 @@ ACTION_TOOL = {
             "room": {"type": "string", "description": "일정 수정: 새 회의실(예: 그린룸, 11층 1호기)"},
             "people": {"type": "string", "description": "일정 수정: 함께할 사람에 더할 이름(쉼표로 여럿)"},
             "qty": {"type": "integer", "description": "재고 입고·불출 수량"},
-            "text": {"type": "string", "description": "업무 기록에 사용자가 말한 내용(그대로) · 투두 수정의 새 제목 · 업무 기록 수정의 새 내용"},
+            "thread": {"type": "string", "description": "pjt_post: 글을 올릴 스레드 이름(없으면 '# 전체')"},
+            "text": {"type": "string", "description": "업무 기록에 사용자가 말한 내용(그대로) · 투두 수정의 새 제목 · 업무 기록 수정의 새 내용 · 스레드에 올릴 글"},
         },
         "required": ["kind"],
     },
 }
-SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL, ENTRY_TOOL, STOCK_TOOL, PJT_TOOL, DASH_TOOL, ACTION_TOOL]
-READ_TOOLS = ("lookup_my_info", "propose_entry", "lookup_stock", "lookup_pjt", "make_dashboard", "propose_action")   # 결과를 모델에 돌려주고 한 번 더 도는 도구
+SYSTEM_TOOLS = TOOLS + [LOOKUP_TOOL, ENTRY_TOOL, STOCK_TOOL, PJT_TOOL, PJT_THREAD_TOOL, DASH_TOOL, ACTION_TOOL]
+READ_TOOLS = ("lookup_my_info", "propose_entry", "lookup_stock", "lookup_pjt", "lookup_pjt_thread", "make_dashboard", "propose_action")   # 결과를 모델에 돌려주고 한 번 더 도는 도구
 
 # 일반 질문 전용: Anthropic 서버 측 웹 검색(질문당 최대 4회). 회사 데이터에는 접근하지 않는다.
 # user_location: 날씨·교통처럼 지역이 필요한 검색이 미국 기준으로 나오지 않게 한국(국가·시간대만, 좌표 없음)

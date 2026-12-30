@@ -10,7 +10,7 @@ from app.domain.dates import add_days, is_date
 # ---------- 계획 문구 ----------
 # 예: [schedule 조회 필요: 2026-12-27 ~ 2026-12-27] · [lookup_stock 호출 필요 — 전체 재고 현황 조회] · [todo 조회 필요]
 PLAN = re.compile(r"\[[^\[\]\n]{0,200}?(?:조회|호출)\s*(?:이\s*)?필요[^\[\]\n]{0,200}\]")
-TOOL_NAMES = ("lookup_my_info", "lookup_stock", "lookup_pjt", "propose_entry", "propose_command", "make_dashboard", "route_general", "tool_choice", "tool_use", "tool_result")
+TOOL_NAMES = ("lookup_my_info", "lookup_stock", "lookup_pjt", "lookup_pjt_thread", "propose_entry", "propose_command", "make_dashboard", "route_general", "tool_choice", "tool_use", "tool_result")
 SECTIONS = ("현재 정보", "확인 카드로 처리하는 일", "의도 판단", "할 수 있는 일", "할 수 없는 일", "일정·투두 등록", "my AI 에서 아직 처리하지 않는 일", "이번 턴", "이번 턴: 웹 검색 없음", "상대 날짜", "날짜표", "날짜 표", "상대 기간", "규칙", "답변 규칙", "답 규칙", "제안 규칙", "출력", "말투", "주의")
 _SECTION = re.compile(r"\[(?:" + "|".join(map(re.escape, SECTIONS)) + r")\]\s*(?:에\s*따르면|을\s*보면|를\s*보면|기준으로|에는|에 있는|에서|으로|의|에|을|를|로)?\s*,?\s*")
 _TOOL = re.compile(r"`?\b(?:" + "|".join(TOOL_NAMES) + r")\b`?(?:\s*\([^)\n]{0,80}\))?(?:\s*(?:도구|tool))?\s*(?:을|를|로|으로|에서|이|가|은|는)?\s*(?:호출|사용|조회)?(?:해서|하여|하고|해|합니다|했습니다|할게요|하겠습니다)?", re.I)
@@ -301,6 +301,8 @@ def plan_call(found: list, said: str, today: str):
             continue                                   # 등록·제안 계획은 서버가 대신하지 않는다(모델에 다시 맡김)
         if head == "lookup_stock" or (head not in TOOL_NAMES and re.search(r"재고|품목", body)):
             return {"name": "lookup_stock", "input": {"q": _q(body)}}
+        if head == "lookup_pjt_thread" or (head not in TOOL_NAMES and THREAD.search(body)):
+            return thread_call(said)
         if head == "lookup_pjt" or (head not in TOOL_NAMES and re.search(r"PJT|프로젝트", body, re.I)):
             return {"name": "lookup_pjt", "input": {"q": _q(body)}}
         topic = head if head in TOPICS else None
@@ -325,6 +327,18 @@ def plan_call(found: list, said: str, today: str):
 
 
 REGISTER = re.compile(r"등록|잡아|추가|넣어|만들어|신청|올려|예약|기록해|입력해|찍어")
+# v5.7b PJT 대화 스레드 조회(할 일과 다르다). '연결해 줘'·'정리해 줘'도 먼저 그 스레드를 읽는다(저장은 확인 카드로만)
+THREAD = re.compile(r"스레드|쓰레드|대화방|답글")
+_MY_REPLY = re.compile(r"답글\s*스레드|내\s*답글|참여한\s*답글|답글\s*(단|달았)|내가\s*(쓴|단)\s*답글")
+
+
+def _named_register(s: str) -> str:
+    """'테스트 등록 프로젝트'처럼 이름에 든 '등록'은 등록 요청이 아니다."""
+    return re.sub(r"등록\s*(?=프로젝트|PJT)", "", s or "", flags=re.I)
+
+
+def thread_call(said: str) -> dict:
+    return {"name": "lookup_pjt_thread", "input": {"q": (said or "")[:80], "mine": bool(_MY_REPLY.search(said or ""))}}
 
 
 def guess_topic(said: str):
@@ -340,7 +354,9 @@ def guess_topic(said: str):
 def guess(said: str, today: str):
     """마지막 수단: 사용자 문장에 맞는 조회(등록·신청 문장은 조회로 바꾸지 않는다)."""
     s = said or ""
-    if REGISTER.search(s):
+    if THREAD.search(s) and not re.search(r"올려|남겨|공유해|게시해", s):
+        return thread_call(s)
+    if REGISTER.search(_named_register(s)):
         return None
     if re.search(r"재고|품목|몇\s*개\s*남", s):
         m = re.search(r"(.+?)\s*(?:재고|몇\s*개|남았|남은)", s)
@@ -401,6 +417,8 @@ def answer(reads: list, said: str = "") -> str:
             parts.append(_stock(out))
         elif name == "lookup_pjt":
             parts.append(_pjt(out))
+        elif name == "lookup_pjt_thread":
+            parts.append(_threads(out, said))
         elif name == "lookup_my_info":
             parts.append(_mine(out, said))
     parts = [p for p in parts if p]
@@ -429,6 +447,43 @@ def _pjt(o):
     rows = [f"{p['code']} {p['name']} · {p.get('phase') or ''} · 예산 {p.get('budget_used_pct', 0)}%"
             + (f" · 내 할일 {p['my_open_tasks']}" if p.get("my_open_tasks") else "") for p in o.get("projects") or []]
     return head + "\n" + _lines(rows)
+
+
+def _threads(o, said=""):
+    """프로젝트 대화 스레드 조회 결과 → 답(할 일 건수가 아니라 스레드 이름·주제·글)."""
+    if not o.get("projects"):
+        return o.get("note") or "볼 수 있는 프로젝트가 없습니다."
+    out = []
+    for p in o["projects"]:
+        head = f"{p['code']} {p['name']}" + (" (완료·읽기 전용)" if p.get("closed") else "")
+        th = p.get("thread")
+        if "my_reply_threads" in p:
+            rs = p["my_reply_threads"]
+            out.append(f"{head} · 내가 참여한 답글 스레드 {len(rs)}개" + ("" if rs else "가 없습니다.") +
+                       ("\n" + _lines([f"{r['thread']} · {r['who']} \"{r['text'][:40]}\" · 답글 {r['replies']}개 · 마지막 {r['last_reply']}" for r in rs]) if rs else ""))
+            continue
+        if th:
+            lines = [f"{head} {th['name']}" + (f" ({th['topic']})" if th.get("topic") else "") + (" · 보관됨" if th.get("archived") else "") +
+                     (f" 최근 글 {len(th['messages'])}개" + (f"(이전 글 {th['more']}개 더 있음)" if th.get("more") else "") + "입니다." if th["messages"] else " 스레드에 글이 없습니다.")]
+            for m in th["messages"]:
+                lines.append(f"· {m['t'][5:]} {m['who']}: {m['text'][:80]}")
+                for r in m.get("replies") or []:
+                    lines.append(f"   ↳ {r['who']}: {r['text'][:60]}")
+                if m.get("more_replies"):
+                    lines.append(f"   ↳ 답글 {m['more_replies']}개 더")
+            if th.get("tasks"):
+                lines.append("이 스레드의 할 일: " + ", ".join(f"{t['title']}({t['status']}, {t['who']})" for t in th["tasks"][:6]))
+            out.append("\n".join(lines))
+            continue
+        ts = p.get("threads") or []
+        out.append(f"{head} 스레드 {len(ts)}개입니다.\n" + _lines([f"{t['name']}" + (f" — {t['topic']}" if t.get("topic") else "") +
+                                                                 (" · 보관됨" if t.get("archived") else "") + f" · 글 {t['posts']}" +
+                                                                 (f" · 마지막 {t['last'][5:]}" if t.get("last") else "") + (" · 내가 씀" if t.get("i_wrote") else "") for t in ts], 12))
+    if o.get("note"):
+        out.append(o["note"])
+    if re.search(r"연결|정리|해야", said or ""):
+        out.append("스레드에 글을 올리려면 '○○ 스레드에 \"올릴 내용\" 올려 줘'처럼 말해 주세요. 확인 카드에서 [올리기]를 눌러야 올라갑니다.")
+    return "\n\n".join(out)
 
 
 def _mine(o, said):
@@ -525,7 +580,11 @@ def lookup_intent(said: str, today: str):
     """조회 질문이면 그 조회(guess). 등록·완료·취소 같은 요청이면 None."""
     from app.services import chat_actions
     s = said or ""
-    if chat_actions.detect(s) or REGISTER.search(s):
+    if chat_actions.detect(s):
+        return None
+    if THREAD.search(s) and (ASK.search(s) or re.search(r"연결|정리|해야|할\s*거|대화|내용|스레드는", s) or len(s) <= 20):
+        return thread_call(s)
+    if REGISTER.search(_named_register(s)):
         return None
     if not (ASK.search(s) or len(s) <= 16):
         return None

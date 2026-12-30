@@ -206,7 +206,7 @@ def test_system_prompt_has_context_but_no_personal_identifiers(client, auth, ai)
         assert secret not in system
     assert ai.calls[0]["tools"][0]["name"] == "propose_command"
     names = [t["name"] for t in ai.calls[0]["tools"]]
-    assert names == ["propose_command", "lookup_my_info", "propose_entry", "lookup_stock", "lookup_pjt", "make_dashboard", "propose_action"]     # v5.3 확인 카드(처리는 사용자가 [실행] 뒤) · v5.0 재고·PJT 읽기, 본인 대시보드 · v4.76 제안 + 읽기 전용 조회, v4.96 일정·투두 양식 제안(저장 안 함). 쓰기 도구는 노출하지 않음
+    assert names == ["propose_command", "lookup_my_info", "propose_entry", "lookup_stock", "lookup_pjt", "lookup_pjt_thread", "make_dashboard", "propose_action"]     # v5.7b 스레드 조회(읽기) · v5.3 확인 카드(처리는 사용자가 [실행] 뒤) · v5.0 재고·PJT 읽기, 본인 대시보드 · v4.76 제안 + 읽기 전용 조회, v4.96 일정·투두 양식 제안(저장 안 함). 쓰기 도구는 노출하지 않음
 
 
 def test_bot_requires_active_user_and_text(client, auth):

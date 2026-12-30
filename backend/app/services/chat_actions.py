@@ -13,7 +13,7 @@ from app.domain.dates import add_days, dow_of
 
 KINDS = ("todo_done", "todo_undone", "todo_delete", "todo_edit", "event_delete", "event_edit", "leave_cancel", "ot_cancel",
          "expense_close", "worklog", "daily_report", "worklog_view", "worklog_edit", "worklog_delete",
-         "approval_ok", "approval_reject", "stock_in", "stock_out", "pjt_screen", "expense_delete", "expense_edit",
+         "approval_ok", "approval_reject", "stock_in", "stock_out", "pjt_screen", "pjt_post", "expense_delete", "expense_edit",
          "todo_view", "event_deleted_view", "leave_view", "ot_view", "expense_status", "approval_view")
 # v5.4b 조회 종류: 카드 없이 결과만 말한다
 VIEWS = ("worklog_view", "todo_view", "event_deleted_view", "leave_view", "ot_view", "expense_status", "approval_view")
@@ -21,7 +21,7 @@ TITLE = {"todo_done": "투두 완료", "todo_undone": "투두 완료 되돌리�
          "event_delete": "일정 삭제", "event_edit": "일정 수정", "leave_cancel": "휴가 신청 취소", "ot_cancel": "연장 신청 취소",
          "expense_close": "경비 확정(결재)", "worklog": "업무 기록", "daily_report": "일일 업무보고", "worklog_view": "업무 기록 조회",
          "worklog_edit": "업무 기록 수정", "worklog_delete": "업무 기록 삭제", "approval_ok": "결재 승인", "approval_reject": "결재 반려",
-         "stock_in": "재고 입고", "stock_out": "재고 불출", "pjt_screen": "PJT", "expense_delete": "경비 빼기", "expense_edit": "경비 수정",
+         "stock_in": "재고 입고", "stock_out": "재고 불출", "pjt_screen": "PJT", "pjt_post": "PJT 스레드에 글 올리기", "expense_delete": "경비 빼기", "expense_edit": "경비 수정",
          "todo_view": "투두 조회", "event_deleted_view": "삭제된 일정", "leave_view": "휴가 신청 조회", "ot_view": "연장 신청 조회",
          "expense_status": "경비 결재 상태", "approval_view": "결재 대기"}
 MAX_ITEMS = 8
@@ -35,6 +35,7 @@ RULES = [
     ("worklog_view", re.compile(_LOG + r".{0,12}(보여|조회|확인해|뭐\s*(썼|있)|목록|내역|찾아)")),
     ("worklog_delete", re.compile(_LOG + r".{0,16}(지워|지우|삭제)")),
     ("worklog_edit", re.compile(_LOG + r".{0,16}(고쳐|수정|바꿔)")),
+    ("pjt_post", re.compile(r"(스레드|쓰레드|대화방|채널).{0,40}(올려\s*(줘|주|놔|둬)|남겨\s*(줘|주)|공유해\s*(줘|주)|게시해|써\s*(줘|주)|적어\s*(줘|주))")),   # v5.7b
     ("pjt_screen", re.compile(r"(PJT|프로젝트).{0,16}(등록해|만들어|개설|할\s*일\s*(줘|지시|등록)|발주|지시)", re.I)),
     ("expense_edit", re.compile(r"경비.{0,24}(고쳐|수정|바꿔|변경)")),
     ("expense_delete", re.compile(r"경비.{0,16}(빼\s*줘|빼\s*주|빼줘|지워|삭제)")),
@@ -59,7 +60,7 @@ _SPLIT = re.compile(r"(?:하고|그리고|한\s*다음|한\s*뒤에?|하면서)\
 
 # 카드의 실제 버튼 이름(화면 actions.js RUN_LABEL 과 같게). 없는 종류는 [실행].
 RUN_WORD = {"worklog": "[저장]", "daily_report": "[저장]", "expense_close": "[경비 내역으로 확정]", "expense_delete": "[빼기]",
-            "approval_ok": "[승인]", "approval_reject": "[반려]"}
+            "approval_ok": "[승인]", "approval_reject": "[반려]", "pjt_post": "[올리기]"}
 
 
 def run_word(kind: str) -> str:
@@ -286,6 +287,8 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
     if kind not in KINDS:
         return {"error": "할 일을 알아듣지 못했습니다. 예: '회의록 투두 완료', '내일 일정 지워 줘', '다음 주 월요일 연차 취소'."}
     said = _clause(said, kind)                       # v5.4c 복합 문장은 이 종류의 절만 본다(조회 판정·대상 찾기)
+    if kind == "pjt_screen" and re.search(r"스레드|쓰레드|대화방|답글", said or ""):          # v5.7b 스레드 말은 할 일 탭 안내 대신 스레드 조회
+        return {"none": "PJT 대화 스레드 질문이라 할 일 화면 안내를 하지 않았습니다.", "lookup": True, "thread": True}
     if kind == "pjt_screen" and said and is_query(said) and not re.search(r"등록해|만들어|개설|올려|지시|요청해", said):
         return {"none": "PJT 조회 질문이라 화면 안내를 하지 않았습니다.", "lookup": True, "pjt": True}      # v5.6 '○○ 프로젝트 발주 현황 보여줘'는 lookup_pjt
     if kind not in VIEWS and kind != "pjt_screen" and said and is_query(said):      # v5.4b 조회 문장에는 카드를 띄우지 않는다
@@ -322,6 +325,9 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
         items = [{"id": x["id"], "label": f"{x['date'][5:].replace('-', '/')} {x['label']} {x['amt']:,}원",
                   "sub": "확정한 달의 건입니다. 빼면 확정 내역에서도 빠집니다." if bd["months"].get(x["date"][:7]) else ""} for x in rows[-MAX_ITEMS:]]
         return {"action": {**base, **_pick(items)}}
+
+    if kind == "pjt_post":
+        return _pjt_post(ctx, user, inp, said, base)
 
     if kind == "pjt_screen":
         return {"none": "PJT 등록·할 일 지시·발주는 채팅에서는 등록하지 않습니다. 새 PJT 는 [PJT등록] 화면(또는 /PJT 등록), "
@@ -571,6 +577,72 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
                        "note": "내용을 고친 뒤 [저장]을 누르거나 '네'라고 답하면 저장됩니다."}}
 
 
+# ---------- v5.7b PJT 대화 스레드에 글 올리기(확인 카드: [올리기]·'네' 뒤 화면이 기존 /projects/{pid}/messages 로) ----------
+_QUOTE = re.compile(r"[\"“”'‘’「」『』]([^\"“”'‘’「」『』]{2,})[\"“”'‘’「」『』]")
+_SAY = re.compile(r"(?:스레드|쓰레드|대화방|채널)\S*\s+(.+?)\s*(?:이?라고|하고|라는\s*글을?|라는\s*내용을?|내용을?|글을?)?\s*(?:올려|남겨|공유해|게시해|써|적어)")
+
+
+def post_text(said: str) -> str:
+    """'발주파트 스레드에 "서버 견적 받았습니다" 올려 줘' → 서버 견적 받았습니다. 따옴표가 없으면 '스레드에 … 라고 올려'의 … ."""
+    s = said or ""
+    m = _QUOTE.search(s)
+    if m:
+        return m.group(1).strip()
+    m = _SAY.search(s)
+    if not m:
+        return ""
+    t = m.group(1).strip()
+    t = re.sub(r"^(에|에다|에다가|으로|로)\s+", "", t)
+    if re.fullmatch(r"(글|내용|이거|그거|해야\s*(할|되는)\S*|할\s*일|정리\S*|요약\S*|뭐\S*)", t) or len(t) < 2:
+        return ""
+    return t
+
+
+def _pjt_post(ctx, user, inp, said, base):
+    from app.services import chat_lookup as CL
+    from app.services import project_service as P
+    text = str(inp.get("text") or "").strip() or post_text(said)
+    if re.match(r"\s*(/|@(에이전트|AI)(\s|$))", text, re.I):
+        return {"none": "/명령이나 @에이전트 는 PJT수행 화면의 입력창에서 써 주세요. 채팅에서는 일반 글만 올릴 수 있습니다."}
+    q = str(inp.get("query") or "").strip()
+    rows, denied = CL._visible_or_denied(ctx, user, q or said)
+    if not rows and denied:
+        return {"none": "그 프로젝트를 볼 권한이 없습니다. 프로젝트 대화 스레드는 투입 인력과 소유자·전사 관리자만 볼 수 있습니다."}
+    if not rows and not q:
+        rows = [r for r in P.list_mine(ctx, user) if not r["closed"]]
+    if not rows:
+        return {"none": "글을 올릴 프로젝트를 찾지 못했습니다. 프로젝트 이름이나 코드를 함께 말해 주세요."}
+    want = str(inp.get("thread") or "").strip()
+    items, miss = [], []
+    for r in rows[:MAX_ITEMS]:
+        p = P.get_project(ctx, r["id"])
+        t = CL._thread_pick(p, "" if want else said, want)
+        hit = bool(t)
+        if not t:
+            if want or len(p["threads"]) > 1:
+                miss.append(p)
+                if want:
+                    continue
+            t = next(x for x in p["threads"] if x["id"] == "main")
+        why = ("완료된 프로젝트는 읽기 전용입니다." if p.get("closed") else
+               "보관된 스레드라 글을 올릴 수 없습니다." if t.get("archived") else
+               "이 프로젝트 대화에 참여할 수 없습니다." if not P.can_chat(p, user) else "")
+        items.append({"id": f"{p['id']}:{t['id']}", "pid": p["id"], "th": t["id"], "label": f"{p['code']} {p['name']} · # {t['name']}",
+                      "sub": (t.get("topic") or "") + (" · 보관됨" if t.get("archived") else ""), "blocked": why, "hit": hit})
+    if any(x["hit"] for x in items):                 # 문장에 든 스레드 이름이 있는 프로젝트만
+        items = [x for x in items if x["hit"]]
+    for x in items:
+        x.pop("hit")
+    if not items:
+        names = ", ".join("# " + t["name"] for p in miss[:1] for t in p["threads"])
+        return {"none": f"'{want}' 스레드를 찾지 못했습니다." + (f" 이 프로젝트의 스레드: {names}" if names else "")}
+    if not text:
+        return {"none": "스레드에 올릴 글 내용을 알려 주세요. 예: '발주파트 스레드에 \"견적 받았습니다\" 올려 줘'.", "lookup": True, "thread": True}
+    out = {**base, **_pick(items), "textBox": True, "textLabel": "올릴 글", "text": text[:2000],
+           "note": "글을 확인하고 [올리기]를 누르거나 '네'라고 답하면 그 스레드에 올라갑니다."}
+    return {"action": out}
+
+
 def resolve_all(ctx, user, said: str, today: str) -> list:
     """문장의 확인 작업 전부(절마다 하나) → [(kind, 결과)]"""
     return [(k, resolve(ctx, user, {"kind": k}, today, part if len(part) > 4 else said)) for k, part in detect_all(said)]
@@ -645,6 +717,8 @@ def _view_result(ctx, user, kind, said, today) -> dict:
 
 
 def tool_result(r: dict) -> dict:
+    if r.get("thread"):
+        return {"ok": True, "none": True, "note": r["none"] + " lookup_pjt_thread 로 그 스레드를 읽어 보여 주고, 올릴 글 내용을 한 문장으로 물을 것. 할 일 탭으로 안내하지 말 것."}
     if r.get("pjt"):
         return {"ok": True, "none": True, "note": "PJT 조회 질문이다. 확인 카드나 화면 안내 대신 lookup_pjt(q=프로젝트 이름·코드·문서번호)로 조회해 결과(발주·투입 인력·예산 항목·결재 문서)로만 답할 것."}
     if r.get("lookup"):

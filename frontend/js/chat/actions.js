@@ -22,7 +22,7 @@ function josa(w) {
   return c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 ? '을' : '를';
 }
 
-const RUN_LABEL = { worklog: '저장', daily_report: '저장', expense_close: '경비 내역으로 확정', expense_delete: '빼기', approval_ok: '승인', approval_reject: '반려' };
+const RUN_LABEL = { worklog: '저장', daily_report: '저장', expense_close: '경비 내역으로 확정', expense_delete: '빼기', approval_ok: '승인', approval_reject: '반려', pjt_post: '올리기' };
 
 export function show(a) {
   if (a.form) {                                          // v5.5b 실행 전인 같은 종류의 수정 카드는 새 카드로 바뀜(둘 다 열린 채 남지 않게)
@@ -142,7 +142,7 @@ export function cardHtml(m) {
       <span><span class="${it.blocked ? 'muted' : ''}">${esc(it.label)}</span>${it.sub ? ` <span class="small muted">· ${esc(it.sub)}</span>` : ''}${it.after && !c.form ? `<div class="small">→ <b>${esc(it.after)}</b></div>` : ''}${it.blocked ? `<div class="small muted">${esc(it.blocked)}</div>` : ''}</span></label>`;
   }).join('');
   const box = c.wk || c.textBox;
-  const text = box ? `${c.textLabel ? `<div class="small muted mt">${esc(c.textLabel)}</div>` : ''}<textarea class="fld mt" rows="${c.kind === 'approval_reject' ? 2 : 8}" maxlength="4000" data-actf="text" data-mid="${id}" aria-label="${esc(c.textLabel || c.title + ' 내용')}"${off ? ' disabled' : ''} style="width:100%;font:inherit">${esc(c.text || '')}</textarea>` : '';
+  const text = box ? `${c.textLabel ? `<div class="small muted mt">${esc(c.textLabel)}</div>` : ''}<textarea class="fld mt" rows="${c.kind === 'approval_reject' ? 2 : c.kind === 'pjt_post' ? 4 : 8}" maxlength="4000" data-actf="text" data-mid="${id}" aria-label="${esc(c.textLabel || c.title + ' 내용')}"${off ? ' disabled' : ''} style="width:100%;font:inherit">${esc(c.text || '')}</textarea>` : '';
   const head = c.date ? ` · ${esc(c.date)}` : c.month ? ` · ${esc(c.month)}` : '';
   const form = c.form && !off ? `<div class="en">${formHtml(m)}</div>` : '';      // 등록 양식과 같은 칸 배치
   const btns = c.state === 'run' ? chip(c.wk ? '저장함' : c.kind === 'expense_close' ? '확정함' : '실행함', 'ok') : c.state === 'cancel' ? chip('취소함')
@@ -206,6 +206,13 @@ export async function act(mid, what, byChat = false) {
       const ok = c.kind === 'approval_ok', note = String(c.text || '').trim();
       if (!ok && !note) { c.err = '반려 사유를 적어 주세요.'; M.save(); return byChat ? M.bot('반려 사유를 카드에 적은 뒤 [반려]를 눌러 주세요.') : undefined; }
       await post(`/approvals/${it.id}/decide`, { ok, note }); return done(m, `${ok ? '승인' : '반려'}했습니다. ${it.label}`);
+    }
+    if (c.kind === 'pjt_post') {                            // v5.7b [올리기](또는 '네') 뒤에만 그 스레드에 일반 글로 올린다
+      const text = String(c.text || '').trim();
+      if (!text) { c.err = '올릴 글을 적어 주세요.'; M.save(); return byChat ? M.bot('올릴 글을 카드에 적은 뒤 [올리기]를 눌러 주세요.') : undefined; }
+      if (/^\s*(\/|@(에이전트|AI)(\s|$))/i.test(text)) { c.err = '/명령·@에이전트는 PJT수행 화면의 입력창에서 써 주세요.'; M.save(); return byChat ? M.bot(c.err) : undefined; }
+      await post(`/projects/${it.pid}/messages`, { th: it.th, text });
+      return done(m, `글을 올렸습니다. ${it.label}`);
     }
     if (c.kind === 'expense_delete') { await del(`/expenses/${it.id}`); return done(m, `경비에서 뺐습니다. ${it.label}`); }
     if (c.kind === 'stock_in' || c.kind === 'stock_out') { await post('/stock/moves', it.patch); return done(m, `${it.label} 처리했습니다.`); }
