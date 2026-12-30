@@ -840,6 +840,11 @@ button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 
 /* PJT 발주 양식(v4.78) */
 .po-form{margin:0 0 .5rem;max-height:60vh;overflow:auto}
+/* v5.6e 발주 양식은 모달(확인창 .dlg-back 1100 보다 아래) */
+.dlg-back.po-back{z-index:1050}
+.po-form.po-modal{margin:0;width:min(34rem,100%);max-height:calc(100dvh - 2rem);box-shadow:0 12px 40px rgba(0,0,0,.3);border-radius:1rem;padding:1.1rem 1.2rem 1rem}
+@media (prefers-reduced-motion:no-preference){.po-modal{animation:dlg-in .18s ease-out}}
+@media (max-width:560px){.dlg-back.po-back{align-items:flex-end;padding:0}.po-form.po-modal{width:100%;border-radius:1rem 1rem 0 0;max-height:92dvh;padding-bottom:calc(1rem + env(safe-area-inset-bottom))}}
 .po-grid{display:grid;grid-template-columns:1.2fr .6fr 1fr;gap:.5rem}
 @media (max-width:520px){.po-grid{grid-template-columns:1fr 1fr}.po-grid>div:first-child{grid-column:1 / -1}}
 .po-sum{margin-top:.6rem;padding:.55rem .7rem;border:1px solid var(--line);border-radius:.5rem;background:var(--sunken);display:grid;gap:.15rem}

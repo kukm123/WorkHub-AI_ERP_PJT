@@ -62,7 +62,8 @@ export function html(d) {
   if (!f) return '';
   const ps = plans(d), cs = cats(d), r = room(d);
   const ok = (f.plan || f.item.trim()) && r.qty >= 1 && r.price >= 1 && r.after >= 0;
-  return `<div class="po-form card" role="group" aria-label="발주 요청 양식">
+  // v5.6e 모달: 채팅 입력칸 위에 끼우지 않고 화면 위에 띄운다(같은 입력칸 id, Esc·✕·취소로 닫기)
+  return `<div class="dlg-back po-back" role="presentation"><div class="po-form card po-modal" role="dialog" aria-modal="true" aria-label="발주 요청 양식">
     <div class="row" style="justify-content:space-between"><b>🧾 발주 요청</b><button class="btn tiny" data-act="po-close" data-esc="1" aria-label="발주 양식 닫기">✕</button></div>
     <label class="lbl" for="po-plan">품목</label>
     <select id="po-plan" class="sel"><option value="">직접 입력</option>${ps.map(x => `<option value="${esc(x.id)}" ${f.plan === x.id ? 'selected' : ''}>${esc(x.item)} · ${x.qty}개 × ${won(x.price)} (${esc(x.status)})</option>`).join('')}</select>
@@ -74,7 +75,7 @@ export function html(d) {
     </div>
     <div id="po-sum">${summary(d)}</div>
     <div class="row mt" style="justify-content:flex-end"><button class="btn" data-act="po-close">취소</button><button class="btn btn-p" id="po-ok" data-act="po-submit" ${ok ? '' : 'disabled'}>확인 · 발주서 올리기</button></div>
-    <div class="small muted mt">확인하면 이 방에 발주서가 올라가고, PM이 승인하면 예산에서 차감됩니다.</div></div>`;
+    <div class="small muted mt">확인하면 이 방에 발주서가 올라가고, PM이 승인하면 예산에서 차감됩니다.</div></div></div>`;
 }
 
 /** 입력할 때마다: 다시 그리지 않고(포커스 유지) 금액·예산 칸과 확인 버튼만 바꾼다. */
