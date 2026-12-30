@@ -8,6 +8,9 @@ ITEMS = (("labor", "인건비"), ("out", "외주비"), ("mat", "재료/장비비
 ITEM_NAME = dict(ITEMS)
 # 자동 산정(v4.59)은 기타비용을 더한다. 예전 결의(4항목)는 ITEMS 그대로다.
 AUTO_ITEMS = (("labor", "인건비"), ("out", "외주비"), ("mat", "재료/장비비"), ("etc", "기타비용"), ("ovh", "제경비"))
+ALL_NAME = dict(AUTO_ITEMS)        # 이름 표시용(기타비용 포함)
+# v5.7a 발주·구매 계획에 쓸 수 있는 예산 항목. 인건비는 예전부터 서버가 받아 왔으므로 그대로 두고(화면 양식에는 없음) 기타비용을 더한다.
+ORDER_CATS = frozenset(ALL_NAME)
 OVH_RATE = 12          # 제경비 = 총액의 12%. 총액 = 직접비 / 0.88
 WARN = 0.8
 
@@ -129,7 +132,7 @@ def purchase_errors(rows: list, alloc_by: dict) -> list:
             e.append(f"구매 계획 {i}번: 수량은 1 이상 정수입니다.")
         if not isinstance(r.get("price"), int) or not (1 <= r["price"] <= 10_000_000_000):
             e.append(f"구매 계획 {i}번: 단가(원)를 입력하세요.")
-        if r.get("cat", "mat") not in ITEM_NAME:
+        if r.get("cat", "mat") not in ORDER_CATS:
             e.append(f"구매 계획 {i}번: 예산 항목이 올바르지 않습니다.")
     if e:
         return e
@@ -138,7 +141,7 @@ def purchase_errors(rows: list, alloc_by: dict) -> list:
         by[r.get("cat", "mat")] = by.get(r.get("cat", "mat"), 0) + r["qty"] * r["price"]
     for k, v in by.items():
         if v > alloc_by.get(k, 0):
-            e.append(f"{ITEM_NAME[k]} 구매 계획 합계({v:,}원)가 배정액({alloc_by.get(k, 0):,}원)보다 큽니다.")
+            e.append(f"{ALL_NAME.get(k, k)} 구매 계획 합계({v:,}원)가 배정액({alloc_by.get(k, 0):,}원)보다 큽니다.")
     return e
 
 

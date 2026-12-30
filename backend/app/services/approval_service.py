@@ -182,7 +182,7 @@ def _reg_fields(ctx, f):
     table = {"title": "예산 배분(자동 산정)" + note if f.get("amounts") else "예산 배분(결의 비율)", "head": ["예산 항목", "비율", "배정 금액", "구매 계획"],
              "rows": [[r["name"], f"{r['pct']}%", f"{r['alloc']:,}원", f"{plan_by[r['k']]:,}원" if r["k"] in plan_by else "-"] for r in rows]}
     table2 = {"title": "구매/매입품 계획(주요 장비·품목)", "head": ["품목", "수량", "단가", "금액", "예산 항목"],
-              "rows": [[x["item"], f"{x['qty']:,}", f"{x['price']:,}원", f"{x['qty'] * x['price']:,}원", B.ITEM_NAME[x.get("cat", "mat")]] for x in pur]} if pur else None
+              "rows": [[x["item"], f"{x['qty']:,}", f"{x['price']:,}원", f"{x['qty'] * x['price']:,}원", B.ALL_NAME.get(x.get("cat", "mat"), x.get("cat", "mat"))] for x in pur]} if pur else None
     return fields, table, table2
 
 

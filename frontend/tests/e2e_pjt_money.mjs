@@ -181,6 +181,20 @@ const after = await ev(`(()=>{const t=[...document.querySelectorAll('#pjt-chat .
 ok(after.n === n1 + 5 && after.dup === 0 && after.hasFirst && after.hasNew, `앞선 대화를 불러온 뒤 새 글 5개: 밀려난 글('${firstWin}')도 남고 중복 없음 (${JSON.stringify(after)})`);
 await ev(`document.querySelector('.m-right .tscroll')?.scrollIntoView({block:'center'})`);
 await shot('pjt-right');
+// ---------- 3b. v5.7a 기타비용 발주(재료/장비비 0 · 기타비용 200,000원 프로젝트) ----------
+await clickIf('.th-bar [data-act="pjt-th"][data-id="main"]');
+await click('[data-act="pjt-pick"][data-cmd="/발주"]');
+ok(await ev(`document.getElementById('po-cat')?.value`) === 'etc' && await ev(`document.querySelector('#po-cat option:checked')?.textContent`) === '기타비용', '발주 양식 기본 예산 항목: 기타비용(재료/장비비 배정 0)');
+await setv('#po-item', '테스트'); await setv('#po-qty', '1'); await setv('#po-price', '300000');
+ok(await ev(`document.getElementById('po-ok').disabled`) && (await ev(`document.getElementById('po-sum').innerText`)).includes('넘습니다'), '기타비용 잔여(200,000원)보다 크면 확인 잠김');
+await setv('#po-price', '100000');
+await click('#po-ok');
+t = await text();
+ok(!(await ev(`!!document.querySelector('.po-form')`)) && /발주서[\s\S]*테스트/.test(t) && t.includes('기타비용'), '기타비용 100,000원 발주 → 400 없이 방에 발주서 카드(예산 항목 기타비용)');
+await click('[data-act="pjt-ord"][data-do="approve"]');
+const etcRow = await ev(`[...document.querySelectorAll('.m-right *')].map(e=>e.innerText).find(x=>/^기타비용/.test(x) && x.includes('100,000원 / 200,000원')) || ''`);
+ok(!!etcRow, 'PM 승인 → 기타비용 100,000원 차감(100,000원 / 200,000원)');
+ok((await text()).includes('기타비용 차감') && (await text()).includes('잔여 100,000원'), '승인 안내: 기타비용 차감 · 잔여 100,000원');
 // ---------- 4. myAI 조회(AI 없음 → 화면 규칙) ----------
 await click('[data-act="page"][data-id="my"]');
 await sleep(500);

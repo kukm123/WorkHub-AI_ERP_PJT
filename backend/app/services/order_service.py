@@ -30,8 +30,11 @@ def create(ctx, pid, user, f: dict, by_proposal=False) -> dict:
         raise bad_request("품목을 입력하세요.")
     if not (1 <= qty <= 100000) or not (1 <= price <= 10_000_000_000):
         raise bad_request("수량(1 이상)과 단가(1원 이상)를 확인하세요.")
-    if cat not in B.ITEM_NAME:
+    if cat not in B.ORDER_CATS:
         raise bad_request("예산 항목이 올바르지 않습니다.")
+    row = next((r for r in p.get("budget") or [] if r["k"] == cat), None)     # v5.7a 그 프로젝트에 배정된 항목만(예전 4항목 결의에는 기타비용 행이 없다)
+    if not row or int(row.get("alloc") or 0) <= 0:
+        raise bad_request(f"이 프로젝트에는 {B.ALL_NAME.get(cat, cat)} 예산이 없습니다. 배정된 예산 항목을 고르세요.", "no_budget_item")
     th = P._thread(p, f.get("th") or "main")
     o = ctx.repo.add("orders", {"pid": pid, "th": th, "item": item, "qty": qty, "price": price, "amount": qty * price, "cat": cat, "plan": plan,
                                 "status": "요청", "by": user["id"], "t": P.now(ctx)}, prefix="od_")
@@ -53,7 +56,9 @@ def approve(ctx, oid, user) -> dict:
         o = _get(ctx, oid)
         if o["status"] != "요청":
             raise conflict("이미 처리된 발주입니다.")
-        row = next(r for r in P.budget_rows(ctx, p) if r["k"] == o["cat"])
+        row = next((r for r in P.budget_rows(ctx, p) if r["k"] == o["cat"]), None)
+        if not row:                              # 예산 행이 없는 예전 발주: 서버 오류 대신 이유를 알린다
+            raise unprocessable(f"이 프로젝트에는 {B.ALL_NAME.get(o['cat'], o['cat'])} 예산이 없어 승인할 수 없습니다. 반려하고 배정된 항목으로 다시 요청하세요.", "no_budget_item")
         if not B.can_spend(row["alloc"], row["spent"], o["amount"]):
             raise unprocessable(f"{row['name']} 잔여 예산({P.won(row['left'])})이 발주금액({P.won(o['amount'])})보다 적습니다.", "budget_short")
         ctx.repo.add("budget_ledger", {"pid": p["id"], "k": o["cat"], "kind": "spend", "amount": o["amount"], "reason": "발주 승인",
