@@ -15,6 +15,7 @@ import { shouldAutoOpen } from './pjtGuide.js';
 import * as pd from './pjtDemo.js';
 import { ACCEPT, makeDocs } from './pjtDocs.js';
 import * as po from './pjtOrder.js';
+import * as pc from './pjtChat.js';
 
 export const fill = true;
 const ST = { todo: '할일', doing: '진행중', done: '완료' };
@@ -30,9 +31,9 @@ let older = [], olderPid = '', olderMore = false;
 const allMsgs = () => (d && olderPid === d.project.id ? [...older, ...d.msgs] : d?.msgs || []);
 const olderLeft = () => (d ? (olderPid === d.project.id ? (olderMore ? Math.max(1, d.msgs_older - older.length) : 0) : d.msgs_older || 0) : 0);
 
-export function reset() { list = []; d = null; th = 'main'; draft = ''; older = []; olderPid = ''; olderMore = false; chat = { key: '', bottom: true, top: 0, fromBottom: 0, seen: 0, anchor: '' }; drawer = null; showPerm = false; msOpen = false; pd.close(); S.pjtId = null; docs.reset(); }
+export function reset() { pc.reset(); divider = { key: '', id: '' }; list = []; d = null; th = 'main'; draft = ''; older = []; olderPid = ''; olderMore = false; chat = { key: '', bottom: true, top: 0, fromBottom: 0, seen: 0, anchor: '' }; drawer = null; showPerm = false; msOpen = false; pd.close(); S.pjtId = null; docs.reset(); }
 
-const signature = x => x ? `${(x.files || []).map(f => f.status).join()}:${x.project.metric?.value ?? ''}:${x.purchases?.rows.map(r => r.status).join()}:${x.msgs.length}:${x.msgs.at(-1)?.id}:${x.tasks.map(t => t.status + t.asg).join()}:${x.orders.map(o => o.status).join()}:${x.gates.map(g => g.status).join()}:${x.proposals.map(p => p.status).join()}` : '';
+const signature = x => x ? `${x.msgs.map(m => m.u || '').join('')}:${JSON.stringify(x.project.threads)}:${(x.pins || []).length}:${(x.files || []).map(f => f.status).join()}:${x.project.metric?.value ?? ''}:${x.purchases?.rows.map(r => r.status).join()}:${x.msgs.length}:${x.msgs.at(-1)?.id}:${x.tasks.map(t => t.status + t.asg).join()}:${x.orders.map(o => o.status).join()}:${x.gates.map(g => g.status).join()}:${x.proposals.map(p => p.status).join()}` : '';
 
 export async function load() {
   list = await get('/projects');
@@ -75,6 +76,23 @@ const mdd = s => (s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : '');
 const byId = (arr, id) => arr.find(x => x.id === id);
 const initial = s => esc(String(s || '?').slice(0, 1));
 const hue = uid => { let h = 0; for (const c of String(uid)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 40% 42%)`; };
+// v5.7 슬랙·디스코드식 메시지 기능(답글·반응·수정·고정·검색·멘션·스레드 설정)은 pjtChat.js
+let divider = { key: '', id: '' };      // '여기부터 새 글' 줄: 스레드에 들어올 때 안 읽은 첫 글
+async function loadOlder() {
+  const first = allMsgs()[0];
+  if (!first || !d) return false;
+  const pid = d.project.id;
+  const r = await get(`/projects/${encodeURIComponent(pid)}/messages?before=${encodeURIComponent(first.t)}&before_id=${encodeURIComponent(first.id)}`);
+  if (olderPid !== pid) { older = []; olderPid = pid; }
+  older = [...r.msgs, ...older]; olderMore = r.more;
+  chat.seen += r.msgs.filter(m => m.th === th).length;          // 앞에 붙인 글은 새 글이 아니다
+  return r.msgs.length > 0;
+}
+pc.bind({
+  d: () => d, th: () => th, setTh: x => { th = x; drawer = null; }, allMsgs: () => allMsgs(), nm: u => nm(u), hue: u => hue(u), initial: s => initial(s),
+  when: t => when(t), loadOlder, later: fn => setTimeout(fn, 60),
+  mention: name => { draft = pc.fillMention(draft, name); setTimeout(() => { const i = document.getElementById('pjt-inp'); i?.focus(); i?.setSelectionRange(draft.length, draft.length); }, 30); },
+});
 
 // ---------- 스레드 새 글 표시(v4.80) ----------
 // 이 기기에서 스레드별로 마지막으로 본 시각을 기억한다. 처음 연 방은 모두 읽은 것으로 시작하고,
@@ -98,18 +116,25 @@ function unread() {
     const s = m[t.id], list = inTh(t.id);
     const i = s?.id ? list.findIndex(x => x.id === s.id) : -1;
     const after = i >= 0 ? list.slice(i + 1) : list.filter(x => x.t > (s?.t || ''));   // 본 글이 목록에서 밀려났으면 시각으로
-    out[t.id] = { n: after.filter(x => x.who !== S.user.id).length, fresh: !s && t.id !== 'main' };
+    const others = after.filter(x => x.who !== S.user.id);
+    out[t.id] = { n: others.length, at: others.filter(pc.mentionsMe).length, fresh: !s && t.id !== 'main' };
   }
   return out;
 }
-const badge = u => u.fresh ? `<span class="th-n new" aria-label="새 스레드${u.n ? ` · 새 글 ${u.n}개` : ''}">새${u.n ? ' ' + Math.min(u.n, 99) : ''}</span>`
+const badge = u => u.at ? `<span class="th-n at" aria-label="나를 부른 글 ${u.at}개 · 새 글 ${u.n}개">@${u.at > 99 ? '99+' : u.at}</span>` : u.fresh ? `<span class="th-n new" aria-label="새 스레드${u.n ? ` · 새 글 ${u.n}개` : ''}">새${u.n ? ' ' + Math.min(u.n, 99) : ''}</span>`
   : u.n ? `<span class="th-n" aria-label="새 글 ${u.n}개">${u.n > 99 ? '99+' : u.n}</span>` : '';
 function threadBar() {
-  const subs = d.project.threads.filter(t => t.id !== 'main');
-  if (!subs.length) return '';
   const u = unread();
-  const b = t => `<button class="th-bub ${th === t.id ? 'on' : ''}" data-act="pjt-th" data-id="${esc(t.id)}" ${th === t.id ? 'aria-current="true"' : ''}># ${esc(t.name)}${th === t.id ? '' : badge(u[t.id])}</button>`;
-  return `<nav class="th-bar" aria-label="스레드 바로 가기">${d.project.threads.map(b).join('')}</nav>`;
+  const b = t => `<button class="th-bub ${th === t.id ? 'on' : ''} ${t.archived ? 'arch' : ''}" data-act="pjt-th" data-id="${esc(t.id)}" ${th === t.id ? 'aria-current="true"' : ''}>${t.archived ? '🗄 ' : '# '}${esc(t.name)}${th === t.id ? '' : badge(u[t.id])}</button>`;
+  const shown = d.project.threads.filter(t => !t.archived || t.id === th);
+  const cur = d.project.threads.find(t => t.id === th);
+  const pins = pc.pinCount(), mine = pc.myNewCount();
+  const tools = `<span class="th-tools">${pc.canManage(th) ? `<button class="th-tool" data-act="pjt-ts" data-th="${esc(th)}" title="스레드 설정(이름·주제·보관)" aria-label="스레드 설정">⚙</button>` : ''}
+    <button class="th-tool" data-act="pjt-search" title="대화 검색" aria-label="대화 검색">🔍</button>
+    <button class="th-tool" data-act="pjt-pins" title="고정된 메시지" aria-label="고정된 메시지 ${pins}개">📌${pins ? `<b>${pins}</b>` : ''}</button>
+    <button class="th-tool" data-act="pjt-mine" title="내 답글 스레드" aria-label="내 답글 스레드${mine ? ` · 새 답글 ${mine}개` : ''}">💬${mine ? `<span class="th-n">${mine}</span>` : ''}</button></span>`;
+  const topic = cur?.topic ? `<div class="th-topic" title="스레드 주제"><b>주제</b> ${esc(cur.topic)}</div>` : '';
+  return `<nav class="th-bar" aria-label="스레드 바로 가기">${shown.map(b).join('')}${tools}</nav>${topic}`;
 }
 
 // ---------- 좌측 ----------
@@ -118,11 +143,14 @@ function left() {
   const item = p => `<button class="item ${d?.project.id === p.id ? 'on' : ''}" data-act="pjt-open" data-id="${esc(p.id)}" data-skel="#pjt-center" data-skel-kind="card" data-skel-n="4" ${d?.project.id === p.id ? 'aria-current="page"' : ''}>
     <span style="min-width:0"><span class="block">${pjtTitle(p)}</span><span class="sub">${esc(p.code)} · ${p.closed ? '완료(읽기 전용)' : `${esc(p.my_role || '열람')} · ${esc(p.phase)} · 예산 ${p.pct}%`}</span></span></button>`;
   const u = d ? unread() : {};
-  const threads = d ? d.project.threads.map(t => `<button class="item ${th === t.id ? 'on' : ''}" data-act="pjt-th" data-id="${esc(t.id)}" style="padding-left:1.6rem;display:flex;align-items:center;gap:.4rem"><span class="trunc grow"># ${esc(t.name)}</span>${th === t.id ? '' : badge(u[t.id])}</button>`).join('') : '';
+  const thBtn = t => `<button class="item ${th === t.id ? 'on' : ''}" data-act="pjt-th" data-id="${esc(t.id)}" style="padding-left:1.6rem;display:flex;align-items:center;gap:.4rem"><span class="trunc grow"># ${esc(t.name)}</span>${th === t.id ? '' : badge(u[t.id])}</button>`;
+  const threads = d ? d.project.threads.filter(t => !t.archived).map(thBtn).join('') : '';
+  const arch = d ? d.project.threads.filter(t => t.archived) : [];
   return `<aside class="m-left ${drawer === 'left' ? 'open' : ''}" aria-label="프로젝트 목록">
     <div style="padding:1rem 1rem .5rem"><div class="bold" style="font-size:1rem">PJT수행</div><div class="small side-muted">${esc(S.user.name)} · 참여 ${open.length}건</div></div>
     <div class="grp">진행 중</div>${open.map(item).join('') || '<div class="side-note">참여 중인 프로젝트가 없습니다.</div>'}
     ${d ? `<div class="grp">스레드 · ${esc(d.project.code)}</div>${threads}` : ''}
+    ${arch.length ? `<div class="grp">보관된 스레드</div>${arch.map(thBtn).join('').replace(/># /g, '>🗄 ')}` : ''}
     ${done.length ? `<div class="grp">완료 보관</div>${done.map(item).join('')}` : ''}
     <div style="margin-top:auto;padding:1rem"><button class="side-btn" style="opacity:1" data-act="page" data-id="reg">+ 새 PJT 등록(예산 결의)</button></div>
   </aside>`;
@@ -263,9 +291,10 @@ function rowHtml(m) {
     : `<div class="avatar" style="background:${hue(m.who)}" aria-hidden="true">${initial(who)}</div>`;
   const used = d.tasks.some(t => t.from_msg === m.id);
   const body = m.kind === 'card' ? withMs(cardOf(m.card), MS.get(cardKey(m.card)))
-    : `<div class="bubble" style="white-space:pre-wrap;word-break:break-word">${esc(m.text)}</div>${m.kind === 'text' && m.who !== 'ai' && m.who !== 'bot' && !m.text.startsWith('/') && !m.text.startsWith('@') && can('pjt', 'propose') && !used
-      ? `<button class="btn tiny totask" data-act="pjt-msg2task" data-id="${m.id}" title="이 말풍선을 할일로 등록">할일로 등록</button>` : ''}`;
-  return `<div class="mrow ${mine ? 'mine' : ''}"${m.kind === 'card' ? ` data-card="${esc(cardKey(m.card))}"` : ''}>${mine ? '' : av}<div class="mcol"><div class="small muted" style="margin-bottom:.15rem">${mine ? '' : esc(who) + ' · '}${hm(m.t)}${m.t && m.t.slice(0, 10) !== nowIso().slice(0, 10) ? ' ' + mdd(m.t) : ''}</div>${body}</div></div>`;
+    : pc.bubble(m, m.kind === 'text' && !m.deleted && m.who !== 'ai' && m.who !== 'bot' && !m.text.startsWith('/') && !m.text.startsWith('@') && can('pjt', 'propose') && !used && pc.editing() !== m.id
+      ? `<button class="btn tiny totask" data-act="pjt-msg2task" data-id="${m.id}" title="이 말풍선을 할일로 등록">할일로 등록</button>` : '');
+  const line = divider.id === m.id ? '<div class="new-line" role="separator"><span>여기부터 새 글</span></div>' : '';
+  return `${line}<div class="mrow ${mine ? 'mine' : ''}" data-mid="${esc(m.id)}"${m.kind === 'card' ? ` data-card="${esc(cardKey(m.card))}"` : ''}>${mine ? '' : av}<div class="mcol"><div class="small muted" style="margin-bottom:.15rem">${mine ? '' : esc(who) + ' · '}${hm(m.t)}${m.t && m.t.slice(0, 10) !== nowIso().slice(0, 10) ? ' ' + mdd(m.t) : ''} ${pc.pinTag(m)}</div>${body}${pc.below(m)}</div>${pc.toolbar(m)}</div>`;
 }
 
 // ---------- 우측 ----------
@@ -326,6 +355,7 @@ function right() {
 }
 
 const pop = () => {
+  if (!draft.startsWith('/')) { const mp = pc.mentionPop(draft, true); if (mp) return mp; }
   if (!draft.startsWith('/') && !draft.startsWith('@')) return '';
   const hits = d.help.filter(([c]) => c.startsWith(draft.split(' ')[0]) || draft === '/' || draft === '@');
   return hits.map(([c, n]) => `<button data-act="pjt-pick" data-cmd="${esc(c.split(' ')[0])}"><b>${esc(c)}</b><span class="muted">${esc(n)}</span></button>`).join('');
@@ -336,6 +366,12 @@ export function html() {
     return `<div class="wrap" style="max-width:40rem"><div class="pane center"><div class="bold mb">참여 중인 프로젝트가 없습니다</div>
       <p class="muted">PJT등록 탭에서 예산 결의서를 상신하고 결재가 끝나면 프로젝트 방이 자동으로 열립니다.</p><button class="btn btn-p" data-act="page" data-id="reg">PJT등록으로 이동</button></div></div>`;
   }
+  const dk = `${d.project.id}|${th}`;
+  if (divider.key !== dk) {        // v5.7 스레드에 들어올 때 안 읽은 첫 글 위에 '여기부터 새 글'
+    const s = (seenMap() || {})[th], list = inTh(th), i = s?.id ? list.findIndex(x => x.id === s.id) : -1;
+    const first = s ? (i >= 0 ? list.slice(i + 1) : list.filter(x => x.t > (s.t || ''))).find(x => x.who !== S.user.id && x.kind !== 'system') : null;
+    divider = { key: dk, id: first?.id || '' };
+  }
   markSeen();                     // 지금 보고 있는 스레드는 읽은 것으로
   indexMs();
   const p = d.project, msgs = allMsgs().filter(m => m.th === th);
@@ -344,7 +380,9 @@ export function html() {
   const newBtn = fresh ? `<button class="btn btn-p tiny chat-new" data-act="pjt-chat-bottom" aria-label="새 글 ${fresh}개, 맨 아래로">새 글 ${fresh}개 ↓</button>` : '';
   const thName = p.threads.find(t => t.id === th)?.name || '전체';
   const pp = pop();
-  const foot = !d.can_chat
+  const foot = d.can_chat && pc.archived(th)
+    ? `<footer class="m-foot"><div class="m-input small muted" style="justify-content:center;gap:.5rem">🗄 보관된 스레드입니다(읽기 전용).${pc.canManage(th) ? ` <button class="btn tiny" data-act="pjt-ts" data-th="${esc(th)}">스레드 설정</button>` : ''}</div></footer>`
+    : !d.can_chat
     ? `<footer class="m-foot"><div class="m-input small muted" style="justify-content:center">${p.closed ? '완료된 프로젝트는 읽기 전용으로 보관됩니다.' : '투입 인력이 아니어서 열람만 할 수 있습니다.'}</div></footer>`
     : `<footer class="m-foot"><div id="m-pop" class="m-pop" style="display:${pp ? 'block' : 'none'}">${pp}</div>
       ${d.closing ? '<div class="m-chips"><span class="chip warn">완료 보고 결재 중</span><span class="small muted">결재가 끝날 때까지 대화만 할 수 있습니다(발주·할일·단계·실적 잠금). 반려·회수되면 다시 열립니다.</span><button class="btn chip-end" data-act="pjt-guide">사용 방법</button></div>' : d.readonly ? '<div class="m-chips"><span class="small muted">투입 인력이 아니라 대화만 참여합니다(할일·발주·단계·에이전트는 투입 인력 권한 필요).</span><button class="btn chip-end" data-act="pjt-guide">사용 방법</button></div>' : `<div class="m-chips">${[['/할일 ', '할일'], ['/발주 ', '발주'], ['/스레드 ', '스레드'], ['@에이전트 ', '@에이전트']].map(([c, n]) => `<button class="btn" data-act="pjt-pick" data-cmd="${esc(c.trim())}">${n}</button>`).join('')}
@@ -352,7 +390,7 @@ export function html() {
         ${can('pjt', 'propose') && d.stage_type !== 'quant' ? '<button class="btn" data-act="pjt-gate-propose">단계 전환 제안</button>' : ''}
         <button class="btn chip-end" data-act="pjt-guide" aria-haspopup="dialog">사용 방법</button></div>`}
       ${canOrder() ? po.html(d) : ''}${canUpload() ? docs.uploadPanel(d) : ''}
-      <div class="m-input"><textarea id="pjt-inp" rows="1" class="fld" data-enter="pjt-send" aria-label="메시지 입력" placeholder="# ${esc(thName)}에 메시지 · / 명령어 · @에이전트">${esc(draft)}</textarea>
+      <div class="m-input"><textarea id="pjt-inp" rows="1" class="fld" data-enter="pjt-send" aria-label="메시지 입력" placeholder="# ${esc(thName)}에 메시지 · / 명령어 · @이름 · @에이전트">${esc(draft)}</textarea>
         <button class="btn btn-p" data-act="pjt-send" style="padding:.5rem 1rem">전송</button></div></footer>`;
   return `<div class="msgr">${drawer ? '<div class="m-scrim" data-act="pjt-drawer" data-side=""></div>' : ''}${left()}
     <section class="m-center" id="pjt-center" aria-label="프로젝트 대화">
@@ -364,7 +402,7 @@ export function html() {
       ${threadBar()}${docs.mdSheet()}${docs.dropHint()}
       <div id="pjt-chat" class="m-chat" role="log" aria-live="polite">${more}${msgs.map(rowHtml).join('') || '<div class="center muted small" style="padding:2rem">아직 메시지가 없습니다.</div>'}${newBtn}</div>
       ${foot}
-    </section>${right()}</div>${pd.modalHtml(d)}${msModal()}`;
+    </section>${right()}</div>${pd.modalHtml(d)}${msModal()}${pc.sheets()}`;
 }
 
 const canUpload = () => !!d && !d.readonly && !d.closing;
@@ -406,10 +444,14 @@ export function afterRender() {
   }
   const i = document.getElementById('pjt-inp');
   if (i) { i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 120) + 'px'; }
+  pc.after();
+  pc.syncReply().then(ch => { if (ch) globalThis.dispatchEvent(new Event('wh:render')); });   // 남이 단 답글을 열린 답글 창에도
 }
 
 export async function act(a, el) {
   const pid = d?.project.id;
+  const pr = a.startsWith('pjt-') ? await pc.act(a, el) : undefined;
+  if (pr !== undefined) { if (pr === true) S.pjtId = pid; return pr; }
   if (a.startsWith('fd-')) {
     const r = await docs.act(a, el, pid, th);
     if (r === 'keep') return 'keep';
@@ -417,21 +459,17 @@ export async function act(a, el) {
     if (r === 'render') setTimeout(() => document.getElementById('fd-title')?.focus(), 30);
     return false;
   }
-  if (a === 'pjt-open') { S.pjtId = el.dataset.id; th = 'main'; drawer = null; if (el.dataset.id !== olderPid) { older = []; olderPid = ''; olderMore = false; } return true; }
+  if (a === 'pjt-open') { pc.reset(); S.pjtId = el.dataset.id; th = 'main'; drawer = null; if (el.dataset.id !== olderPid) { older = []; olderPid = ''; olderMore = false; } return true; }
   if (a === 'pjt-th') { th = el.dataset.id; drawer = null; return false; }
   if (a === 'pjt-drawer') { drawer = el.dataset.side || null; return false; }
   if (a === 'pjt-perm') { showPerm = !showPerm; return false; }
   if (a === 'pjt-chat-bottom') { chat.bottom = true; return false; }
   if (a === 'pjt-older') {
-    const first = allMsgs()[0];
-    if (!first) return false;
-    const r = await get(`/projects/${encodeURIComponent(pid)}/messages?before=${encodeURIComponent(first.t)}&before_id=${encodeURIComponent(first.id)}`);
-    if (olderPid !== pid) { older = []; olderPid = pid; }
-    older = [...r.msgs, ...older]; olderMore = r.more;
-    chat.seen += r.msgs.filter(m => m.th === th).length;          // 앞에 붙인 글은 새 글이 아니다
     const c = document.getElementById('pjt-chat');
-    if (c) { chat.fromBottom = c.scrollHeight - c.scrollTop; chat.anchor = 'older'; chat.bottom = false; chat.top = c.scrollTop; }
-    if (!r.msgs.length) toast('더 앞선 대화가 없습니다.');
+    const fb = c ? c.scrollHeight - c.scrollTop : 0, top = c?.scrollTop || 0;
+    const got = await loadOlder();
+    if (c) { chat.fromBottom = fb; chat.anchor = 'older'; chat.bottom = false; chat.top = top; }
+    if (!got) toast('더 앞선 대화가 없습니다.');
     return false;
   }
   if (a === 'pjt-ms') { msOpen = !msOpen; msF = ''; return false; }
@@ -501,6 +539,7 @@ export async function act(a, el) {
 }
 
 export function input(el) {
+  if (pc.input(el)) return;
   if (docs.input(el)) return;
   if (d && po.input(el, d)) return;
   if (el.id !== 'pjt-inp') return;
@@ -511,6 +550,7 @@ export function input(el) {
 }
 
 export async function change(el) {
+  if (pc.change(el)) return;
   if (d && po.change(el, d)) return 'rerender';
   if (el.id === 'fd-file') {
     const ok = docs.pick(el.files?.[0]);

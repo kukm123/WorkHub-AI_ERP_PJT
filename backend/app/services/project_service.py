@@ -276,7 +276,8 @@ def detail(ctx, pid, user) -> dict:
     me = acting_role(p, user)
     tasks = ctx.repo.find("tasks", where={"pid": pid}, order_by="t")
     orders = ctx.repo.find("orders", where={"pid": pid}, order_by="t")
-    every = ctx.repo.find("pjt_msgs", where={"pid": pid}, order_by="t")
+    from app.services.pjt_chat import REACTS, flow
+    every = flow(ctx.repo.find("pjt_msgs", where={"pid": pid}, order_by="t"))     # v5.7 답글은 원글 아래로(흐름에서 뺌)
     msgs = every[-MSG_LIMIT:]
     docs = [d for d in ctx.repo.find("approvals") if d.get("pid") == pid or d["id"] == p.get("doc_id")]
     perms, g = normalize(p.get("perms")), group_of(me)
@@ -291,7 +292,9 @@ def detail(ctx, pid, user) -> dict:
         "roster": roster, "mm": mm, "labor": labor_summary(ctx, p, roster, rows), "tasks": tasks, "orders": orders,
         "gates": ctx.repo.find("gates", where={"pid": pid}, order_by="t"),
         "proposals": ctx.repo.find("proposals", where={"pid": pid}, order_by="t"),
-        "msgs": msgs, "msgs_older": max(0, len(every) - MSG_LIMIT), "names": names(ctx), "help": HELP,
+        "pins": [m for m in every if m.get("pin") and not m.get("deleted")],
+        "msgs": msgs, "msgs_older": max(0, len(every) - MSG_LIMIT), "names": names(ctx), "help": HELP, "reacts": REACTS,
+        "people": [{"id": r["uid"], "name": names(ctx).get(r["uid"], r["uid"]), "role": r.get("role", "")} for r in p["roster"]],
         "files": [{k: f.get(k) for k in ("id", "th", "title", "name", "ext", "size", "by", "t", "status", "ai", "summary", "note", "md_chars", "truncated", "tries", "fail")}
                   for f in _docs_healed(ctx, pid)], "doc_notice": DOC_NOTICE,
         "docs": [{"id": d["id"], "no": d["no"], "kind": d["kind"], "title": d["title"], "status": d["status"]} for d in docs],
@@ -300,9 +303,10 @@ def detail(ctx, pid, user) -> dict:
 
 def older_msgs(ctx, pid, user, before: str, before_id: str = "", limit: int = MSG_LIMIT) -> dict:
     """v5.6b 최근 MSG_LIMIT 개보다 앞선 대화: before(시각)·before_id 보다 앞선 글을 최근 쪽부터 limit 개. more = 그보다 더 앞선 글이 있는지."""
+    from app.services.pjt_chat import flow
     guard_view(ctx, pid, user)
     limit = max(1, min(int(limit or MSG_LIMIT), MSG_LIMIT))
-    every = ctx.repo.find("pjt_msgs", where={"pid": pid}, order_by="t")
+    every = flow(ctx.repo.find("pjt_msgs", where={"pid": pid}, order_by="t"))
     cut = len(every)
     for i, m in enumerate(every):
         if m["t"] > before or (m["t"] == before and (not before_id or m["id"] == before_id)):
@@ -320,7 +324,7 @@ def add_thread(ctx, pid, user, name: str) -> dict:
         raise bad_request("스레드 이름을 입력하세요.")
     if any(t["name"] == name for t in p["threads"]):
         raise conflict("같은 이름의 스레드가 있습니다.")
-    th = {"id": "t" + str(len(p["threads"])), "name": name}
+    th = {"id": "t" + str(len(p["threads"])), "name": name, "by": user["id"]}
     ctx.repo.update("projects", pid, {"threads": p["threads"] + [th]})
     sys(ctx, pid, f"서브 스레드 '{name}' 개설 · 투입 인력 {len(p['roster'])}명만 참여할 수 있습니다", th["id"])
     return th
@@ -333,8 +337,10 @@ def _thread(p, th):
 def send(ctx, pid, user, th: str, text: str) -> dict:
     """메시지 전송. '/'로 시작하면 명령, '@에이전트'로 시작하면 에이전트 호출.
     소유자·전사 관리자는 투입 인력이 아니어도 대화할 수 있다(명령·에이전트는 투입 인력 권한이 필요해 안내만 남는다)."""
+    from app.services.pjt_chat import guard_open_thread
     p = guard_write(ctx, pid, user, chat=True)
     th, text = _thread(p, th), (text or "").strip()
+    guard_open_thread(p, th)
     if not text:
         raise bad_request("내용을 입력하세요.")
     if len(text) > 2000:

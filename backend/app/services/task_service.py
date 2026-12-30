@@ -31,7 +31,7 @@ def create(ctx, pid, user, f: dict, by_proposal=False) -> dict:
 
 def from_message(ctx, mid, user) -> dict:
     m = ctx.repo.get("pjt_msgs", mid)
-    if not m or m.get("kind") != "text":
+    if not m or m.get("kind") != "text" or m.get("deleted"):
         raise not_found("메시지를 찾을 수 없습니다.")
     text = (m.get("text") or "").strip()
     if m.get("who") in ("bot", "ai", "sys", "system") or text.startswith(("/", "@")):    # v5.6b 화면 버튼과 같은 기준

@@ -160,6 +160,59 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 .th-bub.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .th-n{flex:none;min-width:1.15rem;height:1.15rem;padding:0 .3rem;border-radius:999px;background:#d64545;color:#fff;font-size:.68rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center;line-height:1}
 .th-n.new{background:var(--accent)}
+.th-n.at{background:#d64545;box-shadow:0 0 0 2px #fff inset}
+/* v5.7 슬랙·디스코드식 대화: 도구 줄 · 주제 · 반응 · 답글 · 수정 · 고정 · 검색 · 새 글 구분선 */
+.th-bub.arch{opacity:.75;font-style:italic}
+.th-tools{margin-left:auto;display:inline-flex;gap:.2rem;flex:none;position:sticky;right:0;background:var(--surface);padding-left:.35rem}
+.th-tool{display:inline-flex;align-items:center;gap:.2rem;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:.25rem .5rem;font-size:.85rem;cursor:pointer;color:var(--ink)}
+.th-tool:hover{border-color:var(--accent)}.th-tool b{font-size:.72rem}
+.th-topic{flex:none;padding:.3rem .9rem;font-size:.78rem;color:var(--muted);background:var(--surface);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th-topic b{color:var(--ink);margin-right:.35rem}
+.mrow{position:relative}
+.mtools{position:absolute;top:-.55rem;right:1rem;display:none;gap:.1rem;background:var(--surface);border:1px solid var(--line);border-radius:.6rem;box-shadow:0 4px 14px rgba(0,0,0,.12);padding:.12rem;z-index:3}
+.mrow.mine .mtools{right:auto;left:1rem}
+.mrow:hover .mtools,.mtools:focus-within,.mtools.show{display:inline-flex}
+.mt-b{border:0;background:transparent;border-radius:.4rem;padding:.2rem .35rem;cursor:pointer;font-size:.9rem;line-height:1}
+.mt-b:hover,.mt-b:focus-visible{background:var(--sunken)}
+.mt-more{display:none;align-self:flex-start;border:0;background:transparent;color:var(--muted);font-size:1.1rem;padding:0 .25rem;cursor:pointer;line-height:1}
+@media (hover:none){.mrow:hover .mtools{display:none}.mrow .mtools.show{display:inline-flex;top:-1.6rem}.mt-more{display:block}.mt-b{padding:.35rem .5rem;font-size:1rem}}
+.rx-row{display:flex;flex-wrap:wrap;gap:.25rem;margin-top:.25rem;max-width:min(34rem,100%)}
+.rx{display:inline-flex;align-items:center;gap:.2rem;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:.08rem .45rem;font-size:.8rem;cursor:pointer;color:var(--ink)}
+.rx b{font-size:.72rem}.rx.on{background:var(--accent-soft);border-color:var(--accent)}
+.rx:disabled{cursor:default}
+.rx-pick{display:inline-flex;gap:.1rem;border:1px solid var(--line);border-radius:999px;background:var(--surface);padding:.05rem .25rem;box-shadow:0 2px 8px rgba(0,0,0,.1)}
+.rx-pick button{border:0;background:transparent;font-size:1rem;padding:.1rem .25rem;border-radius:.4rem;cursor:pointer}.rx-pick button:hover{background:var(--sunken)}
+.re-line{display:inline-flex;align-items:center;gap:.35rem;margin-top:.25rem;border:1px solid transparent;background:transparent;border-radius:.5rem;padding:.15rem .4rem .15rem .2rem;cursor:pointer;font-size:.78rem;color:var(--accent)}
+.re-line:hover{background:var(--surface);border-color:var(--line)}.re-line .muted{font-weight:400}
+.re-line.new b::after{content:'';display:inline-block;width:.45rem;height:.45rem;border-radius:50%;background:#d64545;margin-left:.3rem;vertical-align:middle}
+.avatar.xs{width:1.25rem;height:1.25rem;font-size:.55rem}
+.re-quote{display:block;border:0;background:transparent;color:var(--muted);font-size:.74rem;padding:0 0 .15rem;cursor:pointer;text-align:left;max-width:min(34rem,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bubble.del{color:var(--muted);font-style:italic;background:transparent;border-style:dashed}
+.bubble.edit{min-width:min(26rem,80vw)}.bubble.edit textarea{width:100%;min-height:3.2rem;resize:vertical}
+.ment{background:var(--accent-soft);color:var(--accent);border-radius:.3rem;padding:0 .15rem;font-weight:600}
+.ment.me{background:#fde9b3;color:#7a4b00}
+.bubble.ment-me{box-shadow:inset 3px 0 0 #e0a100;background:#fff8e3}
+.mine .bubble.ment-me{background:var(--accent-soft)}
+.edited{font-size:.7rem}
+.pin-tag{display:inline-block;font-size:.68rem;color:#8a5a00;background:#fff3d6;border-radius:.3rem;padding:0 .3rem;margin-left:.2rem}
+.new-line{display:flex;align-items:center;gap:.5rem;margin:.6rem 1rem .2rem;color:#d64545;font-size:.72rem;font-weight:700}
+.new-line::before,.new-line::after{content:'';flex:1;border-top:1px solid #e9a5a5}
+.hit-flash .bubble,.hit-flash .card{outline:3px solid #e0a100;outline-offset:2px;transition:outline-color .3s}
+.re-sheet{width:min(30rem,100%)}
+.re-body{padding:.5rem 0}.re-body .mrow{padding:.3rem .8rem}.re-body .bubble{max-width:100%}
+.re-root{padding-bottom:.3rem;border-bottom:1px solid var(--line);background:var(--sunken)}
+.re-sep{display:flex;align-items:center;gap:.5rem;margin:.5rem .9rem;color:var(--muted);font-size:.72rem}.re-sep::after{content:'';flex:1;border-top:1px solid var(--line)}
+.re-foot{flex-direction:column;align-items:stretch;position:relative;padding-bottom:calc(.7rem + env(safe-area-inset-bottom))}
+.re-foot textarea{width:100%;resize:none;min-height:2.6rem}
+.re-foot .m-pop{left:.8rem;right:.8rem}
+.hits{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}
+.hit{display:flex;flex-direction:column;gap:.15rem;width:100%;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:.6rem;padding:.5rem .7rem;cursor:pointer;color:var(--ink)}
+.hit:hover{border-color:var(--accent)}.hit.new{border-color:#d64545}
+.hit-t{font-size:.85rem;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.hit mark{background:#fde9b3;color:inherit;border-radius:.2rem}
+.new-t{color:#d64545}
+@media (max-width:560px){.th-tool{padding:.25rem .4rem}.re-sheet{width:100%}}
+@media (prefers-color-scheme: dark){.ment.me{background:#4a3a10;color:#ffd77a}.bubble.ment-me{background:#2b2714}.pin-tag{background:#3a2e12;color:#ffd77a}.hit mark{background:#4a3a10}.th-n.at{box-shadow:none}}
 /* PJT 마일스톤(v4.81): 카드 안 진행 기록 + 기록 모달 */
 .ms-box{margin-top:.6rem;padding-top:.5rem;border-top:1px dashed var(--line)}
 .ms-k{font-size:.72rem;font-weight:700;color:var(--muted);margin-bottom:.25rem}

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from app.auth.roles import active_user, get_ctx
 from app.domain.regime import org_path
-from app.services import approval_service, close_service, pjt_agent, pjt_docs
+from app.services import approval_service, close_service, pjt_agent, pjt_chat, pjt_docs
 from app.services import project_service as svc
 from app.services.settings_service import load_cfg
 
@@ -30,6 +30,29 @@ class NameIn(BaseModel):
 
 class ThIn(BaseModel):
     th: str = "main"
+
+
+class ReplyIn(BaseModel):
+    text: str
+    also: bool = False
+
+
+class TextIn(BaseModel):
+    text: str
+
+
+class ReactIn(BaseModel):
+    e: str
+
+
+class PinIn(BaseModel):
+    on: bool = True
+
+
+class ThreadUpd(BaseModel):
+    name: str | None = None
+    topic: str | None = None
+    archived: bool | None = None
 
 
 class DecideIn(BaseModel):
@@ -116,6 +139,53 @@ def send(pid: str, b: MsgIn, ctx=Depends(get_ctx), user=Depends(active_user)):
 @router.post("/projects/{pid}/threads")
 def add_thread(pid: str, b: NameIn, ctx=Depends(get_ctx), user=Depends(active_user)):
     return svc.add_thread(ctx, pid, user, b.name)
+
+
+# ---------- v5.7 답글·반응·수정·삭제·고정·검색·스레드 관리 ----------
+@router.patch("/projects/{pid}/threads/{tid}")
+def update_thread(pid: str, tid: str, b: ThreadUpd, ctx=Depends(get_ctx), user=Depends(active_user)):
+    with ctx.repo.atomic():
+        return pjt_chat.update_thread(ctx, pid, tid, user, b.model_dump())
+
+
+@router.get("/projects/{pid}/search")
+def search(pid: str, q: str = "", ctx=Depends(get_ctx), user=Depends(active_user)):
+    return pjt_chat.search(ctx, pid, user, q)
+
+
+@router.get("/pjt-msgs/{mid}/replies")
+def replies(mid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return pjt_chat.replies(ctx, mid, user)
+
+
+@router.post("/pjt-msgs/{mid}/replies")
+def reply(mid: str, b: ReplyIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    with ctx.repo.atomic():
+        return pjt_chat.reply(ctx, mid, user, b.text, b.also)
+
+
+@router.patch("/pjt-msgs/{mid}")
+def edit_msg(mid: str, b: TextIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    with ctx.repo.atomic():
+        return pjt_chat.edit(ctx, mid, user, b.text)
+
+
+@router.delete("/pjt-msgs/{mid}")
+def delete_msg(mid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
+    with ctx.repo.atomic():
+        return pjt_chat.delete(ctx, mid, user)
+
+
+@router.post("/pjt-msgs/{mid}/react")
+def react(mid: str, b: ReactIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    with ctx.repo.atomic():
+        return pjt_chat.react(ctx, mid, user, b.e)
+
+
+@router.post("/pjt-msgs/{mid}/pin")
+def pin(mid: str, b: PinIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    with ctx.repo.atomic():
+        return pjt_chat.pin(ctx, mid, user, b.on)
 
 
 @router.post("/projects/{pid}/gate")

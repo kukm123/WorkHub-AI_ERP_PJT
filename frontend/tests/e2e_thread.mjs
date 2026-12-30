@@ -73,14 +73,14 @@ ok(String(badge).startsWith('새'), '안 들어가 본 스레드는 [새] 표시
 const menu = await ev(`[...document.querySelectorAll('.m-left [data-act="pjt-th"]')].map(x=>x.innerText.replace(/\s+/g,' ').trim())`);
 ok(menu.some(x => x.includes('QA 일정 논의') && x.includes('새')), '좌측 메뉴에도 스레드 + [새]: ' + menu.join(' | '));
 await shot('th-bar-fm', 1400); await shot('th-bar-fm', 390);
-await click('.th-bub[data-id]:not(.on):last-child');
+await click('.th-bub[data-id]:not(.on):last-of-type');
 let t = await text();
 ok(t.includes('DB 이중화 방식 정해요') && await ev(`document.querySelector('.th-bub.on')?.innerText.includes('QA 일정')`), '버블 누르면 바로 그 스레드로');
 await click('.th-bub[data-id="main"]');
 ok(!(await ev(`[...document.querySelectorAll('.th-bub')].find(x=>x.innerText.includes('QA 일정'))?.querySelector('.th-n')`)), '들어갔다 나오면 표시 사라짐');
 // PM 이 글을 더 쓰면 숫자로
 await login('u_me'); await enter();
-await click('.th-bub[data-id]:not(.on):last-child');
+await click('.th-bub[data-id]:not(.on):last-of-type');
 await say('결정은 금요일까지');
 await login('u_fm'); await enter();
 const n2 = await ev(`[...document.querySelectorAll('.th-bub')].find(x=>x.innerText.includes('QA 일정'))?.querySelector('.th-n')?.innerText`);
