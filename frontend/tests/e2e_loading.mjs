@@ -55,12 +55,12 @@ try {
   await slow(500);
   await clickNow('[data-act="page"][data-id="att"]');
   ok(await until(`!!document.querySelector('#page .spin')`, 2000), '느린 탭 이동(근태) → 본문 전체 스피너');
-  ok(await until(`document.body.innerText.includes('내 근태와 일정')`, 15000) && !(await ev(`!!document.querySelector('#page .spin')`)), '불러오면 근태 화면으로 바뀜');
+  ok(await until(`!!document.querySelector('.att-tabs') && document.body.innerText.includes('캘린더')`, 15000) && !(await ev(`!!document.querySelector('#page .spin')`)), '불러오면 근태 화면으로 바뀜');
 
   // 4) 일부 영역 조회(캘린더 다음 달) → 그 영역만 스켈레톤, 나머지 화면은 그대로
   await clickNow('[data-act="cal-nav"][data-d="1"]');
   ok(await until(`!!document.querySelector('#cal-body .skel')`, 2000), '캘린더 [›] → 캘린더 영역만 스켈레톤');
-  ok(await ev(`document.body.innerText.includes('주간 근무시간') && !document.querySelector('#page .spin')`), '그동안 나머지 화면(주간 근무시간 등)은 그대로');
+  ok(await ev(`document.body.innerText.includes('내가 기록하는 투두') && !document.querySelector('#page .spin')`), '그동안 나머지 화면(투두 등)은 그대로');
   ok(await until(`!document.querySelector('#cal-body .skel') && document.querySelectorAll('#cal-body .cal-c').length >= 35`, 15000), '불러오면 캘린더로 바뀜');
 
   // 5) 설정 > 관리 탭 → 본문만 스켈레톤

@@ -409,7 +409,7 @@ const TYPE = { fixed: '일반', flex: '시차', field: '외근', free: '자율' 
 const rgDesc = r => `${TYPE[r.type]} · 주 ${r.target}시간` + (r.type === 'fixed' || r.type === 'flex' ? `, ${r.start}~${r.end}, 휴게 ${r.brk}분 자동 차감, 지각·조퇴 판정`
   : r.type === 'field' ? `, GPS 인정 시간대 ${r.start}~${r.end} 안에 기록이 1회라도 있으면 1일 ${(r.target / 5).toFixed(1)}시간 인정` : `, 휴게 ${r.brk}분 차감, 시간·위치 자유`);
 
-/** v5.6f 휴대폰 업무 탭 안의 탭: 일정투두(캘린더·투두) · 근태(주간·초과근무·휴가) · 경비. PC 에서는 탭 없이 전부 */
+/** v5.6f·v5.6g 업무 탭 안의 탭(휴대폰·PC 모두): 일정투두(캘린더·투두) · 근태(요약·주간·초과근무·휴가) · 경비 */
 const SECS = [['cal', '일정투두'], ['att', '근태'], ['exp', '경비']];
 let sec = 'cal';
 export const setSec = k => { if (SECS.some(x => x[0] === k)) sec = k; };

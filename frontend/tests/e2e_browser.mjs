@@ -205,7 +205,10 @@ for (const [tab, word] of [['pjt', '통합 ERP 고도화'], ['reg', '프로젝�
 await shot('03-pjt', 1280);
 // --- 캘린더근태 ---
 await click('[data-act="page"][data-id="att"]');
-t = await text(); ok(t.includes('내 근태와 일정') && t.includes('캘린더') && t.includes('캘린더 서버 저장') &&t.includes('주간 근무시간') && t.includes('초과근무 신청·승인') && t.includes('연차 · 보상휴가 사용 내역') && !(await ev(`!!document.querySelector('[data-act="punch"]')`)), '캘린더근태 탭(간단): 캘린더·투두·주간 근무시간·초과근무(월)·휴가 사용 내역(분기), 출근 버튼 없음(모바일 my AI 에서)');
+await click('[data-act="att-sec"][data-id="att"]');   // v5.6g 업무 안의 탭: 근태 요약은 [근태], 캘린더는 [일정투두]
+t = await text(); await click('[data-act="att-sec"][data-id="cal"]'); t += await text();
+ok(await ev(`[...document.querySelectorAll('.att-tabs .tab')].map(b=>b.textContent).join('|')`) === '일정투두|근태|경비', 'PC 업무 탭 안의 탭: 일정투두 · 근태 · 경비');
+ok(t.includes('내 근태와 일정') && t.includes('캘린더') && t.includes('캘린더 서버 저장') &&t.includes('주간 근무시간') && t.includes('초과근무 신청·승인') && t.includes('연차 · 보상휴가 사용 내역') && !(await ev(`!!document.querySelector('[data-act="punch"]')`)), '캘린더근태 탭(간단): 캘린더·투두·주간 근무시간·초과근무(월)·휴가 사용 내역(분기), 출근 버튼 없음(모바일 my AI 에서)');
 // 캘린더 1달/2주
 ok((await ev(`document.getElementById('cal-title').textContent`)) === '2026년 11월' && (await ev(`document.querySelectorAll('.cal-g .cal-c').length`)) === 35 && await ev(`!!document.querySelector('.cal-c.today[data-d="2026-11-27"]')`), '캘린더 1달 보기: 2026년 11월(필요한 주만, 5주 35칸), 오늘(11/27) 표시');
 await click('[data-act="cal-view"][data-v="2w"]');
@@ -238,6 +241,7 @@ await click('[data-act="todo-tab"][data-v="open"]');
 await click('[data-act="cal-sel"][data-d="2026-11-30"]'); await click('[data-act="ev-del"]');
 ok(!(await text()).includes('고객사 미팅'), '일정 삭제');
 // 초과근무(월 기준)
+await click('[data-act="att-sec"][data-id="att"]');
 await ev(`(()=>{document.getElementById('ot-d').value='2026-12-04'; document.getElementById('ot-r').value='배포 지원';})()`);
 await click('[data-act="ot-add"]');
 t = await text();
@@ -462,7 +466,7 @@ await type('/출근'); await enter(); await sleep(500);
 t = await text();
 ok(t.includes('외근직은 출근·퇴근이 없습니다. 외근 기록은 모바일에서 GPS로 남겨 주세요.') && !(await ev(`!!document.querySelector('[data-act="chat-ask"]')`)), 'PC(모바일 아님): 외근직 출근 명령은 "모바일에서 GPS로" 안내, 기록 질문 없음');
 ok(!t.includes('퇴근 기록 없음'), '외근직: 지난 열린 출근(11/25 직출근)이 있어도 철야/퇴근 누락 질문을 되풀이하지 않음');
-await click('[data-act="page"][data-id="att"]'); await sleep(700);
+await click('[data-act="page"][data-id="att"]'); await sleep(700); await click('[data-act="att-sec"][data-id="att"]');
 ok(!(await ev(`!!document.querySelector('[data-act="punch"]')`)) && (await text()).includes('출퇴근은 모바일 my AI'), '근태 화면: 출근·퇴근 버튼 없음 + 모바일 my AI 에서 기록한다는 안내');
 await send('Page.navigate', { url: URL_ + '?sim=1' }); await sleep(1500);
 await click('[data-act="logout"]'); await click('[data-act="login"][data-uid="u_owner"]');
