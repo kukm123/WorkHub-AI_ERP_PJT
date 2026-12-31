@@ -52,8 +52,9 @@ def test_stock_question_without_tool_runs_lookup(client, auth, sun):
 def test_permission_excuse_becomes_schedule_lookup(client, auth, sun):
     j, ai = _run(client, sun, auth("u_me"), "모레 일정 뭐 있어", "일정 조회 권한이 필요합니다. 캘린더근태 탭에서 확인해 주세요.")
     _clean(j["reply"])
-    assert "권한" not in j["reply"] and "캘린더근태 탭" not in j["reply"]
+    assert "권한이 필요" not in j["reply"] and "탭에서 확인해 주세요" not in j["reply"]          # 모델 핑계는 서버 답으로 바뀐다
     assert "12/29" in j["reply"] or "12월 29일" in j["reply"] or "모레" in j["reply"]
+    assert "일정이 없습니다" not in j["reply"] and "확인할 수 없습니다" in j["reply"]              # v5.7e 화면 자료가 없으면 '없다'가 아니라 확인 불가
 
 
 # ---------- 3. 앞 답 섞임 ----------

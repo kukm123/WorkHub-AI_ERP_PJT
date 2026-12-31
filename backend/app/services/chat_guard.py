@@ -420,6 +420,14 @@ def _lines(rows, n=8) -> str:
     return "\n".join(f"{i}. {r}" for i, r in enumerate(rows[:n], 1)) + more
 
 
+def _lines_from(rows, start: int, n=12) -> tuple[str, int]:
+    """v5.7e 한 답 안에서 프로젝트를 넘어 번호를 이어 매긴다(start 부터). (글, 다음 번호)"""
+    rows = [r for r in rows if r]
+    more = f"\n외 {len(rows) - n}건" if len(rows) > n else ""
+    shown = rows[:n]
+    return "\n".join(f"{start + i}. {r}" for i, r in enumerate(shown)) + more, start + len(shown)
+
+
 # v5.7c 구분 머리글(답 맨 앞, 구분이 둘 이상이면 구분마다)
 HEAD = {"todo": "✅ **투두**", "schedule": "📅 **캘린더**", "expense": "💰 **경비**", "leave": "🏖️ **휴가**", "ot": "🏖️ **휴가**", "pjt": "📁 **PJT**",
         "stock": "📦 **재고**"}
@@ -518,14 +526,15 @@ def _threads(o, said=""):
     """프로젝트 대화 스레드 조회 결과 → 답(할 일 건수가 아니라 스레드 이름·주제·글)."""
     if not o.get("projects"):
         return o.get("note") or "볼 수 있는 프로젝트가 없습니다."
-    out = []
+    out, no = [], 1                     # v5.7e 번호는 프로젝트를 넘어 이어진다('2번' = 목록의 두 번째 줄)
     for p in o["projects"]:
         head = f"{p['code']} {p['name']}" + (" (완료·읽기 전용)" if p.get("closed") else "")
+        tag = f"{p['code']} {p['name']}"
         th = p.get("thread")
         if "my_reply_threads" in p:
             rs = p["my_reply_threads"]
-            out.append(f"{head} · 내가 참여한 답글 스레드 {len(rs)}개" + ("" if rs else "가 없습니다.") +
-                       ("\n" + _lines([f"{r['thread']} · {r['who']} \"{r['text'][:40]}\" · 답글 {r['replies']}개 · 마지막 {r['last_reply']}" for r in rs]) if rs else ""))
+            body, no = _lines_from([f"{r['thread']} · {tag} · {r['who']} \"{r['text'][:40]}\" · 답글 {r['replies']}개 · 마지막 {r['last_reply']}" for r in rs], no, 8)
+            out.append(f"{head} · 내가 참여한 답글 스레드 {len(rs)}개" + ("" if rs else "가 없습니다.") + ("\n" + body if rs else ""))
             continue
         if th:
             lines = [f"{head} {th['name']}" + (f" ({th['topic']})" if th.get("topic") else "") + (" · 보관됨" if th.get("archived") else "") +
@@ -541,9 +550,10 @@ def _threads(o, said=""):
             out.append("\n".join(lines))
             continue
         ts = p.get("threads") or []
-        out.append(f"{head} 스레드 {len(ts)}개입니다.\n" + _lines([f"{t['name']}" + (f" — {t['topic']}" if t.get("topic") else "") +
-                                                                 (" · 보관됨" if t.get("archived") else "") + f" · 글 {t['posts']}" +
-                                                                 (f" · 마지막 {t['last'][5:]}" if t.get("last") else "") + (" · 내가 씀" if t.get("i_wrote") else "") for t in ts], 12))
+        body, no = _lines_from([f"{t['name']} · {tag}" + (f" — {t['topic']}" if t.get("topic") else "") +
+                                (" · 보관됨" if t.get("archived") else "") + f" · 글 {t['posts']}" +
+                                (f" · 마지막 {t['last'][5:]}" if t.get("last") else "") + (" · 내가 씀" if t.get("i_wrote") else "") for t in ts], no, 12)
+        out.append(f"{head} 스레드 {len(ts)}개입니다.\n" + body)
     if o.get("note"):
         out.append(o["note"])
     if re.search(r"연결|정리|해야", said or ""):
@@ -555,9 +565,22 @@ def _mine(o, said):
     return _head(o.get("topic"), _mine_body(o, said))
 
 
+MISSING_NAME = {"todo": "투두(할 일)", "schedule": "일정", "week": "근무 기록", "punches": "출퇴근 기록", "leave": "휴가 신청", "ot": "연장근무 신청"}
+
+
+def _missing(topic, pre="") -> str:
+    """v5.7e 화면 자료가 오지 않음(서버 조회 허용 꺼짐 + 캘린더근태 탭을 아직 안 엶): 있다·없다를 말하지 않는다."""
+    name = MISSING_NAME.get(topic, "그")
+    return (f"{pre}이 기기 화면에 아직 {name} 자료를 불러오지 않아 지금은 확인할 수 없습니다.\n"
+            "- 캘린더근태 탭을 한 번 열면 그 자료로 답할 수 있습니다.\n"
+            "- 설정 › 내 계정 › 'my AI 서버 조회 허용'을 켜면 탭을 열지 않아도 서버 기록으로 답합니다.")
+
+
 def _mine_body(o, said):
     topic, span = o.get("topic"), _span(o)
     pre = f"{span} " if span else ""
+    if o.get("missing") and not (topic == "leave" and o.get("balance")):
+        return _missing(topic, pre)
     items = o.get("items")
     local = isinstance(items, list) and topic in ("week", "punches", "leave", "ot")
     if topic == "punches" and not local:
@@ -621,6 +644,12 @@ def _mine_body(o, said):
         return f"{pre}일정 {len(rows)}건입니다.\n" + _lines([f"{_short(r.get('date'))} " + ("종일" if r.get("all_day") or r.get("allDay") else (r.get("time") or "")) + f" {r.get('title') or ''}" for r in rows]) + tail
     if topic == "todo":
         rows = [t for t in items or [] if not t.get("done")]
+        if o.get("src") == "brief":                       # v5.7e 오늘 안내 카드 기준(카드와 같은 수·제목)
+            n = max(int(o.get("count") or 0), len(rows))
+            if not n:
+                return "오늘 안내 기준 남은 할 일이 없습니다."
+            more = f"\n외 {n - len(rows)}개는 캘린더근태 탭에서 볼 수 있습니다." if n > len(rows) else ""
+            return f"오늘 안내 기준 남은 할 일 {n}개입니다.\n" + _lines([f"{t.get('title') or ''}" + (f" (기한 {_short(t['due'])})" if t.get("due") else "") for t in rows], 20) + more
         if not rows:
             return "남은 할 일이 없습니다."
         return f"남은 할 일 {len(rows)}개입니다.\n" + _lines([f"{t.get('title') or ''}" + (f" (기한 {_short(t['due'])})" if t.get("due") else "") for t in rows])

@@ -161,8 +161,15 @@ def _todo(ctx, target):
 
 def _local(local, topic, a, b, note):
     bag = (local or {}).get(topic)
-    if not isinstance(bag, list):
-        return {"items": [], "note": note + " 이 질문에는 그 정보가 함께 오지 않았습니다(해당 화면을 먼저 열어 주세요)."}
+    if not isinstance(bag, list):                         # v5.7e 자료가 아예 오지 않음 ≠ 빈 목록. '없다'고 답하지 않는다
+        return {"items": [], "missing": True,
+                "note": note + " 이 질문에는 그 정보가 함께 오지 않았습니다. 자료가 없다는 뜻이지 기록이 없다는 뜻이 아니므로 '없습니다'라고 답하지 말고, "
+                               "캘린더근태 탭을 한 번 열거나 설정 › 내 계정 › 'my AI 서버 조회 허용'을 켜면 볼 수 있다고 안내하세요."}
+    if topic == "todo" and (local or {}).get("todo_src") == "brief":      # v5.7e 오늘 안내 카드에 보이는 투두(앞 몇 개 + 전체 수)
+        n = (local or {}).get("todo_count")
+        items = [t for t in bag if isinstance(t, dict)][:20]
+        return {"items": items, "src": "brief", "count": n if isinstance(n, int) and n >= len(items) else len(items),
+                "note": note + " 캘린더근태 탭 자료가 없어 오늘 안내 카드에 보이는 투두로 답합니다(카드에는 앞의 몇 개만 있습니다)."}
     if topic in ("todo", "leave_balance"):                # 투두는 마감일이 없을 수 있어 기간으로 거르지 않는다
         items = [t for t in bag if isinstance(t, dict)][:80]
     else:
@@ -264,6 +271,10 @@ def clean_local(raw) -> dict:
         out["todo"] = [{"title": cut(t.get("title"), 80), "done": bool(t.get("done")), "due": cut(t.get("due"), 20),
                         "type": "지시받음" if t.get("kind") == "assigned" else "내 투두", "from": cut(t.get("from"), 40)}
                        for t in raw["todo"][:80] if isinstance(t, dict)]
+        if raw.get("todo_src") == "brief":                 # v5.7e 오늘 안내 카드에서 온 투두(앞 몇 개) + 전체 수
+            out["todo_src"] = "brief"
+            n = raw.get("todo_count")
+            out["todo_count"] = n if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 1000 else len(out["todo"])
     if isinstance(raw.get("week"), list):                  # 근태 탭에 불러온 주간 근무(허용 안 한 사람용)
         out["week"] = [{"date": cut(d.get("date"), 10), "in": cut(d.get("in"), 5), "out": cut(d.get("out"), 5),
                         "work_min": _won(d.get("work_min")), "ot_min": _won(d.get("ot_min")), "late_min": _won(d.get("late_min"))}

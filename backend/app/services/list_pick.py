@@ -74,7 +74,11 @@ def resolve(text: str, history) -> dict | None:
     no = _picked_no(text)
     it = None
     if no is not None:
-        it = next((x for x in items if x["n"] == no), None)
+        ns = [x["n"] for x in items]
+        if len(set(ns)) < len(ns):                       # v5.7e 프로젝트마다 1부터 다시 매긴 예전 답: 'N번' = 화면의 N번째 줄
+            it = items[no - 1] if 0 < no <= len(items) else None
+        else:
+            it = next((x for x in items if x["n"] == no), None)
         if not it:
             lines = "\n".join(f"{x['n']}. {x['text']}" for x in items[:12])
             return {"reply": f"{no}번은 목록에 없습니다. 아래 번호 중에서 골라 주세요.\n{lines}"}
@@ -89,8 +93,9 @@ def resolve(text: str, history) -> dict | None:
         it = hits[0]
     label = _label(it)
     kind = it["kind"] or ("PJT" if PJT_CODE.search(it["text"]) else "")
-    if kind == "PJT" and label.startswith("#"):         # 스레드 목록에서 고름 → 그 스레드 내용
-        said = f"{label.lstrip('# ').strip()} 스레드에 무슨 대화가 있었어?"
+    if kind == "PJT" and label.startswith("#"):         # 스레드 목록에서 고름 → 그 줄의 프로젝트·스레드 내용
+        code = PJT_CODE.search(it["text"])               # v5.7e 줄에 적힌 프로젝트 코드로 프로젝트를 정한다('# 전체'는 프로젝트마다 있다)
+        said = (f"{code.group(0)} " if code else "") + f"{label.lstrip('# ').strip()} 스레드에 무슨 대화가 있었어?"
     elif kind == "PJT":
         code = PJT_CODE.search(it["text"])
         target = f"{code.group(0)} {label.replace(code.group(0), '').strip()}" if code else label

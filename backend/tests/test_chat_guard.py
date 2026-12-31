@@ -161,7 +161,7 @@ def test_plan_last_week_late(client, auth, day):
     r = ai.results[0]
     assert r["topic"] == "week" and r["from"].startswith("2026-12-14") and r["to"].startswith("2026-12-20")
     _clean(j["reply"])
-    assert "지각" in j["reply"] or "기록이 없습니다" in j["reply"]
+    assert "지각" in j["reply"] or "기록이 없습니다" in j["reply"] or "확인할 수 없습니다" in j["reply"]    # v5.7e 화면 자료 없음: 없다고 하지 않음
 
 
 def test_plan_entry_retries_with_tool_choice(client, auth, day):
