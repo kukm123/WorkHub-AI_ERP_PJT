@@ -478,6 +478,10 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
     if kind == "expense_close":
         from app.services import expense_service as EX
         month = str(inp.get("month") or "")[:7]
+        mm = re.search(r"(?<!\d)(1[0-2]|[1-9])\s*월", said or "")
+        if len(month) != 7 and mm:                    # v5.7c '12월 경비 결재'는 그달(올해, 지금보다 두 달 넘게 앞이면 지난해)
+            y, m_ = int(today[:4]), int(mm.group(1))
+            month = f"{y - 1 if m_ > int(today[5:7]) + 1 else y}-{m_:02d}"
         if len(month) != 7:
             r = RW.text_range(said, today)
             month = (r[0] if r else today)[:7]

@@ -363,11 +363,31 @@ def guess(said: str, today: str):
         q = (m.group(1).strip() if m else "")
         q = "" if re.fullmatch(r"(전체|모든|우리|회사)?\s*", q) else q
         return {"name": "lookup_stock", "input": {"q": q[:40]}}
-    if re.search(r"PJT|프로젝트", s, re.I):
-        return {"name": "lookup_pjt", "input": {}}
+    if re.search(r"PJT|프로젝트", s, re.I) or (PJT_ASK.search(s) and not re.search(r"경비|연차|휴가|재고|투두", s)):
+        return {"name": "lookup_pjt", "input": {"q": s[:60]}}        # v5.7c 문장째: 이름·코드가 있으면 그 프로젝트, 없으면 전체(진행 중이 하나면 그 프로젝트)
     topic = guess_topic(s)
     if not topic:
         return None
+    return topic_call(s, topic, today)
+
+
+PJT_ASK = re.compile(r"예산\s*(잔액|잔여|소진|얼마|현황|은|는)|잔액|소진율|투입\s*인력|발주\s*현황")
+# v5.7c 한 문장에 구분이 둘 이상이면('이번주 내 투두와 캘린더 일정은?') 구분마다 조회해 머리글을 나눠 답한다
+_MULTI = (("todo", r"할\s*일|투두|todo"), ("schedule", r"일정|캘린더|스케줄"), ("expense", r"경비"), ("leave", r"휴가|연차|반차"), ("ot", r"연장\s*(근무|신청)|야근"))
+
+
+def guess_all(said: str, today: str) -> list:
+    s = said or ""
+    first = guess(s, today)
+    if not first or first["name"] != "lookup_my_info":
+        return [first] if first else []
+    tops = [t for t, rx in _MULTI if re.search(rx, s, re.I)]
+    if len(tops) < 2:
+        return [first]
+    return [topic_call(s, t, today) for t in sorted(tops, key=lambda t: re.search(dict(_MULTI)[t], s, re.I).start())]
+
+
+def topic_call(s: str, topic: str, today: str) -> dict:
     inp = {"topic": topic}
     if topic != "todo":
         r = want(s, today) or num_range(s, today) or RW.text_range(s, today)   # v5.5b '12/15 출근 기록'은 그날(오늘로 바꾸지 않는다)
@@ -394,9 +414,20 @@ def _span(out: dict) -> str:
 
 
 def _lines(rows, n=8) -> str:
+    """v5.7c 번호 목록(한 줄에 하나). 다음 말 '1번'·이름으로 고르면 그 항목으로 이어 묻는다(list_pick)."""
     rows = [r for r in rows if r]
     more = f"\n외 {len(rows) - n}건" if len(rows) > n else ""
-    return "\n".join("· " + r for r in rows[:n]) + more
+    return "\n".join(f"{i}. {r}" for i, r in enumerate(rows[:n], 1)) + more
+
+
+# v5.7c 구분 머리글(답 맨 앞, 구분이 둘 이상이면 구분마다)
+HEAD = {"todo": "✅ **투두**", "schedule": "📅 **캘린더**", "expense": "💰 **경비**", "leave": "🏖️ **휴가**", "ot": "🏖️ **휴가**", "pjt": "📁 **PJT**",
+        "stock": "📦 **재고**"}
+
+
+def _head(key, body: str) -> str:
+    h = HEAD.get(key)
+    return f"{h}\n{body}" if h and body else body
 
 
 def _hm(m) -> str:
@@ -414,11 +445,11 @@ def answer(reads: list, said: str = "") -> str:
             parts.append(str(out["error"]))
             continue
         if name == "lookup_stock":
-            parts.append(_stock(out))
+            parts.append(_head("stock", _stock(out)))
         elif name == "lookup_pjt":
-            parts.append(_pjt(out))
+            parts.append(_head("pjt", _pjt(out, said)))
         elif name == "lookup_pjt_thread":
-            parts.append(_threads(out, said))
+            parts.append(_head("pjt", _threads(out, said)))
         elif name == "lookup_my_info":
             parts.append(_mine(out, said))
     parts = [p for p in parts if p]
@@ -440,13 +471,47 @@ def _stock(o):
     return head + "\n" + _lines([f"{r['name']} {r['qty']}{r.get('unit') or ''}" + (" ⚠부족" if r.get("low") else "") for r in o.get("items") or []], 10)
 
 
-def _pjt(o):
+_MONEY_Q = re.compile(r"예산|잔액|잔여|소진|집행|비용|얼마")
+
+
+def _bul(rows) -> str:
+    """고르는 목록이 아닌 상세 줄('- '): 다음 '1번'은 앞의 번호 목록(프로젝트)을 고른다."""
+    return "\n".join(f"- {r}" for r in rows if r)
+
+
+def _pjt_one(p, said) -> str:
+    """한 프로젝트 상세(v5.7c): 예산을 물으면 항목별 배정·사용·잔여, 아니면 단계·인력·발주·예산 요약."""
+    head = f"{p['code']} {p['name']} · {'완료' if p.get('closed') else '진행'} · {p.get('phase') or ''} · 예산 소진 {p.get('budget_used_pct', 0)}%"
+    items = p.get("budget_items") or []
+    if _MONEY_Q.search(said or "") and items:
+        return head + "\n" + _bul([f"{b['name']} 배정 {b['alloc']} · 사용 {b['spent']} · 잔여 {b['left']}" for b in items])
+    out = [head]
+    if items:
+        out.append("예산 항목\n" + _bul([f"{b['name']} 잔여 {b['left']} (사용 {b['used_pct']}%)" for b in items]))
+    if p.get("people"):
+        out.append("투입 인력 " + ", ".join(f"{x['name']}({x['role']} {x['rate']})" for x in p["people"][:8]))
+    if p.get("orders", {}).get("count"):
+        out.append(f"발주 {p['orders']['count']}건 · " + ", ".join(f"{k} {v}" for k, v in p["orders"]["by_status"].items()))
+    if p.get("my_open_tasks"):
+        out.append(f"내 할일 {p['my_open_tasks']}개")
+    return "\n".join(out)
+
+
+def _pjt(o, said=""):
     if not o.get("count"):
         return o.get("note") or "참여 중인 프로젝트가 없습니다."
+    ps = o.get("projects") or []
+    one = [p for p in ps if p.get("budget_items") is not None and (o.get("only") or len(ps) == 1)]
+    if len(ps) == 1:
+        return _pjt_one(ps[0], said)
+    if one and o.get("only") and not re.search(r"목록|리스트|전체|모든|모두", said or ""):
+        return "진행 중인 프로젝트가 하나라 그 프로젝트로 답합니다.\n" + _pjt_one(one[0], said)
     head = f"볼 수 있는 프로젝트 {o['count']}개(진행 {o.get('open', 0)}, 종료 {o.get('closed', 0)})입니다."
-    rows = [f"{p['code']} {p['name']} · {p.get('phase') or ''} · 예산 {p.get('budget_used_pct', 0)}%"
-            + (f" · 내 할일 {p['my_open_tasks']}" if p.get("my_open_tasks") else "") for p in o.get("projects") or []]
-    return head + "\n" + _lines(rows)
+    rows = [f"{p['code']} {p['name']} · {'완료' if p.get('closed') else '진행'} · {p.get('phase') or ''} · 예산 {p.get('budget_used_pct', 0)}%"
+            + (f" · 내 할일 {p['my_open_tasks']}" if p.get("my_open_tasks") else "") for p in ps]
+    tail = "\n몇 번 프로젝트를 볼까요? 번호나 이름으로 답해 주세요." if _MONEY_Q.search(said or "") or re.search(r"인력|발주|단계", said or "") else \
+        "\n번호나 이름으로 고르면 그 프로젝트를 자세히 알려 드려요."
+    return head + "\n" + _lines(rows, 12) + tail
 
 
 def _threads(o, said=""):
@@ -466,7 +531,7 @@ def _threads(o, said=""):
             lines = [f"{head} {th['name']}" + (f" ({th['topic']})" if th.get("topic") else "") + (" · 보관됨" if th.get("archived") else "") +
                      (f" 최근 글 {len(th['messages'])}개" + (f"(이전 글 {th['more']}개 더 있음)" if th.get("more") else "") + "입니다." if th["messages"] else " 스레드에 글이 없습니다.")]
             for m in th["messages"]:
-                lines.append(f"· {m['t'][5:]} {m['who']}: {m['text'][:80]}")
+                lines.append(f"- {m['t'][5:]} {m['who']}: {m['text'][:80]}")
                 for r in m.get("replies") or []:
                     lines.append(f"   ↳ {r['who']}: {r['text'][:60]}")
                 if m.get("more_replies"):
@@ -487,6 +552,10 @@ def _threads(o, said=""):
 
 
 def _mine(o, said):
+    return _head(o.get("topic"), _mine_body(o, said))
+
+
+def _mine_body(o, said):
     topic, span = o.get("topic"), _span(o)
     pre = f"{span} " if span else ""
     items = o.get("items")
@@ -546,9 +615,9 @@ def _mine(o, said):
     if topic == "schedule":
         rows = items or []
         wait = o.get("pending_requests") or []
-        tail = ("\n신청 대기: " + ", ".join(wait)) if wait else ""
+        tail = ("\n\n" + HEAD["leave"] + "\n신청 대기\n" + _lines(wait)) if wait else ""        # v5.7c 승인 대기는 휴가 구분 아래
         if not rows:
-            return f"{pre}일정이 없습니다." + (f" 일정은 아니지만 {', '.join(wait)} 중입니다." if wait else "")
+            return f"{pre}일정이 없습니다." + tail
         return f"{pre}일정 {len(rows)}건입니다.\n" + _lines([f"{_short(r.get('date'))} " + ("종일" if r.get("all_day") or r.get("allDay") else (r.get("time") or "")) + f" {r.get('title') or ''}" for r in rows]) + tail
     if topic == "todo":
         rows = [t for t in items or [] if not t.get("done")]
@@ -589,6 +658,14 @@ def lookup_intent(said: str, today: str):
     if not (ASK.search(s) or len(s) <= 16):
         return None
     return guess(s, today)
+
+
+def lookup_all(said: str, today: str) -> list:
+    """v5.7c lookup_intent 와 같은 판정 + 구분이 둘 이상이면 구분마다."""
+    c = lookup_intent(said, today)
+    if not c:
+        return []
+    return guess_all(said, today) if c["name"] == "lookup_my_info" else [c]
 
 
 def _norm(s: str) -> str:

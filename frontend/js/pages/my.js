@@ -265,6 +265,15 @@ export async function act(a, el) {
     const history = chatHistory();
     M.me(t);
     return task(() => cmd.runText(t, history));
+  } else if (a === 'chat-listpick') {                    // v5.7c 마지막 my AI 답의 번호 목록 줄을 누름 = '1번' 보내기
+    if (dm.isOpen()) return false;
+    const mid = el.closest('[id^="mb-"]')?.id.slice(3);
+    const last = M.todayList().filter(m => m.who === 'bot' && m.kind === 'text' && !m.demo).pop();
+    if (!mid || last?.id !== mid) { toast('마지막 my AI 답의 목록에서만 고를 수 있어요.'); return false; }
+    const t = `${el.dataset.n}번`;
+    const history = chatHistory();
+    M.me(t);
+    return task(() => cmd.runText(t, history));
   } else if (a === 'chat-search') {
     const src = M.find(el.dataset.mid);
     if (!src?.searchFor || src.searchOfferUsed) return false;

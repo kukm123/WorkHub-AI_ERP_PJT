@@ -37,7 +37,8 @@ function stageErrors(st) {
 }
 const ITEMS = [['labor', '인건비', '투입 인력'], ['out', '외주비', '입력'], ['mat', '재료/장비비', '구매 계획'], ['etc', '기타비용', '입력'], ['ovh', '제경비', '총액의 12%']];
 const ROLE_MAX = 20;
-const blank = () => ({ kind: '', name: '', client: '', months: 6, start: '', stage: blankStage(), outCost: 0, etcCost: 0, people: {}, purchases: [] });
+const workText = w => w.mode === '상주' ? `상주 · 근무지 ${w.site.trim() || '(미입력)'}` : w.mode === '비상주' ? `비상주 · ${w.remote ? '원격 가능' : '원격 불가(방문 근무)'}` : '미지정';
+const blank = () => ({ work: { mode: '미지정', site: '', remote: false }, kind: '', name: '', client: '', months: 6, start: '', stage: blankStage(), outCost: 0, etcCost: 0, people: {}, purchases: [] });
 let f = blank(), people = [], orgs = [], suggest = null, box = { mine: [], todo: [], done: [] }, clients = [], kinds = [], sent = null, tab = 'todo', open = null;
 
 export function reset() { f = blank(); sent = null; tab = 'todo'; open = null; closeAll(); }
@@ -81,6 +82,7 @@ function errors() {
   if (!f.kind) e.push('프로젝트 구분을 고르세요.');
   else if (kinds.length && !kinds.includes(f.kind)) e.push(`프로젝트 구분 '${f.kind}'은(는) 지금 목록에 없습니다. 다시 고르세요.`);
   if (!f.name.trim()) e.push('프로젝트명을 입력하세요.');
+  if (f.work.mode === '상주' && !f.work.site.trim()) e.push('상주 프로젝트는 근무지를 적으세요.');
   if (!(f.months >= 1 && f.months <= 60)) e.push('기간은 1~60개월로 입력하세요.');
   if (won0(f.outCost) > 1e12) e.push('외주비는 1조 원 이하로 입력하세요.');
   if (won0(f.etcCost) > 1e12) e.push('기타비용은 1조 원 이하로 입력하세요.');
@@ -124,7 +126,7 @@ function draftDoc() {
   const won = n => (+n || 0).toLocaleString('ko-KR') + '원';
   return {
     kind: 'reg', status: '작성 중', no: '', drafter_name: S.user.name, line: previewLine(f.line || { approvers: [], notify: [] }, people, S.user.id, S.user.name), notify: previewNotify(f.line || { approvers: [], notify: [] }, people),
-    fields: [['사업명', `${f.kind ? `[${f.kind}] ` : ''}${f.name || '(미입력)'}`], ['고객사', f.client || '(미정)'], ['사업 기간', `${f.start || '결재 승인일'}부터 ${f.months}개월`], ['결의 금액', won(c.total)], ['실제 집행 비용', cashText(c.total, c.amounts.labor)],
+    fields: [['사업명', `${f.kind ? `[${f.kind}] ` : ''}${f.name || '(미입력)'}`], ['고객사', f.client || '(미정)'], ['사업 기간', `${f.start || '결재 승인일'}부터 ${f.months}개월`], ...(f.work.mode !== '미지정' ? [['근무 형태', workText(f.work)]] : []), ['결의 금액', won(c.total)], ['실제 집행 비용', cashText(c.total, c.amounts.labor)],
       ['단계 구성', stageLabel(f.stage)], ['투입 인력', crew.map(x => `${nameOf(x.uid)}(${x.role || '역할 미기재'} ${Math.round(x.rate * 100)}%)`).join(', ')],
       ['구매/매입품', f.purchases.length ? `${f.purchases.length}건 · ${won(pb)}` : '없음']],
     table: { title: '예산 배분(자동 산정) · 제경비 12% 고정', head: ['예산 항목', '비율', '배정 금액', '산출'], rows: ITEMS.map(([k, n, src]) => [n, pctLabel(c.pct(k)), won(c.amounts[k]), src]) },
@@ -193,6 +195,10 @@ function form(lock) {
     <input id="rg-name" class="fld grow" style="min-width:0" data-reg="name" maxlength="60" value="${esc(f.name)}" ${dis}></div>
     <label class="lbl" for="rg-client">고객사 <span class="muted">(거래처에서 고르거나 직접 입력)</span></label><input id="rg-client" class="fld mb" list="rg-clients" data-reg="client" maxlength="60" value="${esc(f.client)}" ${dis}>
     <datalist id="rg-clients">${clients.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>
+    <div class="lbl">근무 형태 <span class="muted">(프로젝트 구분과 별도 · 근무지는 고객사와 따로 적음)</span></div>
+    <div class="row mb" role="radiogroup" aria-label="근무 형태">${['상주', '비상주', '미지정'].map(m => `<label class="stage-kind ${f.work.mode === m ? 'on' : ''}"><input type="radio" name="rg-work" data-regw="mode" value="${m}" ${f.work.mode === m ? 'checked' : ''} ${dis}> <b>${m}</b></label>`).join('')}</div>
+    ${f.work.mode === '상주' ? `<label class="lbl" for="rg-site">근무지 <span class="muted">(필수)</span></label><input id="rg-site" class="fld mb" data-regws="1" maxlength="60" placeholder="예: 고객사 본사 3층" value="${esc(f.work.site)}" ${dis}>` : ''}
+    ${f.work.mode === '비상주' ? `<label class="small mb" style="display:block"><input type="checkbox" id="rg-remote" data-regw="remote" ${f.work.remote ? 'checked' : ''} ${dis}> 원격 근무 가능</label>` : ''}
     <div class="grid2 mb"><div><label class="lbl" for="rg-mo">기간 (개월)</label><input id="rg-mo" type="number" min="1" max="60" class="fld" data-reg="months" value="${f.months}" ${dis}></div>
       <div><label class="lbl" for="rg-start">착수일 <span class="muted">(비우면 승인일)</span></label><input id="rg-start" type="date" class="fld" data-reg="start" value="${esc(f.start)}" ${dis}></div></div>
     ${stageForm(dis)}
@@ -268,7 +274,8 @@ export async function act(a, el) {
     f = { kind: p.kind || '', name: p.name, client: p.client || '', months: p.months, start: p.start || '', outCost: p.out_cost || 0, etcCost: p.etc_cost || 0,
       stage: p.stage ? { ...blankStage(), ...p.stage, names: p.stage.names ? [...p.stage.names] : [...TPL.SI], target: p.stage.target ?? '' } : { ...blankStage(), names: [...(TPL[p.tpl] || TPL.SI)] },
       people: Object.fromEntries(p.people.map(x => [x.uid, { on: true, kind: ['PM', 'PL'].includes(x.role) ? x.role : 'etc', text: ['PM', 'PL'].includes(x.role) ? '' : x.role, rate: x.rate != null ? Math.round(x.rate * 100) : undefined }])),
-      purchases: (p.purchases || []).map(x => ({ item: x.item, qty: x.qty, price: x.price, cat: 'mat' })) };
+      purchases: (p.purchases || []).map(x => ({ item: x.item, qty: x.qty, price: x.price, cat: 'mat' })),
+      work: { mode: p.work?.mode || '미지정', site: p.work?.site || '', remote: !!p.work?.remote } };
     f.line = sent.notify ? { approvers: sent.line.slice(1).map(x => x.uid), notify: sent.notify.map(x => x.uid) } : f.line || { approvers: [], notify: [] };
     sent = null;
     return false;
@@ -277,6 +284,7 @@ export async function act(a, el) {
     if (errors().length) return false;
     sent = await post('/approvals/reg', {
       kind: f.kind, name: f.name.trim(), client: f.client.trim(), months: +f.months, start: f.start || null,
+      work_mode: f.work.mode, work_site: f.work.mode === '상주' ? f.work.site.trim() : '', remote_ok: f.work.mode === '비상주' ? !!f.work.remote : null,
       stage: f.stage.type === 'qual' ? { type: 'qual', names: f.stage.names.map(n => n.trim()) } : { type: 'quant', metric: f.stage.metric.trim(), target: +f.stage.target, unit: f.stage.unit.trim() },
       auto: true, out_cost: won0(f.outCost), etc_cost: won0(f.etcCost), people: chosen(),
       purchases: f.purchases.map(x => ({ item: x.item.trim(), qty: Math.trunc(+x.qty), price: Math.trunc(+x.price), cat: 'mat' })),
@@ -293,6 +301,9 @@ export function input(el) {
   if (el.dataset.reg) {
     const k = el.dataset.reg;
     f[k] = el.dataset.money ? moneyInput(el) : k === 'months' ? (el.value === '' ? '' : Math.trunc(+el.value)) : el.value;
+    refresh();
+  } else if (el.dataset.regws) {
+    f.work.site = el.value;
     refresh();
   } else if (el.dataset.regt) {
     f.people[el.dataset.regt].text = el.value;
@@ -325,6 +336,8 @@ function refresh() {      // 입력 중 포커스를 잃지 않도록 미리보�
 
 export function change(el) {
   if (el.dataset.regp) { const x = f.people[el.dataset.regp] || { kind: 'etc', text: '' }; f.people[el.dataset.regp] = { ...x, on: el.checked }; return 'rerender'; }
+  if (el.dataset.regw === 'mode') { f.work = { ...f.work, mode: el.value }; return 'rerender'; }      // v5.7d 근무 형태
+  if (el.dataset.regw === 'remote') { f.work.remote = el.checked; refresh(); return; }
   if (el.dataset.regk) { f.people[el.dataset.regk] = { ...f.people[el.dataset.regk], kind: el.value }; return 'rerender'; }
   if (el.dataset.stype) { f.stage.type = el.dataset.stype; return 'rerender'; }
   if (el.dataset.stn) {          // 단계 수 변경: 앞 단계 명칭은 유지하고 늘어난 칸은 비워 둔다

@@ -218,6 +218,7 @@ def open_from_doc(ctx, doc: dict, actor) -> dict:
         "code": next_code(ctx, start[:4]), "kind": f.get("kind") or "", "name": f["name"], "client": f.get("client") or "(고객사 미정)",
         "period": {"start": start, "end": end}, **stage_fields(f.get("stage") or G.stage_from_tpl(f.get("tpl") or "SI")),
         "roster": roster, "budget": B.from_amounts(f["amounts"]) if f.get("amounts") else B.allocate(total, f["split"]),
+        "work": f.get("work") or {"mode": "미지정", "site": "", "remote": None}, "needs": [],      # v5.7d 근무 형태·필요 인원
         "purchases": purchases, "perms": default_perms(), "warned": {},
         "threads": [{"id": "main", "name": "전체"}], "closed": False, "settle": None, "doc_id": doc["id"],
         "created_at": now(ctx), "agent_on": True,
@@ -298,7 +299,16 @@ def detail(ctx, pid, user) -> dict:
         "files": [{k: f.get(k) for k in ("id", "th", "title", "name", "ext", "size", "by", "t", "status", "ai", "summary", "note", "md_chars", "truncated", "tries", "fail")}
                   for f in _docs_healed(ctx, pid)], "doc_notice": DOC_NOTICE,
         "docs": [{"id": d["id"], "no": d["no"], "kind": d["kind"], "title": d["title"], "status": d["status"]} for d in docs],
+        **_staff_brief(ctx, p, user),
     }
+
+
+def _staff_brief(ctx, p, user) -> dict:
+    """v5.7d 우측 패널 요약: 근무 형태·필요 인원(부족 인원)·진행 중 모집 건 수. 자세한 것은 /projects/{pid}/staffing."""
+    from app.services import staffing_service as SS
+    w = SS.work_of(p)
+    return {"work": w, "work_text": SS.work_text(w), "needs": SS.need_rows(p), "staff_manage": SS.can_manage(p, user) and not p.get("closed"),
+            "recruit_open": sum(1 for r in ctx.repo.find("pjt_recruits", where={"pid": p["id"]}) if r["status"] != "마감")}
 
 
 def older_msgs(ctx, pid, user, before: str, before_id: str = "", limit: int = MSG_LIMIT) -> dict:

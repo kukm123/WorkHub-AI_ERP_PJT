@@ -165,11 +165,13 @@ def cash_text(amounts: dict) -> str:
 
 
 def _reg_fields(ctx, f):
+    from app.services.staffing_service import work_text
     nm = P.names(ctx)
     start = f.get("start") or ctx.clock.today()
     end = add_days(add_months(start, f["months"]), -1)
     total = B.total_of(f)
     fields = [["사업명", P.title_of(f)], ["고객사", f.get("client") or "(미정)"], ["사업 기간", f"{start} ~ {end} ({f['months']}개월)"],
+              *([["근무 형태", work_text(f["work"])]] if (f.get("work") or {}).get("mode") in ("상주", "비상주") else []),
               ["결의 금액", f"{total:,}원"], *([["실제 집행 비용", cash_text(f["amounts"])]] if f.get("amounts") else []), ["단계 구성", G.stage_label(f["stage"])],
               ["투입 인력", ", ".join(f"{nm.get(x['uid'], x['uid'])}({x['role']}{' ' + str(round(x['rate'] * 100)) + '%' if x.get('rate') else ''})" for x in f["people"])],
               ["구매/매입품", f"{len(f.get('purchases') or [])}건 · {sum(x['qty'] * x['price'] for x in f.get('purchases') or []):,}원" if f.get("purchases") else "없음"]]
@@ -216,6 +218,8 @@ def submit_reg(ctx, user, f: dict) -> dict:
     oc, ec = f.get("out_cost"), f.get("etc_cost")
     if f["auto"] and isinstance(f.get("months"), int) and isinstance(oc, int) and isinstance(ec, int) and 0 <= oc <= 1_000_000_000_000 and 0 <= ec <= 1_000_000_000_000:
         _apply_auto(ctx, f)
+    from app.services.staffing_service import clean_work
+    f["work"] = clean_work({"mode": f.pop("work_mode", None) or "미지정", "site": f.pop("work_site", "") or "", "remote": f.pop("remote_ok", None)})   # v5.7d
     errs = reg_errors(ctx, user, f)
     if errs:
         raise unprocessable(" ".join(errs), "reg_invalid")

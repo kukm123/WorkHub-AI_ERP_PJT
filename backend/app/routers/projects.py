@@ -125,6 +125,13 @@ def get_project(pid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
     return svc.detail(ctx, pid, user)
 
 
+@router.get("/projects/{pid}/budget-ledger")
+def budget_ledger(pid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
+    """v5.7c 예산 원장 줄(읽기 전용, 권한은 프로젝트 상세와 같다): 예산 흐름 워터폴용."""
+    from app.services import cost_flow
+    return cost_flow.ledger(ctx, pid, user)
+
+
 @router.get("/projects/{pid}/messages")
 def older(pid: str, before: str, before_id: str = "", limit: int = 400, ctx=Depends(get_ctx), user=Depends(active_user)):
     return svc.older_msgs(ctx, pid, user, before, before_id, limit)
@@ -252,3 +259,121 @@ def close_check(pid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
 @router.post("/projects/{pid}/close")
 def submit_close(pid: str, b: CloseIn, ctx=Depends(get_ctx), user=Depends(active_user)):
     return approval_service.submit_close(ctx, pid, user, b.deliv, b.force, b.line)
+
+
+# ---------- v5.7d 상주·비상주 인원 모집 ----------
+class WorkIn(BaseModel):
+    mode: str = "미지정"
+    site: str = ""
+    remote: bool | None = None
+
+
+class NeedIn(BaseModel):
+    id: str | None = None
+    role: str
+    count: int
+    rate: float
+    start: str | None = None
+    end: str | None = None
+
+
+class NeedsIn(BaseModel):
+    rows: list[NeedIn] = []
+
+
+class AssignIn(BaseModel):
+    uid: str
+    confirm: bool = False      # False 면 확인 카드 내용만 돌려준다(저장 안 함)
+
+
+class RecruitIn(BaseModel):
+    need_id: str
+    count: int | None = None
+
+
+class StatusIn(BaseModel):
+    status: str
+
+
+class CandIn(BaseModel):
+    name: str | None = None
+    role: str | None = None
+    avail_from: str | None = None
+    avail_to: str | None = None
+    onsite_ok: bool | None = None
+    memo: str | None = None
+    status: str | None = None
+
+
+class LinkIn(BaseModel):
+    url: str
+    src: str = ""
+    checked: str | None = None
+
+
+def _st():
+    from app.services import staffing_service
+    return staffing_service
+
+
+@router.get("/projects/{pid}/staffing")
+def staffing(pid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
+    """근무 형태·필요 인원(부족 인원)·모집 건. 외부 후보 이름·메모는 PM·소유자·전사 관리자에게만."""
+    return _st().staffing(ctx, pid, user)
+
+
+@router.put("/projects/{pid}/work")
+def set_work(pid: str, b: WorkIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().set_work(ctx, pid, user, b.model_dump())
+
+
+@router.put("/projects/{pid}/needs")
+def set_needs(pid: str, b: NeedsIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    rows = [{"id": x.id, "role": x.role, "count": x.count, "rate": x.rate, "from": x.start, "to": x.end} for x in b.rows]
+    return _st().set_needs(ctx, pid, user, rows)
+
+
+@router.get("/projects/{pid}/needs/{nid}/candidates")
+def need_candidates(pid: str, nid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().candidates(ctx, pid, nid, user)
+
+
+@router.post("/projects/{pid}/needs/{nid}/assign")
+def need_assign(pid: str, nid: str, b: AssignIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().assign(ctx, pid, nid, user, b.uid, b.confirm)
+
+
+@router.post("/projects/{pid}/recruits")
+def add_recruit(pid: str, b: RecruitIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().create_recruit(ctx, pid, user, b.need_id, b.count)
+
+
+@router.get("/recruits")
+def open_recruits(ctx=Depends(get_ctx), user=Depends(active_user)):
+    """모집 중·후보 검토 건 모아 보기(PM 은 자기 프로젝트, 소유자·전사 관리자는 전부)."""
+    return _st().open_recruits(ctx, user)
+
+
+@router.patch("/recruits/{rid}")
+def recruit_status(rid: str, b: StatusIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().set_recruit_status(ctx, rid, user, b.status)
+
+
+@router.post("/recruits/{rid}/cands")
+def add_cand(rid: str, b: CandIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().add_cand(ctx, rid, user, b.model_dump(exclude_none=True))
+
+
+@router.patch("/recruits/{rid}/cands/{cid}")
+def upd_cand(rid: str, cid: str, b: CandIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().update_cand(ctx, rid, cid, user, b.model_dump(exclude_unset=True))
+
+
+@router.post("/recruits/{rid}/links")
+def add_link(rid: str, b: LinkIn, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().add_link(ctx, rid, user, b.model_dump())
+
+
+@router.delete("/recruits/{rid}/links/{lid}")
+def del_link(rid: str, lid: str, ctx=Depends(get_ctx), user=Depends(active_user)):
+    return _st().del_link(ctx, rid, lid, user)

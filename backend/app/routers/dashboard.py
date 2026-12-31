@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 
 from app.auth.roles import admin_or_owner, get_ctx
 from app.domain.dates import add_days, dow_of
-from app.services import dash_attendance, project_service as P, stock_service
+from app.services import cost_flow, dash_attendance, project_service as P, stock_service
 
 router = APIRouter(prefix="/admin")
 IN_KINDS = ("in", "dirIn", "field")
@@ -78,6 +78,12 @@ def _stock(ctx) -> dict:
 def attendance_month(month: str, day: str, ctx=Depends(get_ctx), _=Depends(admin_or_owner)):
     """근태 탭: 그 달의 실제 근무시간·초과·보상휴가와 그날 GPS."""
     return dash_attendance.board(ctx, month, day)
+
+
+@router.get("/dashboard/cost-flow")
+def cost_flow_year(year: str = "", ctx=Depends(get_ctx), _=Depends(admin_or_owner)):
+    """v5.7c PJT 탭 비용 구조(생키·워터폴): 그해 착수 프로젝트의 항목별 배정액·프로젝트별 구성, 부서·사람별 계획 인건비(읽기 전용)."""
+    return cost_flow.year_flow(ctx, year)
 
 
 @router.get("/dashboard")

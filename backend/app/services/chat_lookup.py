@@ -44,6 +44,19 @@ def _key(s) -> str:
     return _Q_DROP.sub("", str(s or "")).lower()
 
 
+# v5.7c 이름이 아닌 말(예산 잔액·투입 인력·리스트·조사)은 프로젝트 이름 찾기에서 뺀다: '예산 잔액은?'은 전체에서 찾는다
+_ASK_WORDS = re.compile(r"예산|잔액|잔여|남은\s*돈|소진\S*|집행\S*|비용|얼마\S*|투입\s*인력|인력|투입율|발주\S*|단계|진척\S*|결재\s*문서|문서|"
+                        r"목록|리스트|보자|자세히|전체|진행\s*중인?|진행되는|참여\s*중인?|내|우리|어때|어떻게\s*돼\S*|몇|뭐\S*|있어\S*|줘|주세요|좀|"
+                        r"할\s*일|할일|태스크|현장|기준")
+_PJT_CODE = re.compile(r"PJT-\d{4}-\d{3,}", re.I)
+
+
+def _name_part(raw: str) -> str:
+    s = _ASK_WORDS.sub(" ", raw or "")
+    s = re.sub(r"(?<=\S)(은|는|이|가|의|을|를|에|도)(?=\s|$|[?!.,])", "", s)
+    return _key(re.sub(r"[?？!.,]", " ", s))
+
+
 def _won(n) -> str:
     return f"{int(n or 0):,}원"
 
@@ -80,6 +93,7 @@ def _detail(ctx, p) -> dict:
 def pjt(ctx, user, inp: dict, today: str) -> dict:
     raw = _clip((inp or {}).get("q"), 60)
     rows = P.list_mine(ctx, user)
+    missed = ""
     doc_hit = None
     m = _DOC_NO.search(raw)
     if m:                                            # 'BR-2026-0401' 처럼 결재 문서번호로 물으면 그 결의로 열린 프로젝트
@@ -89,12 +103,24 @@ def pjt(ctx, user, inp: dict, today: str) -> dict:
         if doc_hit:
             pids = {doc_hit.get("pid")} | {p["id"] for p in ctx.repo.find("projects") if p.get("doc_id") == doc_hit["id"]}
         rows = [r for r in rows if r["id"] in pids]
+    elif _PJT_CODE.search(raw):                       # v5.7c 프로젝트 코드가 있으면 그 코드로
+        code = _PJT_CODE.search(raw).group(0).upper()
+        rows = [r for r in rows if str(r["code"]).upper() == code]
     else:
         q = _key(raw)
-        if q:
-            rows = [r for r in rows if q in _key(f"{r['code']}{r.get('kind', '')}{r['name']}{r['client']}")]
+        hit = [r for r in rows if q in _key(f"{r['code']}{r.get('kind', '')}{r['name']}{r['client']}")] if q else rows
+        if q and not hit:                             # 문장째 넘어온 경우: 이름이 아닌 말을 빼고 다시
+            q = _name_part(raw)
+            hit = [r for r in rows if q in _key(f"{r['code']}{r.get('kind', '')}{r['name']}{r['client']}")] if q else rows
+            if not hit:                               # 남은 말이 이름이 아니면(예: '썼어') 전체에서
+                missed, hit = q, rows
+            if not q or missed:
+                raw = ""
+        rows = hit
     live = {r["id"]: r for r in pjt_rows(ctx, user, today, 50)}      # 진행 중 + 투입된 PJT: 내 할일·승인 대기
     detail = bool(raw) and len(rows) <= DETAIL_MAX or len(rows) == 1
+    open_rows = [r for r in rows if not r["closed"]]
+    only = open_rows[0]["id"] if not raw and len(open_rows) == 1 and len(rows) > 1 else None     # v5.7c 진행 중이 하나면 다시 묻지 않고 그 프로젝트로
     out = []
     for r in rows[:12]:
         x = live.get(r["id"]) or {}
@@ -102,7 +128,7 @@ def pjt(ctx, user, inp: dict, today: str) -> dict:
                "period": f"{r['period']['start']} ~ {r['period']['end']}", "phase": r["phase"], "my_role": r["my_role"] or "",
                "budget_used_pct": r["pct"], "budget_warn": bool(x.get("warn")), "my_open_tasks": x.get("my_tasks", 0),
                "my_late_tasks": x.get("late_tasks", 0), "my_approvals_waiting": x.get("approvals", 0)}
-        if detail:
+        if detail or r["id"] == only:
             one.update(_detail(ctx, P.get_project(ctx, r["id"])))
         out.append(one)
     n_open = sum(1 for r in rows if not r["closed"])
@@ -112,7 +138,12 @@ def pjt(ctx, user, inp: dict, today: str) -> dict:
                 if m else "이름에 맞는 프로젝트가 없습니다." if raw else "참여 중인 프로젝트가 없습니다. 새 프로젝트는 [PJT등록]에서 예산 결의로 시작합니다.")
     elif doc_hit:
         note = f"{doc_hit['no']}({doc_hit['title']}) 결의로 열린 프로젝트입니다."
-    return {"count": len(rows), "open": n_open, "closed": len(rows) - n_open, "projects": out, "more": max(0, len(rows) - 12), "note": note,
+    elif only:
+        note = (f"진행 중인 프로젝트는 {open_rows[0]['code']} {open_rows[0]['name']} 하나입니다. 어떤 프로젝트인지 다시 묻지 말고 이 프로젝트(budget_items 등 상세)로 답할 것. "
+                "목록을 보여 줄 때는 '1. 코드 이름 · …'처럼 번호를 붙인다.")
+    elif len(rows) > 1:
+        note = "여러 프로젝트다. 목록은 '1. 코드 이름 · …'처럼 번호를 붙이고, 특정 프로젝트 값(예산 잔액 등)을 물었으면 몇 번인지 묻는다(사용자가 '2번'·이름으로 고르면 그 프로젝트로 답한다)."
+    return {"count": len(rows), "open": n_open, "closed": len(rows) - n_open, "projects": out, "only": bool(only), "more": max(0, len(rows) - 12), "note": note,
             "money_format": "금액은 결과의 원 단위 글자(2,500,000원) 그대로 답한다. 만원으로 줄이지 않는다."}
 
 

@@ -15,6 +15,8 @@ import { shouldAutoOpen } from './pjtGuide.js';
 import * as pd from './pjtDemo.js';
 import { ACCEPT, makeDocs } from './pjtDocs.js';
 import * as po from './pjtOrder.js';
+import * as pjtFlow from './pjtFlow.js';
+import * as pjtStaff from './pjtStaff.js';
 import * as pc from './pjtChat.js';
 
 export const fill = true;
@@ -33,7 +35,7 @@ const olderLeft = () => (d ? (olderPid === d.project.id ? (olderMore ? Math.max(
 
 export function reset() { pc.reset(); divider = { key: '', id: '' }; list = []; d = null; th = 'main'; draft = ''; older = []; olderPid = ''; olderMore = false; chat = { key: '', bottom: true, top: 0, fromBottom: 0, seen: 0, anchor: '' }; drawer = null; showPerm = false; msOpen = false; pd.close(); S.pjtId = null; docs.reset(); }
 
-const signature = x => x ? `${x.msgs.map(m => m.u || '').join('')}:${JSON.stringify(x.project.threads)}:${(x.pins || []).length}:${(x.files || []).map(f => f.status).join()}:${x.project.metric?.value ?? ''}:${x.purchases?.rows.map(r => r.status).join()}:${x.msgs.length}:${x.msgs.at(-1)?.id}:${x.tasks.map(t => t.status + t.asg).join()}:${x.orders.map(o => o.status).join()}:${x.gates.map(g => g.status).join()}:${x.proposals.map(p => p.status).join()}` : '';
+const signature = x => x ? `${x.roster.length}:${JSON.stringify(x.needs || [])}:${x.work_text || ''}:${x.recruit_open || 0}:${x.msgs.map(m => m.u || '').join('')}:${JSON.stringify(x.project.threads)}:${(x.pins || []).length}:${(x.files || []).map(f => f.status).join()}:${x.project.metric?.value ?? ''}:${x.purchases?.rows.map(r => r.status).join()}:${x.msgs.length}:${x.msgs.at(-1)?.id}:${x.tasks.map(t => t.status + t.asg).join()}:${x.orders.map(o => o.status).join()}:${x.gates.map(g => g.status).join()}:${x.proposals.map(p => p.status).join()}` : '';
 
 export async function load() {
   list = await get('/projects');
@@ -152,7 +154,7 @@ function left() {
     ${d ? `<div class="grp">스레드 · ${esc(d.project.code)}</div>${threads}` : ''}
     ${arch.length ? `<div class="grp">보관된 스레드</div>${arch.map(thBtn).join('').replace(/># /g, '>🗄 ')}` : ''}
     ${done.length ? `<div class="grp">완료 보관</div>${done.map(item).join('')}` : ''}
-    <div style="margin-top:auto;padding:1rem"><button class="side-btn" style="opacity:1" data-act="page" data-id="reg">+ 새 PJT 등록(예산 결의)</button></div>
+    <div style="margin-top:auto;padding:1rem">${['admin', 'owner'].includes(S.user.role) || list.some(p => !p.closed && p.my_role === 'PM') ? '<button class="side-btn mb" style="opacity:1" data-act="pjt-recruits">모집 중인 건 보기</button>' : ''}<button class="side-btn" style="opacity:1" data-act="page" data-id="reg">+ 새 PJT 등록(예산 결의)</button></div>
   </aside>`;
 }
 
@@ -322,17 +324,33 @@ function costBox(c) {
   return `<div class="cost-box small num">${line('총비용', won(c.total), `내부 인건비 ${won(c.labor)} 포함`)}${line('실제 집행 비용', won(c.cash), '총비용 − 내부 인건비 · 제경비 포함')}
     ${line('지금까지 집행', won(c.cash_spent), '원장 사용 − 인건비. 아래 총 예산 사용에는 완료 정산 때 인건비 정산이 들어갑니다.', false)}</div>`;
 }
+// v5.7d 근무 형태·필요 인원(정보 영역, 접었다 펴기). 자세한 것·사내 후보·모집 건은 [인원 모집 열기] 창에서.
+let staffFold = false;
+function staffSec() {
+  const n = d.needs || [], short = n.reduce((a, x) => a + x.short, 0);
+  const body = staffFold ? '' : `<div id="pjt-staff-body">${n.length ? n.map(x => `<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span class="trunc">${esc(x.role)} ${x.count}명 · ${Math.round(x.rate * 100)}% · ${mdd(x.from)}~${mdd(x.to)}</span><span class="chip ${x.short ? 'warn' : 'ok'}">${x.short ? '부족 ' + x.short : '충족'}</span></div>`).join('')
+    : '<div class="small muted">필요 인원이 없습니다.</div>'}${d.recruit_open ? `<div class="small mt">진행 중인 모집 건 ${d.recruit_open}건</div>` : ''}
+    <div class="row mt"><button class="btn tiny" data-act="pjt-staff">인원 모집 열기</button></div></div>`;
+  return `<div class="sec"><h3 class="row" style="justify-content:space-between;flex-wrap:nowrap"><span>근무 형태 · 필요 인원${short ? ` <span class="chip warn">부족 ${short}</span>` : ''}</span>
+    <button class="btn tiny" data-act="pjt-staff-fold" aria-expanded="${!staffFold}" aria-controls="pjt-staff-body">${staffFold ? '펼치기' : '접기'}</button></h3>${body}</div>`;
+}
+const staffChanged = async () => {
+  if (!d) return;
+  try { const x = await get('/projects/' + d.project.id); adopt(x); sig = signature(x); globalThis.dispatchEvent(new Event('wh:render')); } catch { /* 다음 주기에 다시 */ }
+};
+
 function right() {
   const p = d.project, sec = (t, b) => `<div class="sec"><h3>${t}</h3>${b}</div>`;
   const pend = [...d.proposals.filter(x => x.status === '대기').map(x => (x.kind === 'order' ? '발주 제안 · ' : '할일 제안 · ') + x.title),
     ...d.orders.filter(o => o.status === '요청').map(o => '발주 · ' + o.item), ...d.gates.filter(g => g.status === '대기').map(g => `단계 전환 · ${g.from} → ${g.to}`)];
   let h = `<div class="sec" style="background:var(--warn-soft)"><h3 style="color:var(--warn)">승인 대기 ${pend.length}</h3>${pend.length ? pend.map(t => `<div class="small">${esc(t)}</div>`).join('') : '<div class="small muted">대기 중인 승인이 없습니다.</div>'}</div>`;
-  h += sec('프로젝트', `<div class="bold">${pjtTitle(p)}</div><div class="small muted">${esc(p.code)} · ${esc(p.client)}<br>${esc(p.period.start)} ~ ${esc(p.period.end)} · 내 역할 ${esc(d.my_role || '열람')}</div>`);
+  h += sec('프로젝트', `<div class="bold">${pjtTitle(p)}</div><div class="small muted">${esc(p.code)} · ${esc(p.client)}<br>${esc(p.period.start)} ~ ${esc(p.period.end)} · 내 역할 ${esc(d.my_role || '열람')}<br>근무 형태 ${esc(d.work_text || '미지정')}</div>`);
+  h += staffSec();
   if (d.stage_type === 'quant') h += sec('정량형 · 실적', quantHtml(p.metric));
   else h += sec('단계 · ' + esc(d.tpl_name), `<div class="row mb">${p.phases.map((x, i) => `<span class="chip ${x.status === '완료' ? 'ok' : x.status === '진행' ? 'warn' : ''}">${i + 1}. ${esc(x.name)}</span>`).join('')}</div>`
     + (can('pjt', 'propose') ? '<button class="btn" data-act="pjt-gate-propose">단계 전환 제안</button>' : ''));
   if (p.closed && p.settle) h += sec('완료 정산', `<div class="small num">배정 ${won(p.settle.alloc)} · 사용 ${won(p.settle.spent)}<br><b>반납 ${won(p.settle.returned)}</b></div>${p.settle.cost ? `<div class="small num">총비용 ${won(p.settle.cost.total)} · 실제 집행 사용 ${won(p.settle.cost.cash_spent)} <span class="muted">(인건비 정산분 제외)</span></div>` : ''}${(p.settle.items || []).map(i => `<div class="small muted num">${esc(i.name)} 배분 ${i.share}% · 사용 ${won(i.spent)} / ${won(i.alloc)}</div>`).join('')}${p.settle.purchases ? `<div class="small num">구매 계획 ${won(p.settle.purchases.plan)} · 실제 ${won(p.settle.purchases.actual)}${p.settle.purchases.extra ? ` · 계획 외 ${won(p.settle.purchases.extra)}` : ''}</div>` : ''}<div class="small muted">${esc(p.settle.at)} 완료 처리${p.settle.force ? ` · 강제 완료: ${esc(p.settle.force)}` : ''}</div>`);
-  h += sec('예산 · 항목 배분 / 소진율 (눈금 = 80%)', costBox(d.cost) + gauge('총 예산', d.total.spent, d.total.alloc, 100) + d.budget.map(b => gauge(b.name, b.spent, b.alloc, b.share)).join(''));
+  h += sec('예산 · 항목 배분 / 소진율 (눈금 = 80%) <button class="btn tiny fl-open" data-act="pjt-flow" aria-label="예산 흐름 보기(생키·워터폴)">흐름 보기</button>', costBox(d.cost) + gauge('총 예산', d.total.spent, d.total.alloc, 100) + d.budget.map(b => gauge(b.name, b.spent, b.alloc, b.share)).join(''));
   const pu = d.purchases;
   if (pu.rows.length) h += sec(`구매 계획 · 주요 장비/품목 (${pu.rows.length})`, pu.rows.map(x => `<div class="pur-item"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="small bold trunc">${esc(x.item)}</span>
       <span class="chip ${x.status === '입고 완료' ? 'ok' : x.status === '미발주' ? '' : 'warn'}">${esc(x.status)}</span></div>
@@ -450,6 +468,10 @@ export function afterRender() {
 
 export async function act(a, el) {
   const pid = d?.project.id;
+  if (a === 'pjt-flow') { if (pid) pjtFlow.open(pid); return 'keep'; }
+  if (a === 'pjt-staff') { if (pid) pjtStaff.open(pid, { onChange: staffChanged }); return 'keep'; }     // v5.7d 인원 모집 창
+  if (a === 'pjt-recruits') { pjtStaff.openAll({ onChange: staffChanged }); return 'keep'; }
+  if (a === 'pjt-staff-fold') { staffFold = !staffFold; return false; }       // v5.7c 예산 흐름 창(생키·워터폴, 읽기 전용)
   const pr = a.startsWith('pjt-') ? await pc.act(a, el) : undefined;
   if (pr !== undefined) { if (pr === true) S.pjtId = pid; return pr; }
   if (a.startsWith('fd-')) {

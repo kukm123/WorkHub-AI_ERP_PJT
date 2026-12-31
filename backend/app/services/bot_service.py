@@ -23,7 +23,7 @@ from app.services import attendance_service as att
 from app.services import leave_ot_service as lv
 from app.services import chat_actions
 from app.services import chat_guard as CG
-from app.services import chat_lookup, entry_service, my_info
+from app.services import chat_lookup, entry_service, list_pick, my_info
 
 GENERAL_MAX_TOKENS = 2500
 
@@ -447,6 +447,9 @@ FORM_GUIDE = "아래 양식에 바로 적고 [입력]을 눌러도 됩니다(말
 RUN_WORD = chat_actions.RUN_WORD                   # 카드 버튼 이름(화면과 같게)
 
 
+VIEW_HEAD = {"todo_view": "todo", "leave_view": "leave", "ot_view": "ot", "expense_status": "expense", "event_deleted_view": "schedule"}
+
+
 def action_events(ctx, user, todo, today, said):
     """[(kind, 절)] → action 이벤트들 + 안내 글({"type":"text"}). 저장하지 않는다(AI 한도 뒤 기본 응답에서도 쓴다)."""
     notes = []
@@ -460,7 +463,9 @@ def action_events(ctx, user, todo, today, said):
             yield {"type": "action", "action": r["action"]}
             notes.append(chat_actions.guide(k, r["action"]["title"], bool(r["action"].get("blank"))))
         elif r.get("none") or r.get("error"):
-            notes.append(r.get("none") or r.get("error"))
+            txt = r.get("none") or r.get("error")
+            hk = VIEW_HEAD.get(k if k in chat_actions.VIEWS else chat_actions.VIEW_OF.get(k, "")) if r.get("view") else None
+            notes.append(f"{CG.HEAD[hk]}\n{txt}" if hk else txt)          # v5.7c 조회 결과는 구분 머리글
     if notes:
         yield {"type": "text", "text": "\n".join(notes)}
 
@@ -643,6 +648,19 @@ def _day_state(ctx, user, today) -> dict:
             "last": {"d": last["t"][:10], "kind": last["kind"], "hm": last["t"][11:16], "site": last.get("client") or last.get("site") or ""} if last else None}
 
 
+_PICK_HINT = {"투두": "완료·수정·삭제는 '○○ 투두 완료해 줘'처럼 말해 주세요(확인 카드 뒤 처리).",
+              "캘린더": "고치거나 지우려면 '○○ 일정 수정해 줘'·'○○ 일정 지워 줘'처럼 말해 주세요(확인 카드 뒤 처리).",
+              "경비": "빼려면 /경비 목록에서 [빼기]를 누르거나 '○○ 경비 빼 줘'라고 말해 주세요.",
+              "휴가": "취소하려면 '○○ 휴가 신청 취소해 줘'처럼 말해 주세요(확인 카드 뒤 처리).",
+              "재고": "입고·불출은 '○○ 3개 입고해 줘'처럼 말해 주세요."}
+
+
+def _picked_reply(lp) -> str:
+    """AI 없이 고른 항목(투두·일정·경비·휴가·재고): 그 줄을 구분 머리글과 함께 다시 보여 준다(새로 지어내지 않는다)."""
+    head = next((h for k, h in CG.HEAD.items() if h.endswith(f"**{lp['kind']}**")), "")
+    return (head + "\n" if head else "") + f"{lp['n']}. {lp['item']}\n" + _PICK_HINT.get(lp["kind"], "")
+
+
 def _server_only(ctx, user, text, today, local=None):
     """v5.4 AI 없이(한도·장애·꺼짐) 서버가 문장만으로 할 수 있는 일: 확인 카드(완료·삭제·취소·수정·기록·일보·경비·결재·재고),
     일정 등록 양식(반복 포함), 조회(일정·투두·경비·재고·PJT·근무). 처리할 게 없으면 None. 저장은 하지 않는다."""
@@ -675,15 +693,18 @@ def _server_only(ctx, user, text, today, local=None):
                         [{"type": "proposal", "proposal": {"entry": f["entry"], "form": True, "missing": f["missing"], "summary": f["summary"]}}])
             if r.get("error"):
                 return [r["error"]], []
-    call = CG.lookup_intent(text, today)
-    if call:
-        call, _ = _fix_call(call, text, today)
+    calls = CG.lookup_all(text, today)                               # v5.7c 구분이 둘 이상이면 구분마다(머리글을 나눠 답)
+    if calls:
+        call, _ = _fix_call(calls[0], text, today)
         inp = call.get("input") or {}
         past = chat_actions.is_query(text) and inp.get("topic") in ("punches", "week", "leave", "ot") and \
             (inp.get("from") or today) != today                      # v5.4b '지난주 금요일 퇴근 기록 보여줘'는 그날 기록으로
-        if past or not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|위치", text):
-            _, out = _run_read(ctx, user, call, local, today, text)    # v5.4c AI 없이 답할 때도 '서버 조회 허용' 설정을 따른다
-            return [CG.answer([(call["name"], out)], text)], []
+        if past or len(calls) > 1 or not re.search(r"연차|반차|휴가|연장|야근|출근|퇴근|외근|위치", text):
+            reads = []
+            for c in calls:                                          # v5.4c AI 없이 답할 때도 '서버 조회 허용' 설정을 따른다
+                c, _ = _fix_call(c, text, today)
+                reads.append((c["name"], _run_read(ctx, user, c, local, today, text)[1]))
+            return [CG.answer(reads, text)], []
     return None
 
 
@@ -720,6 +741,8 @@ def _fallback_events(ctx, user, text, today, reason, local=None):
         r = {"reply": f"{followup.label(day)}은 휴일(주말·공휴일)이라 휴가를 쓸 수 없습니다. 다른 날짜를 알려 주세요.", "proposal": None}
     if REASON_NOTE.get(reason):
         yield {"type": "note", "text": REASON_NOTE[reason]}
+    if not r["proposal"] and CG.guess_topic(text) in ("leave", "ot") and (chat_actions.is_query(text) or CG.ASK.search(text)) and r["reply"]:
+        r = {**r, "reply": CG.HEAD["leave"] + "\n" + r["reply"]}       # v5.7c 휴가·연장 조회 답도 구분 머리글
     yield {"type": "text", "text": r["reply"]}
     if r["proposal"]:
         yield {"type": "proposal", "proposal": r["proposal"]}
@@ -899,6 +922,15 @@ def _events(ctx, user, text, history, truncated, force_search=False, local=None)
         return
 
     ai = hub.client(ctx, "chat")
+    lp = None if force_search else list_pick.resolve(text, history)      # v5.7c 앞 답 목록에서 '1번'·이름으로 고름 → 그 항목으로 앞 질문을 다시
+    if lp and (lp.get("reply") or (ai is None and lp["kind"] not in ("PJT", ""))):
+        yield {"type": "meta", "mode": "claude" if ai else "fallback", "reason": None if ai else "disabled", "usage": usage.get(ctx, uid), "notice": None}
+        yield {"type": "route", "route": "system"}
+        yield {"type": "text", "text": lp.get("reply") or _picked_reply(lp)}
+        yield done("system")
+        return
+    if lp:
+        text = lp["said"]
     if ai is None:
         yield {"type": "meta", "mode": "fallback", "reason": "disabled", "usage": usage.get(ctx, uid), "notice": None}
         yield from _fallback_events(ctx, user, text, today, "disabled", local)

@@ -215,7 +215,7 @@ export function rowHtml(m) {
   let body;
   if (m.kind === 'sheet') body = records.html(m.sheet);
   else if (m.kind === 'card') body = cards.html(m);
-  else if (mine) body = `<div class="bubble" style="white-space:pre-wrap;word-break:break-word">${esc(m.text)}</div>`;
+  else if (mine) body = `<div class="bubble" style="white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word">${esc(m.text)}</div>`;
   else {
     const area = chartArea(m);
     body = `<div class="bubble md ${m.web ? 'wide' : ''}" id="mb-${m.id}">${bubbleInner(m)}</div><div id="mc-${m.id}" class="chart-area${manyCharts(area) ? ' many' : ''}">${area}</div><div id="ms-${m.id}" class="mx">${extras(m)}</div>`;

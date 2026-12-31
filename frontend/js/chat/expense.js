@@ -114,7 +114,8 @@ export function take(text, force = arm) {
       }
       const r = await post('/expenses', row);
       if (r.dup) { M.card({ type: 'expdup', text: `${line}은 이미 담겨 있습니다.`, row, state: '' }); paint(); return; }
-      M.bot(`${line}을 경비에 담았습니다. 증빙은 선택입니다.`);
+      const mon = monthOf(row.date), now_ = (await loadBag()).items.filter(it => (it.date || '').slice(0, 7) === mon);   // v5.7c 경비 구분 머리글 + 그달 건수·합계
+      M.bot(`💰 **경비**\n- ${line}을 경비에 담았습니다.\n- ${+mon.slice(5)}월 담은 경비 ${now_.length}건 · 합계 ${won(now_.reduce((s, it) => s + Number(it.amt || 0), 0))}\n증빙은 선택입니다. 결재는 /경비 목록에서 올릴 건을 체크한 뒤 '경비 결재 올려 줘'라고 말해 주세요.`);
       await showMonth(row.date);
     } catch (e) { M.bot(e.message || '경비를 담지 못했습니다.'); paint(); }
   })();

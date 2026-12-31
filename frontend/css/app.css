@@ -327,7 +327,9 @@ body.busy::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;b
 @media(max-width:760px){.mp-body{flex-direction:column}.mp-side{width:auto;max-height:46%;border-right:0;border-bottom:1px solid var(--line)}}
 
 /* ---- 모델 답변(마크다운 표시)·스트리밍 ---- */
-.bubble.md{white-space:pre-wrap;word-break:break-word}
+.bubble.md{white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word}
+.mdli{display:flex;gap:.4rem;white-space:normal;padding:.05rem .2rem;margin:0 -.2rem}.mdn{flex:none;min-width:1.2em;color:var(--muted);font-variant-numeric:tabular-nums}
+.mdol[data-act]{cursor:pointer;border-radius:.35rem}.mdol[data-act]:hover,.mdol[data-act]:focus-visible{background:var(--accent-soft)}
 .bubble.md.wide{max-width:min(46rem,100%)}
 .mdpre{margin:.4rem 0;padding:.5rem .7rem;background:var(--sunken);border:1px solid var(--line);border-radius:.5rem;overflow-x:auto;white-space:pre}
 .chart{margin:.45rem 0;padding:.35rem .2rem 0}
@@ -1112,3 +1114,59 @@ button[data-act="sum-map"][aria-expanded="true"]{background:var(--accent-soft)}
 .tx-amt>div{display:flex;flex-direction:column}
 .tx-it{padding:.45rem 0;border-top:1px solid var(--line)}
 @media (max-width:760px){.tx-view{height:100%;height:100dvh;max-height:none;width:100%}.tx-row{grid-template-columns:minmax(0,1fr) auto}.tx-row>.num.muted{order:0}.tx-k{text-align:right}.tx-two:not(.tx-amt){grid-template-columns:1fr}.tx-two.tx-amt{grid-template-columns:1fr 1fr}.tx-m:hover::after,.tx-m:focus-visible::after{white-space:normal;width:11rem}.tx-w{display:none}}
+
+/* v5.7c 비용 구조 생키·워터폴 (core/flow.js · pages/pjtFlow.js · 대시보드 PJT 탭) */
+.flow-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:.4rem 0}
+.flow-svg{display:block;min-width:640px;max-width:880px;height:auto;font-size:12px;color:var(--ink)}
+.flow-svg text{fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round}
+.flow-svg .fl-n{font-weight:700}.flow-svg .fl-a{fill:var(--muted);font-variant-numeric:tabular-nums}
+.fl-link{opacity:.32;transition:opacity .15s}.fl-link.on{opacity:.62}
+.fl-node.act{cursor:pointer}.fl-node.act:hover rect,.fl-node.act:focus rect{stroke:var(--ink);stroke-width:1.5}
+.fl-node.sel rect{stroke:var(--ink);stroke-width:2.5}.fl-node.sel .fl-n{text-decoration:underline}
+.fl-node:focus{outline:none}.fl-node:focus-visible rect{outline:2px solid var(--accent)}
+.fl-tbl{overflow-x:auto;margin:.3rem 0}.fl-tbl .dtbl{width:100%}.fl-tbl tr.act{cursor:pointer}.fl-tbl tr.act:hover td{background:var(--accent-soft)}
+.fl-tbl .fl-sum td{font-weight:700;border-top:2px solid var(--line)}
+.cf-h{margin:1.1rem 0 .2rem;font-size:1rem}.cf-two{display:grid;grid-template-columns:1fr 1.4fr;gap:.8rem}
+.fl-sub{margin-top:.6rem;padding:.6rem .7rem;border:1px solid var(--line);border-radius:.6rem;background:var(--sunken)}
+.wf{display:flex;flex-direction:column;gap:.25rem;margin-top:.4rem}
+.wf-row{display:grid;grid-template-columns:minmax(7rem,13rem) 1fr minmax(7.5rem,auto);gap:.5rem;align-items:center;padding:.15rem .3rem;border-radius:.35rem}
+.wf-row.act{cursor:pointer}.wf-row.act:hover,.wf-row.act:focus-visible{background:var(--accent-soft);outline:none}.wf-row.sel{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+.wf-l{display:flex;flex-direction:column;min-width:0;word-break:keep-all;overflow-wrap:break-word}.wf-name{font-size:.8125rem}.wf-sub{font-size:.6875rem;color:var(--muted)}
+.wf-track{position:relative;height:1rem;background:var(--surface);border-radius:.25rem}
+.wf-track i{position:absolute;top:0;bottom:0;border-radius:.25rem;background:var(--muted)}
+.wf-row.start i{background:var(--accent)}.wf-row.down i{background:#c4841d}.wf-row.up i{background:var(--sat)}.wf-row.end i{background:#5b6862}.wf-row.over i{background:var(--bad)}
+.wf-zero{position:absolute;top:-2px;bottom:-2px;width:1px;background:var(--ink)}
+.wf-v{text-align:right;font-size:.8125rem;white-space:nowrap}.wf-row.end .wf-v,.wf-row.over .wf-v,.wf-row.start .wf-v{font-weight:700}
+.fl-back{z-index:1060}
+.fl-modal{width:min(56rem,96vw);max-height:92vh;overflow-y:auto;padding:1rem 1.1rem}
+.fl-head{justify-content:space-between;align-items:flex-start;flex-wrap:nowrap}
+.fl-views{gap:.3rem}
+h3 .fl-open{margin-left:.35rem;vertical-align:middle}
+@media(max-width:560px){
+  .fl-back{padding:0}
+  .fl-modal{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;padding:.8rem}
+  .cf-two{grid-template-columns:1fr}
+  .wf-row{grid-template-columns:minmax(5.5rem,9rem) 1fr auto;gap:.35rem}
+  .wf-v{font-size:.75rem}
+}
+
+/* v5.7d 인원 모집 창: 근무 형태·필요 인원·사내 후보(번호 목록)·확인 카드·모집 건·외부 후보·참고 링크. 목록은 카드형 */
+.st-modal{width:min(44rem,96vw)}
+.st-title{font-size:1rem;margin:0}
+.st-sec{border-top:1px solid var(--line);padding:.75rem 0}
+.st-sec h3{font-size:.875rem;margin:0 0 .35rem}
+.st-list{display:grid;gap:.5rem}
+.st-card{border:1px solid var(--line);border-radius:.6rem;padding:.6rem .7rem;min-width:0}
+.st-edit .grid2{gap:.4rem .6rem}
+.st-cands{display:grid;gap:.3rem}
+.st-row{display:flex;gap:.45rem;align-items:center;padding:.5rem .6rem;border:1px solid var(--line);border-radius:.5rem;font-size:.8125rem}
+.st-row.on{cursor:pointer}
+.st-row.on:hover,.st-row.on:focus-visible{background:var(--soft,#f1f4f2);outline:2px solid var(--accent,#1f6f5c);outline-offset:-2px}
+.st-row .mdn{min-width:1.6rem;font-weight:700}
+.st-confirm{border:2px solid var(--warn,#c4841d);background:var(--warn-soft,#fbf3e6);border-radius:.6rem;padding:.7rem .8rem;margin:.4rem 0 .7rem;display:grid;gap:.2rem}
+.st-sec a{color:var(--accent,#1f6f5c)}
+@media(max-width:560px){
+  .st-modal{width:100vw}
+  .st-modal .grid2{grid-template-columns:1fr}
+  .st-row{flex-wrap:wrap}
+}

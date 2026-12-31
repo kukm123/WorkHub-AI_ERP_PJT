@@ -247,7 +247,12 @@ export function mdHtml(src) {
       }
       const months = monthChart(line);
       const h = line.match(/^\s{0,3}#{1,4}\s+(.+)$/);
-      const body = h ? `<div class="mdh">${inline(h[1])}</div>` : inline(line) + '\n';
+      const ol = !h && line.match(/^\s{0,3}(\d{1,2})[.)]\s+(.+)$/);           // v5.7c 번호 목록: 누르면 '1번'을 보낸 것과 같다(my.js chat-listpick)
+      const ul = !h && !ol && line.match(/^\s{0,3}[-•]\s+(.+)$/);
+      const body = h ? `<div class="mdh">${inline(h[1])}</div>`
+        : ol ? `<div class="mdli mdol" data-act="chat-listpick" data-n="${+ol[1]}" role="button" tabindex="0" title="${+ol[1]}번 고르기"><span class="mdn">${+ol[1]}.</span><span>${inline(ol[2])}</span></div>`
+        : ul ? `<div class="mdli"><span class="mdn">•</span><span>${inline(ul[1])}</span></div>`
+        : inline(line) + '\n';
       return months ? body + months + '\n' : body;
     }).join('');
   });

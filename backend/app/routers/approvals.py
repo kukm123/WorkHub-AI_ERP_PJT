@@ -39,6 +39,9 @@ class RegIn(BaseModel):
     auto: bool = False         # 참이면 인건비·매입·외주·기타 + 제경비 12% 로 총액·배분을 산정
     people: list[Person]       # 기안자를 빼면 기안자가 PM
     purchases: list[Purchase] = []
+    work_mode: str = "미지정"  # v5.7d 근무 형태: 상주·비상주·미지정(구분과 별도)
+    work_site: str = ""       # 상주 근무지(고객사와 별도)
+    remote_ok: bool | None = None   # 비상주 원격 가능 여부
     line: dict | None = None   # {"approvers":[uid…](순서대로 결재), "notify":[uid…](통보)}. 없으면 추천 결재선
 
 

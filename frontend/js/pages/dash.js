@@ -12,15 +12,19 @@ import * as salesUi from './dashSales.js';
 import { S, isGlobalAdmin } from '../core/state.js';
 import * as tax from './dashTax.js';
 import * as stockUi from './dashStock.js';
+import * as F from '../core/flow.js';
+import * as pjtFlow from './pjtFlow.js';
 
 const TABS = [['att', '근태'], ['tax', '매입/매출'], ['sales', '매출/수주'], ['pjt', 'PJT'], ['stock', '재고']];
 let D = null, tab = 'att';
-export function reset() { D = null; tab = 'att'; att.reset(); salesUi.reset(); stockUi.reset(); tax.reset(); }
+let CF = { year: '', d: null, item: null, dept: null, person: null };       // v5.7c 비용 구조(생키·워터폴)
+export function reset() { D = null; tab = 'att'; CF = { year: '', d: null, item: null, dept: null, person: null }; att.reset(); salesUi.reset(); stockUi.reset(); tax.reset(); }
+async function loadCF(year) { CF = { year, d: await get(`/admin/dashboard/cost-flow?year=${encodeURIComponent(year || '')}`), item: null, dept: null, person: null }; CF.year = CF.d.year; }
 const full = () => isGlobalAdmin(S.user);      // 매입·매출 담당자(일반 직원)는 매입/매출 탭만 본다
 const tabs = () => (full() ? TABS : TABS.filter(t => t[0] === 'tax'));
 export async function load() {
   if (!full()) tab = 'tax';
-  const [d] = await Promise.all([full() ? get('/admin/dashboard') : null, tab === 'tax' ? tax.load() : null]);
+  const [d] = await Promise.all([full() ? get('/admin/dashboard') : null, tab === 'tax' ? tax.load() : null, full() ? loadCF(CF.year).catch(() => { CF.d = null; }) : null]);
   D = d;
 }
 
@@ -50,8 +54,51 @@ function sales(s) {
     <div class="row">${s.pipeline.map(p => `<span class="chip">${esc(p.stage)} ${p.n}건 · ${p.amount.toLocaleString('ko-KR')}</span>`).join('')}</div></section>`;
 }
 
+/** v5.7c 비용 구조: 연간 항목 생키 → 항목별 프로젝트 구성, 부서별 인건비 생키 → 사람 → 프로젝트, 부서→사람 생키. 매출이 없어 이익은 없다 */
+function costFlow() {
+  const c = CF.d;
+  if (!c) return '';
+  const y = +c.year;
+  const nav = `<div class="row" style="gap:.3rem"><button class="btn tiny" data-act="cf-year" data-id="${y - 1}" aria-label="이전 해">‹ ${y - 1}</button><b class="num">${y}년</b><button class="btn tiny" data-act="cf-year" data-id="${y + 1}" aria-label="다음 해">${y + 1} ›</button></div>`;
+  let h = `<section class="pane dash-card cf"><div class="row" style="justify-content:space-between"><h2>비용 구조</h2>${nav}</div>
+    <div class="small muted">프로젝트 매출이 없어 이익은 계산하지 않습니다. 매출/수주 더미·홈택스 매출은 쓰지 않습니다.</div>`;
+  if (!c.items.length) return h + `<p class="muted">${y}년에 착수한 프로젝트가 없습니다.</p></section>`;
+  const sel = CF.item;
+  h += `<h3 class="cf-h">연간 프로젝트 비용 <span class="small muted">${esc(c.basis)}</span></h3>`;
+  h += F.sankey([[{ id: 'y', label: `${y}년 프로젝트 비용`, value: c.total, color: '#5b6862' }],
+    c.items.map(i => ({ id: 'i:' + i.k, label: i.name, value: i.alloc, color: F.ITEM_COLOR[i.k], act: 'cf-item', sub: F.pct(i.alloc, c.total) }))],
+    c.items.map(i => ({ s: 'y', t: 'i:' + i.k, v: i.alloc })), { key: 'act', sel, title: `${y}년 프로젝트 비용 구성` });
+  h += `<div class="cf-two">${F.table(c.items.map(i => ({ label: i.name, value: i.alloc, act: 'cf-item', id: 'i:' + i.k })), c.total, ['항목', '배정액', '비율'], { key: 'act' })}
+    ${F.table(c.projects.map(p => ({ label: `${p.code} ${p.name}`, value: p.alloc, sub: p.closed ? '완료' : '진행', act: 'cf-pjt', id: p.id })), c.total, ['프로젝트(누르면 예산 흐름)', '배정액', '비율'], { key: 'act' })}</div>`;
+  const it = sel && c.items.find(i => 'i:' + i.k === sel);
+  if (it) h += `<div class="fl-sub"><h3 style="margin:0">${esc(it.name)} · 프로젝트별 배정액 <span class="small muted">막대를 누르면 그 프로젝트의 예산 흐름</span></h3>
+    ${F.waterfall([...it.projects.map(p => ({ label: `${p.code} ${p.name}`, value: p.alloc, type: 'up', act: 'cf-pjt', id: p.id, color: F.ITEM_COLOR[it.k] })), { label: '합계', value: it.alloc, type: 'end' }], { key: 'act', title: `${it.name} 프로젝트별 구성` })}</div>`;
+  // 부서별·사람별 계획 인건비
+  h += `<h3 class="cf-h">부서별 투입 인력 인건비 <span class="small muted">${esc(c.labor_basis)} · 부서 = 사람의 현재 소속</span></h3>`;
+  if (!c.depts.length) return h + '<p class="muted">투입 인력이 없습니다.</p></section>';
+  const dcol = name => F.SERIES[c.depts.findIndex(d => d.name === name) % F.SERIES.length];
+  h += F.sankey([[{ id: 'L', label: `${y}년 투입 인력 인건비`, value: c.labor_total, color: '#5b6862' }],
+    c.depts.map(d => ({ id: 'd:' + d.name, label: d.name, value: d.cost, color: dcol(d.name), act: 'cf-dept', sub: `${d.people.length}명` }))],
+    c.depts.map(d => ({ s: 'L', t: 'd:' + d.name, v: d.cost })), { key: 'act', sel: CF.dept, title: `${y}년 부서별 인건비` });
+  const dept = CF.dept && c.depts.find(d => 'd:' + d.name === CF.dept);
+  if (dept) {
+    const ps = c.people.filter(p => p.dept === dept.name);
+    h += `<div class="fl-sub"><h3 style="margin:0">${esc(dept.name)} · 사람별 인건비 <span class="small muted">사람을 누르면 프로젝트별 인건비</span></h3>
+      ${F.waterfall([...ps.map(p => ({ label: p.name, value: p.cost, type: 'up', act: 'cf-person', id: p.uid, color: dcol(dept.name) })), { label: '합계', value: dept.cost, type: 'end' }], { key: 'act', sel: CF.person, title: `${dept.name} 사람별 인건비` })}</div>`;
+  }
+  const pe = CF.person && c.people.find(p => p.uid === CF.person);
+  if (pe) h += `<div class="fl-sub"><h3 style="margin:0">${esc(pe.name)} · 프로젝트별 인건비 <span class="small muted">${esc(pe.dept)}</span></h3>
+    ${F.waterfall([...pe.projects.map(p => ({ label: `${p.code} ${p.name}`, sub: p.role, value: p.cost, type: 'up', act: 'cf-pjt', id: p.id })), { label: '합계', value: pe.cost, type: 'end' }], { key: 'act', title: `${pe.name} 프로젝트별 인건비` })}</div>`;
+  h += `<h3 class="cf-h">사람별 인건비 <span class="small muted">부서 → 사람 · 한 사람이 여러 프로젝트면 합침</span></h3>`;
+  h += F.sankey([c.depts.map(d => ({ id: 'd:' + d.name, label: d.name, value: d.cost, color: dcol(d.name), act: 'cf-dept' })),
+    c.people.map(p => ({ id: 'p:' + p.uid, label: p.name, value: p.cost, color: dcol(p.dept), act: 'cf-person' }))],
+    c.people.map(p => ({ s: 'd:' + p.dept, t: 'p:' + p.uid, v: p.cost })), { key: 'act', sel: CF.person ? 'p:' + CF.person : CF.dept, title: `${y}년 부서→사람 인건비` });
+  h += F.table(c.people.map(p => ({ label: p.name, sub: p.dept, value: p.cost, act: 'cf-person', id: 'p:' + p.uid })), c.labor_total, ['사람', '계획 인건비', '비율'], { key: 'act' });
+  return h + '</section>';
+}
+
 function pjt(p) {
-  return `<section class="pane dash-card"><div class="row" style="justify-content:space-between"><h2>PJT</h2><button class="btn tiny" data-act="page" data-id="pjt">PJT수행으로</button></div>
+  return costFlow() + `<section class="pane dash-card"><div class="row" style="justify-content:space-between"><h2>PJT</h2><button class="btn tiny" data-act="page" data-id="pjt">PJT수행으로</button></div>
     <div class="kpis">${tile('진행 중', p.open + '건')}${tile('완료', p.closed + '건')}${tile('결재 중 문서', p.approvals + '건', '', p.approvals ? 'warn' : '')}${tile('진행 PJT 예산 소진', p.alloc ? Math.round(p.spent / p.alloc * 100) + '%' : '-', `${won(p.spent)} / ${won(p.alloc)}`)}</div>
     ${att.phone() ? mlist(p.rows.map(r => [`${esc(r.code)} · ${esc(r.client)}`, `<b>${esc(r.name)}</b> ${r.closed ? '<span class="chip ok">완료</span>' : `<span class="small muted">${esc(r.phase)}</span>`}${r.pending ? ` <span class="chip warn">승인 대기 ${r.pending}</span>` : ''}`,
       `${bar(r.pct, 100, r.pct >= 100 ? 'bad' : r.hot ? 'warn' : '')}예산 소진 ${r.pct}%${r.hot ? ' · 80% 초과 항목' : ''}`, `<button class="btn tiny" data-act="page" data-id="pjt" data-pid="${esc(r.id)}">열기</button>`])) : `<div style="overflow-x:auto" class="mt"><table class="dtbl"><thead><tr><th>프로젝트</th><th>단계·진척</th><th>예산 소진</th><th>승인 대기</th><th></th></tr></thead><tbody>
@@ -86,6 +133,16 @@ export async function act(a, el) {
   if (a.startsWith('ds-')) { salesUi.act(a, el); return false; }
   if (a.startsWith('dk-')) { stockUi.act(a, el); return false; }
   if (a.startsWith('tx-')) { await tax.act(a, el); return false; }
+  if (a === 'cf-year') { await loadCF(el.dataset.id); return false; }
+  if (a === 'cf-item') { CF.item = CF.item === el.dataset.id ? null : el.dataset.id; return false; }
+  if (a === 'cf-dept') { CF.dept = CF.dept === el.dataset.id ? null : el.dataset.id; CF.person = null; return false; }
+  if (a === 'cf-person') {
+    const uid = el.dataset.id.replace(/^p:/, ''), p = CF.d?.people.find(x => x.uid === uid);
+    CF.person = CF.person === uid ? null : uid;
+    if (p && CF.person) CF.dept = 'd:' + p.dept;
+    return false;
+  }
+  if (a === 'cf-pjt') { pjtFlow.open(el.dataset.id); return 'keep'; }
   if (a === 'dash-tab') { tab = el.dataset.id; if (tab === 'tax') await tax.load(); return false; }
   if (a === 'dash-refresh') return true;
   return false;
