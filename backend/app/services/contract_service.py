@@ -430,7 +430,9 @@ def amend(ctx, user, cid, confirm: bool = False) -> dict:
 
 # ---------- 급여 계산용: 날짜별 유효 계약 ----------
 def effective(ctx, uid: str | None = None, cid: str | None = None) -> list:
-    """작성 중이 아닌 계약을 [(시작, 끝(None=정함 없음), 계약)] 로. 같은 날에 여러 계약이 걸리면 시작일이 가장 늦은 것을 쓴다."""
+    """작성 중이 아닌 계약을 [(시작, 끝(None=정함 없음), 계약)] 로. 같은 날에 여러 계약이 걸리면 시작일이 가장 늦은 것을 쓴다.
+    v5.8a 교부된 변경 계약(next_id)은 그 시작일부터 이전 계약을 대체한다: 이전 계약은 변경 계약 시작 전날까지만 쓴다.
+    그래서 변경 계약이 종료되거나 종료일이 지나도 이전 계약으로 돌아가지 않는다(저장된 계약은 고치지 않고 계산할 때 판단)."""
     rows = chain(ctx, cid) if cid else ctx.repo.find(COLL, {"uid": uid})
     out = []
     for c in rows:
@@ -440,6 +442,12 @@ def effective(ctx, uid: str | None = None, cid: str | None = None) -> list:
         e = p["end"] or None
         if c.get("end_date"):
             e = min(e, c["end_date"]) if e else c["end_date"]
+        n = ctx.repo.get(COLL, c["next_id"]) if c.get("next_id") else None
+        if n and n["status"] != CF.DRAFT and n["form"]["period"]["start"]:
+            cap = add_days(n["form"]["period"]["start"], -1)
+            e = min(e, cap) if e else cap
+        if e is not None and e < p["start"]:
+            continue
         out.append((p["start"], e, c))
     return sorted(out, key=lambda x: (x[0], x[2].get("issued_at") or ""))
 

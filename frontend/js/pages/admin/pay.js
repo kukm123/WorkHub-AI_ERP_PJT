@@ -25,7 +25,7 @@ function shift(n) {
 
 function amountCell(r) {
   if (r.no_contract) return '<span class="muted">계약서 없음</span>';
-  if (!r.in_contract_days && !(r.lump || []).length) return '<span class="muted">계약 기간 밖</span>';
+  if (!r.in_contract_days && !(r.lump || []).length) return '<span class="muted">계약서 없음</span>';
   if (r.contract?.basis === 'lump') return r.lump?.length ? `건 단위 ${PV.W(r.lump[0].amount)}` : '—';
   if (r.att_none) return '<span class="muted">근태 기록 없음</span>';
   const ex = (r.extras || []).reduce((n, x) => n + x.amount, 0);

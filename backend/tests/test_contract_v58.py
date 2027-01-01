@@ -246,3 +246,104 @@ def test_end_and_absence_outside_contract(client, auth, ctx):
     assert m["total"] == round(3_000_000 * 5 / 21) == 714_286 and m["absent_wait"] == 0      # 계약 기간 몫만 · 기간 밖 11/2~13 은 결근 후보도 아니다
     assert m["basis"][0]["sched"] == 21 * 480 and m["basis"][0]["in_sched"] == 5 * 480
     assert PS.period("week", "2026-11-27") == ("2026-11-23", "2026-11-29")
+
+
+# ---------- v5.8a 변경 계약 종료·만료 뒤 이전 계약으로 돌아가지 않음 ----------
+def _amend(client, auth, cid, start, amount, basis="month", issue=True, end=None, **pay):
+    h = auth("u_owner")
+    n = client.post(f"/contracts/{cid}/amend", json={"confirm": True}, headers=h).json()["contract"]
+    per = {"open_end": end is None, "start": start, "end": end or ""}
+    f = {**n["form"], "period": per, "pay": {"basis": basis, "amount": amount, **pay}}
+    assert client.put(f"/contracts/{n['id']}", json={"form": f, "confirm": True}, headers=h).status_code == 200
+    if issue:
+        r = client.post(f"/contracts/{n['id']}/issue", json={"confirm": True}, headers=h)
+        assert r.status_code == 200, r.text
+    return n["id"]
+
+
+def _end(client, auth, cid, day):
+    r = client.post(f"/contracts/{cid}/end", json={"date": day, "reason": "퇴사", "confirm": True}, headers=auth("u_owner"))
+    assert r.status_code == 200, r.text
+
+
+def test_amend_end_does_not_revert_to_previous(client, auth):
+    old = make(client, auth, labor())
+    new = _amend(client, auth, old["id"], "2026-11-16", 3_500_000)
+    _end(client, auth, new, "2026-11-20")
+    h = auth("u_owner")
+    m = pay(client, h, uid="u_fm")
+    amt = {r["day"]: r["amount"] for r in m["rows"]}
+    assert amt["2026-11-13"] == 142_857 and amt["2026-11-16"] == 166_667 and amt["2026-11-20"] == 166_667   # 11/20 까지는 그대로
+    assert not any(d > "2026-11-20" for d in amt)                                                           # 11/21 이후 이전 계약 없음
+    assert m["total"] == round(3_000_000 * 10 / 21 + 3_500_000 * 5 / 21) == 2_261_905
+    dec = pay(client, h, date="2026-12-10", uid="u_fm")
+    assert dec["no_contract"] is True and dec["message"] == "계약서 없음"
+    s = client.get("/pay/summary", params={"uid": "u_fm"}, headers=h).json()
+    today = s["cards"][0]
+    assert today["amount"] is None and today["in_contract"] is False
+    row = next(r for r in client.get("/admin/pay/list", params={"date": "2026-12-10"}, headers=h).json()["rows"] if r["uid"] == "u_fm")
+    assert row["no_contract"] is True
+    assert client.post("/admin/pay/absence", json={"uid": "u_fm", "day": "2026-11-23", "decision": "반영", "confirm": True}, headers=h).status_code == 409
+
+
+def test_amend_expired_end_date_and_double_amend(client, auth):
+    old = make(client, auth, labor())
+    _amend(client, auth, old["id"], "2026-11-16", 3_500_000, end="2026-11-20")           # 변경 계약에 적힌 종료일이 지남
+    m = pay(client, auth("u_owner"), uid="u_fm")
+    assert m["total"] == 2_261_905 and not any(r["day"] > "2026-11-20" for r in m["rows"])
+
+
+def test_double_amend_end_last(client, auth):
+    old = make(client, auth, labor())
+    a1 = _amend(client, auth, old["id"], "2026-11-09", 3_300_000)
+    a2 = _amend(client, auth, a1, "2026-11-16", 3_500_000)
+    _end(client, auth, a2, "2026-11-20")
+    m = pay(client, auth("u_owner"), uid="u_fm")
+    amt = {r["day"]: r["amount"] for r in m["rows"]}
+    assert amt["2026-11-06"] == 142_857 and amt["2026-11-09"] == round(3_300_000 / 21) and amt["2026-11-16"] == 166_667
+    assert not any(d > "2026-11-20" for d in amt)
+    assert m["total"] == round((3_000_000 * 5 + 3_300_000 * 5 + 3_500_000 * 5) / 21)
+
+
+def test_draft_or_future_amend_keeps_previous(client, auth):
+    old = make(client, auth, labor())
+    _amend(client, auth, old["id"], "2026-11-16", 3_500_000, issue=False)                  # 작성 중 변경 계약
+    h = auth("u_owner")
+    assert pay(client, h, uid="u_fm")["total"] == 3_000_000
+
+
+def test_future_start_amend_previous_until_day_before(client, auth):
+    old = make(client, auth, labor())
+    _amend(client, auth, old["id"], "2026-12-15", 3_500_000)                               # 미래 시작일로 교부
+    h = auth("u_owner")
+    assert pay(client, h, uid="u_fm")["total"] == 3_000_000
+    dec = {r["day"]: r["amount"] for r in pay(client, h, date="2026-12-10", uid="u_fm")["rows"]}
+    assert dec["2026-12-14"] == round(3_000_000 / 22) and dec["2026-12-15"] == round(3_500_000 / 22)   # 12월 소정 22일(12/25 휴일)
+
+
+def test_new_separate_contract_after_end(client, auth):
+    old = make(client, auth, labor())
+    new = _amend(client, auth, old["id"], "2026-11-16", 3_500_000)
+    _end(client, auth, new, "2026-11-20")
+    make(client, auth, labor(basis="day", amount=100_000, start="2026-11-25"))              # 처음부터 새로 작성한 별도 계약
+    w = pay(client, auth("u_owner"), "week", "2026-11-23", uid="u_fm")
+    amt = {r["day"]: r["amount"] for r in w["rows"]}
+    assert "2026-11-23" not in amt and "2026-11-24" not in amt and amt["2026-11-25"] == 0      # 근무 없는 날은 일급 0(새 계약 기준)
+    assert all(r["basis"] == "day" for r in w["rows"])
+
+
+def test_external_amend_end_no_revert(client, auth, ctx):
+    h = auth("u_owner")
+    free = {"employer": EMP, "scope": "점검", "period": {"start": "2026-11-01", "end": "2026-12-31"}, "pay": {"basis": "hour", "amount": 50_000}}
+    c = make(client, auth, {"kind": "free", "ext": {"name": "정외부"}, "form": free})
+    n = client.post(f"/contracts/{c['id']}/amend", json={"confirm": True}, headers=h).json()["contract"]
+    client.put(f"/contracts/{n['id']}", json={"form": {**n["form"], "period": {"start": "2026-11-16", "end": "2026-12-31"}, "pay": {"basis": "hour", "amount": 60_000}}, "confirm": True}, headers=h)
+    client.post(f"/contracts/{n['id']}/issue", json={"confirm": True}, headers=h)
+    _end(client, auth, n["id"], "2026-11-20")
+    body = {"t_in": "10:00", "t_out": "12:00", "brk": 0, "confirm": True}
+    assert client.post(f"/contracts/{c['id']}/ext-work", json={**body, "day": "2026-11-10"}, headers=h).status_code == 200
+    assert client.post(f"/contracts/{c['id']}/ext-work", json={**body, "day": "2026-11-18"}, headers=h).status_code == 200
+    assert client.post(f"/contracts/{c['id']}/ext-work", json={**body, "day": "2026-11-24"}, headers=h).status_code == 400   # 종료 뒤: 계약 기간 밖
+    m = pay(client, h, contract=c["id"])
+    assert m["total"] == 2 * 50_000 + 2 * 60_000 and not any(r["day"] > "2026-11-20" for r in m["rows"])
+    assert pay(client, h, date="2026-12-10", contract=c["id"])["no_contract"] is True

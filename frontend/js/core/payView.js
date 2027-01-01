@@ -28,7 +28,7 @@ export function contractLine(c) {
 }
 
 function cardAmount(x, basis) {
-  if (!x.in_contract) return '<span class="muted">계약 기간 밖</span>';
+  if (!x.in_contract && !x.lump?.length) return '<span class="muted">계약서 없음</span>';
   if (x.att_none) return '<span class="muted">근태 기록 없음</span>';
   if (basis === 'lump') return x.lump?.length ? `건 단위 ${W(x.lump[0].amount)}` : '—';
   return `<b>${W(x.amount)}</b>`;

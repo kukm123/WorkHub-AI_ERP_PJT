@@ -318,6 +318,8 @@ def detail(ctx, viewer, unit: str, day: str | None, uid: str | None = None, cid:
         return {**head, "no_contract": True, "message": "계약서 없음"}
     R = _result(B, a, b)
     rin = R["rows_in"]
+    if not rin and not _lump(eff, a, b):                 # v5.8a 기간에 걸친 유효 계약이 없으면(종료·변경 뒤 포함) 계약서 없음
+        return {**head, "no_contract": True, "message": "계약서 없음", "contracts": [CS.brief(ctx, c) for _, _, c in eff]}
     t = ctx.clock.today()
     latest = CS.on_day(eff, min(b, t) if a <= t else b) or eff[-1][2]
     table = []
@@ -397,6 +399,9 @@ def admin_list(ctx, viewer, unit: str, day: str | None) -> dict:
             out.append({"uid": u["id"], "who": u["name"], "no_contract": True})
             continue
         d = detail(ctx, viewer, unit, day, uid=u["id"])
+        if d["no_contract"]:                                 # v5.8a 기간에 유효 계약 없음(종료·변경 뒤)
+            out.append({"uid": u["id"], "who": u["name"], "no_contract": True})
+            continue
         out.append({"uid": u["id"], "who": u["name"], "no_contract": False, **{k: d[k] for k in keys}, "ot": d["ot"]})
     if viewer["role"] in GLOBAL:
         roots = {}
@@ -405,6 +410,9 @@ def admin_list(ctx, viewer, unit: str, day: str | None) -> dict:
                 roots.setdefault(CS.root_id(ctx, c), c)
         for root, c in roots.items():
             d = detail(ctx, viewer, unit, day, cid=root)
+            if d["no_contract"]:
+                out.append({"cid": root, "who": d["who"] or (c.get("ext") or {}).get("name") or "", "external": True, "no_contract": True})
+                continue
             out.append({"cid": root, "who": d["who"] or (c.get("ext") or {}).get("name") or "", "external": True, "no_contract": False,
                         **{k: d.get(k) for k in keys}, "ot": None})
     return {"unit": unit, "day": day, "from": a, "to": b, "rows": out, "note": BASIS_NOTE, "can_write": viewer["role"] in GLOBAL}
