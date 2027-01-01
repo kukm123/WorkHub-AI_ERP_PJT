@@ -14,7 +14,7 @@ from app.domain.dates import add_days, dow_of
 KINDS = ("todo_done", "todo_undone", "todo_delete", "todo_edit", "event_delete", "event_edit", "leave_cancel", "ot_cancel",
          "expense_close", "worklog", "daily_report", "worklog_view", "worklog_edit", "worklog_delete",
          "approval_ok", "approval_reject", "stock_in", "stock_out", "pjt_screen", "pjt_post", "expense_delete", "expense_edit",
-         "todo_view", "event_deleted_view", "leave_view", "ot_view", "expense_status", "approval_view")
+         "todo_view", "event_deleted_view", "leave_view", "ot_view", "expense_status", "approval_view", "contract_ack")
 # v5.4b 조회 종류: 카드 없이 결과만 말한다
 VIEWS = ("worklog_view", "todo_view", "event_deleted_view", "leave_view", "ot_view", "expense_status", "approval_view")
 TITLE = {"todo_done": "투두 완료", "todo_undone": "투두 완료 되돌리기", "todo_delete": "투두 삭제", "todo_edit": "투두 수정",
@@ -23,7 +23,7 @@ TITLE = {"todo_done": "투두 완료", "todo_undone": "투두 완료 되돌리�
          "worklog_edit": "업무 기록 수정", "worklog_delete": "업무 기록 삭제", "approval_ok": "결재 승인", "approval_reject": "결재 반려",
          "stock_in": "재고 입고", "stock_out": "재고 불출", "pjt_screen": "PJT", "pjt_post": "PJT 스레드에 글 올리기", "expense_delete": "경비 빼기", "expense_edit": "경비 수정",
          "todo_view": "투두 조회", "event_deleted_view": "삭제된 일정", "leave_view": "휴가 신청 조회", "ot_view": "연장 신청 조회",
-         "expense_status": "경비 결재 상태", "approval_view": "결재 대기"}
+         "expense_status": "경비 결재 상태", "approval_view": "결재 대기", "contract_ack": "계약서 내용 확인"}
 MAX_ITEMS = 8
 DOW = "일월화수목금토"
 _LOG = r"(업무\s*기록|업무\s*일지|일보|업무\s*보고)"
@@ -60,7 +60,7 @@ _SPLIT = re.compile(r"(?:하고|그리고|한\s*다음|한\s*뒤에?|하면서)\
 
 # 카드의 실제 버튼 이름(화면 actions.js RUN_LABEL 과 같게). 없는 종류는 [실행].
 RUN_WORD = {"worklog": "[저장]", "daily_report": "[저장]", "expense_close": "[경비 내역으로 확정]", "expense_delete": "[빼기]",
-            "approval_ok": "[승인]", "approval_reject": "[반려]", "pjt_post": "[올리기]"}
+            "approval_ok": "[승인]", "approval_reject": "[반려]", "pjt_post": "[올리기]", "contract_ack": "[내용 확인]"}
 
 
 def run_word(kind: str) -> str:
@@ -122,8 +122,15 @@ VIEW_OF = {"todo_done": "todo_view", "todo_undone": "todo_view", "todo_delete": 
            "worklog_edit": "worklog_view", "worklog_delete": "worklog_view"}
 
 
+# v5.8 내 계약서 확인(조회 말이어도 계약서 확인 카드: 요약 + [내용 확인]). PJT 문서의 '계약서'는 아니다.
+CONTRACT = re.compile(r"근로\s*계약|프리랜서\s*계약|계약서")
+_NOT_MINE = re.compile(r"PJT|프로젝트|발주|거래처|견적|고객사|납품|업로드|첨부|올려", re.I)
+
+
 def detect(text: str):
     t = text or ""
+    if CONTRACT.search(t) and not _NOT_MINE.search(t):
+        return "contract_ack"
     if is_query(t):
         return _view(t)
     for kind, rx in RULES:
@@ -286,6 +293,8 @@ def resolve(ctx, user, inp: dict, today: str, said: str = "") -> dict:
     kind = inp.get("kind") or detect(said)
     if kind not in KINDS:
         return {"error": "할 일을 알아듣지 못했습니다. 예: '회의록 투두 완료', '내일 일정 지워 줘', '다음 주 월요일 연차 취소'."}
+    if kind == "contract_ack":
+        return _contract_ack(ctx, user)
     said = _clause(said, kind)                       # v5.4c 복합 문장은 이 종류의 절만 본다(조회 판정·대상 찾기)
     if kind == "pjt_screen" and re.search(r"스레드|쓰레드|대화방|답글", said or ""):          # v5.7b 스레드 말은 할 일 탭 안내 대신 스레드 조회
         return {"none": "PJT 대화 스레드 질문이라 할 일 화면 안내를 하지 않았습니다.", "lookup": True, "thread": True}
@@ -647,6 +656,46 @@ def _pjt_post(ctx, user, inp, said, base):
     return {"action": out}
 
 
+def _contract_line(v: dict) -> str:
+    f = v["form"]
+    a = (f.get("pay") or {}).get("amount")
+    amt = f"{a:,}원" if isinstance(a, int) else "금액 미기재"
+    s = f"{v['kind_name']} · {v['start']}부터" + (" (기간의 정함 없음)" if v.get("open_end") else f" {v['end'] or ''}까지") + f" · {v['basis_name']} {amt}"
+    if v["kind"] == "labor":
+        h = f.get("hours") or {}
+        if h.get("start") and h.get("end"):
+            s += f" · {h['start']}~{h['end']}"
+        if f.get("work_days"):
+            s += f" · 주 {len(f['work_days'])}일"
+        if f.get("place"):
+            s += f" · {f['place']}"
+    else:
+        if (f.get("place") or {}).get("mode"):
+            s += f" · {f['place']['mode']}"
+        if f.get("scope"):
+            s += f" · {f['scope'][:40]}"
+    return s
+
+
+def _contract_ack(ctx, user) -> dict:
+    """v5.8 본인 계약서: 교부(확인 전) 계약이 있으면 짧은 요약 + [내용 확인] 카드, 없으면 요약만(저장 없음)."""
+    from app.services import contract_service as CS
+    rows = CS.mine(ctx, user)
+    if not rows:
+        return {"none": "교부받은 계약서가 없습니다. 계약서는 회사(전사 관리자)가 작성해 교부하면 업무 › 근태 › 내 계약·급여에서 볼 수 있습니다.", "view": True}
+    views = [CS.view(ctx, ctx.repo.get(CS.COLL, r["id"]), user) for r in rows]
+    wait = [v for v in views if v["status"] == "교부"]
+    if not wait:
+        v = views[0]
+        when = (v.get("ack_at") or "")[:10]
+        return {"none": f"내 계약서: {_contract_line(v)} · 상태 {v['status']}" + (f"(본인 확인 {when})" if when else "") +
+                        ". 전체 내용은 업무 › 근태 › 내 계약·급여에서 볼 수 있습니다.", "view": True}
+    items = [{"id": v["id"], "label": _contract_line(v), "sub": f"교부 {(v.get('issued_at') or '')[:10]} · 전체 내용은 업무 › 근태 › 내 계약·급여"} for v in wait]
+    say = "교부받은 계약서 요약입니다.\n" + "\n".join(f"- {x['label']}" for x in items)
+    return {"action": {"kind": "contract_ack", "title": TITLE["contract_ack"], **_pick(items), "say": say,
+                       "note": "내용을 확인했으면 [내용 확인]을 누르거나 '네'라고 답해 주세요. 워크허브 안의 '내용 확인' 기록이며 법적 전자서명이 아닙니다."}}
+
+
 def resolve_all(ctx, user, said: str, today: str) -> list:
     """문장의 확인 작업 전부(절마다 하나) → [(kind, 결과)]"""
     return [(k, resolve(ctx, user, {"kind": k}, today, part if len(part) > 4 else said)) for k, part in detect_all(said)]
@@ -736,6 +785,9 @@ def tool_result(r: dict) -> dict:
         form = " 카드에 새 값을 적는 양식이 있어 사용자가 직접 고칠 수 있다." if a.get("form") else ""
         if a.get("blank"):
             form = " 새 값을 받지 못해 카드 양식이 현재 값으로 채워져 있다. 무엇으로 바꿀지 한 문장으로 묻고, 카드 양식에 바로 적어도 된다고 안내할 것."
+        if a.get("say"):
+            return {"ok": True, "result": a["say"], "note": f"계약서 요약과 {a['title']} 카드를 보여 줌. 아직 기록 안 됨: 사용자가 [내용 확인]을 누르거나 '네'라고 답해야 기록된다. "
+                                                         "요약을 그대로 짧게 전하고 한 문장으로 안내할 것(법적 전자서명이 아니다). 조항을 지어내거나 급여를 계산하지 말 것."}
         return {"ok": True, "note": f"{a['title']} 확인 카드를 보여 줌" + (f"(대상 {n}건, 사용자가 고름)" if n > 1 else "") +
                 f". 아직 처리 안 됨: 사용자가 카드의 {w} 버튼을 누르거나 '네'라고 답해야 처리된다. 처리했다고 말하지 말고 한 문장으로 안내할 것(버튼 이름은 {w})." + form}
     if r.get("none"):

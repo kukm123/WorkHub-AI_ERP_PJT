@@ -532,7 +532,7 @@ t = await text(); ok(t.includes('조직 관리자') && t.includes('프론트파�
 await click('[data-act="logout"]'); await click('[data-act="login"][data-uid="u_tl"]');
 await click('[data-act="page"][data-id="set"]');
 const admTabs = await ev(`[...document.querySelectorAll('[data-act="adm-grp"]')].flatMap(b=>b.dataset.leaves.split(' '))`);
-ok((admTabs.length === 4 && ['chk', 'week', 'staff', 'leave'].every(k => admTabs.includes(k))), '조직 관리자 화면: 근태 확인·현황/마감·직원·연차 탭만(' + admTabs + ')');
+ok((admTabs.length === 6 && ['chk', 'week', 'staff', 'leave', 'contract', 'pay'].every(k => admTabs.includes(k))), '조직 관리자 화면: 근태 확인·현황/마감·직원·연차 + v5.8 계약서·급여 계산(조회만) 탭만(' + admTabs + ')');
 t = await text();
 ok(t.includes('조직 관리자') && t.includes('개발본부 › 개발1팀') && !t.includes('로그·모니터링') && !t.includes('가입 신청'), '조직 관리자: 담당 조직 안내 표시, 가입 신청·로그 모니터링 없음');
 await admTab('staff');

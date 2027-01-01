@@ -15,6 +15,7 @@ import { CLIENT_KINDS, KINDS, NO_ROOM, ROOMS, VIS, applyQuick, blankForm, checkF
 import { sync } from '../core/clock.js';
 import { S } from '../core/state.js';
 import { loadBag as loadExp } from '../core/expenses.js';
+import * as PV from '../core/payView.js';
 
 const A = { day: null, week: null, mon: null, ot: [], lv: [], bal: null, clock: null,
   cal: { view: 'month', anchor: null, sel: null, events: [], who: '' }, calForm: null, todos: [], people: [], members: [], division: '', mention: null, todoQ: '', todoDue: '', todoTab: 'open', otMonth: null, q: null,
@@ -100,7 +101,8 @@ async function loadCal() {
 export async function load() {
   // 두 번째부터는(주·달력 기준일을 이미 앎) 모든 요청을 한 번에 보낸다(왕복 3번 → 1번, v4.52)
   const known = !!(A.mon && A.cal.anchor);
-  const rest = () => Promise.all([get('/attendance/week?mon=' + A.mon), get('/ot-requests'), get('/leaves'), get('/leaves/balance'), loadCal(), loadExp()]);
+  const rest = () => Promise.all([get('/attendance/week?mon=' + A.mon), get('/ot-requests'), get('/leaves'), get('/leaves/balance'), loadCal(), loadExp(),
+    get('/me/contracts').catch(() => null), get('/pay/summary').catch(() => null)]);       // v5.8 내 계약·급여(읽기만)
   const first = Promise.all([get('/attendance/day'), get('/dev/clock')]);
   const both = known ? Promise.all([first, rest()]) : null;
   const [day, clock] = known ? (await both)[0] : await first;
@@ -109,8 +111,23 @@ export async function load() {
   if (!A.cal.anchor) { A.cal.anchor = day.date; A.cal.sel = day.date; }
   A.otMonth ||= monthOf(day.date); A.expMonth ||= monthOf(day.date); A.q ||= quarterOf(day.date);
   // loadCal()은 다섯 번째이고 반환값이 없다. 경비는 그 다음이다.
-  const [week, ot, lv, bal, , exp] = known ? (await both)[1] : await rest();
-  Object.assign(A, { week, ot, lv, bal, exp });
+  const [week, ot, lv, bal, , exp, ct, paySum] = known ? (await both)[1] : await rest();
+  Object.assign(A, { week, ot, lv, bal, exp, ct, paySum });
+}
+
+async function reloadPay() {
+  [A.ct, A.paySum] = await Promise.all([get('/me/contracts'), get('/pay/summary')]);
+}
+
+/** v5.8 내 계약·급여: 계약 요약 + 오늘·이번 주·이번 달·올해(간편) · [자세히]·[계약서 보기]·[내용 확인](확인 카드) */
+function payHtml() {
+  return `<section class="pane pv-pane"><div class="pane-h"><div class="bold">내 계약·급여</div></div>${PV.simpleHtml(A.paySum, A.ct?.rows, { own: true })}</section>`;
+}
+if (typeof globalThis.addEventListener === 'function') {
+  globalThis.addEventListener('wh:contract', async () => {       // myAI 카드로 본인 확인한 뒤
+    if (!A.day) return;
+    try { await reloadPay(); globalThis.dispatchEvent(new Event('wh:render')); } catch { /* 다음 불러오기에서 */ }
+  });
 }
 
 // ---------- 캘린더 ----------
@@ -430,8 +447,8 @@ export function html() {
     </div>
     <div class="badges" aria-label="오늘 상태"><span class="chip">${md(d.date)}</span><span class="chip ${open ? 'ok' : ''}">${state}</span>${d.has_field ? '<span class="chip">외근 기록 있음</span>' : ''}</div></div>
   <div class="grid cal-grid" data-sec="cal">${calHtml()}${todoHtml()}</div>
-  <div class="grid att-quad">${secOf('att', weekHtml())}${secOf('att', otHtml())}${secOf('exp', expHtml())}${secOf('att', leaveHtml())}</div>
-  ${calSheet()}
+  <div class="grid att-quad">${secOf('att', weekHtml())}${secOf('att', otHtml())}${secOf('exp', expHtml())}${secOf('att', leaveHtml())}${secOf('att', payHtml())}</div>
+  ${calSheet()}${PV.modalHtml()}
   ${S.cfg?.dev ? '' : '<!-- 운영: 개발 도구 숨김 -->'}<details class="devbox small mt" ${S.cfg?.dev ? '' : 'hidden'}><summary style="cursor:pointer"><b>개발 도구</b> <span class="muted">(운영에서는 사용할 수 없음)</span></summary>
    <div class="row end mt"><div><label class="lbl" for="dv-t">서버 가상 시각</label><input id="dv-t" type="datetime-local" class="fld" value="${d.server_now.slice(0, 16)}"></div>
     <button class="btn" data-act="clock-set">적용</button><button class="btn" data-act="clock-real" ${A.clock.fixed ? '' : 'disabled'}>실시간으로</button></div></details></div>`;
@@ -439,6 +456,8 @@ export function html() {
 
 export async function act(a, el) {
   if (a === 'att-sec') { setSec(el.dataset.id); const p = document.getElementById('page'); if (p) p.scrollTop = 0; return false; }
+  const pv = await PV.act(a, el, reloadPay);
+  if (pv !== undefined) return pv;
   const uid = S.user.id, c = A.cal;
   if (a === 'cal-view') { c.view = el.dataset.v; c.anchor = c.sel || c.anchor; await loadCal(); return false; }
   if (a === 'cal-nav') { const n = +el.dataset.d; c.anchor = c.view === 'month' ? addMonths(c.anchor, n) : addDays(c.anchor, 14 * n); c.sel = c.anchor; await loadCal(); return false; }

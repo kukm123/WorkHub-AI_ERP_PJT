@@ -121,6 +121,7 @@ ACTION_TOOL = {
                    "업무 기록·일일 업무보고 새로 쓰기, 저장된 업무 기록·일보 조회(worklog_view: 결과를 그대로 전함)·수정·삭제, "
                    "내 차례 결재 문서 승인·반려, 재고 입고·불출(품목·수량), PJT 등록·할 일·발주(pjt_screen: 화면 안내만), "
                    "PJT 대화 스레드에 글 올리기(pjt_post: query=프로젝트, thread=스레드 이름, text=올릴 글 — 사용자가 내용을 분명히 말했을 때만). "
+                   "내 계약서 확인·내용 질문(contract_ack: 짧은 요약 + [내용 확인] 카드). "
                    "요청이 둘이면 종류마다 한 번씩 부른다. 대상이 여러 개면 카드에서 고른다.",
     "input_schema": {
         "type": "object",
@@ -129,7 +130,7 @@ ACTION_TOOL = {
                                                 "leave_cancel", "ot_cancel", "expense_close", "worklog", "daily_report",
                                                 "worklog_view", "worklog_edit", "worklog_delete", "approval_ok", "approval_reject",
                                                 "stock_in", "stock_out", "pjt_screen", "pjt_post", "expense_delete", "expense_edit",
-                                                "todo_view", "leave_view", "ot_view", "expense_status", "approval_view", "event_deleted_view"]},
+                                                "todo_view", "leave_view", "ot_view", "expense_status", "approval_view", "event_deleted_view", "contract_ack"]},
             "query": {"type": "string", "description": "대상 제목·품목 이름의 단어(예: 회의록, A4 용지). 모르면 비움"},
             "date": {"type": "string", "description": "대상 날짜 YYYY-MM-DD(하루). 업무 기록·보고는 그 날짜(없으면 오늘). 투두 수정이면 새 기한"},
             "from": {"type": "string", "description": "기간 시작 YYYY-MM-DD"},

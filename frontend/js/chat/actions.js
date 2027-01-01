@@ -22,7 +22,7 @@ function josa(w) {
   return c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 ? '을' : '를';
 }
 
-const RUN_LABEL = { worklog: '저장', daily_report: '저장', expense_close: '경비 내역으로 확정', expense_delete: '빼기', approval_ok: '승인', approval_reject: '반려', pjt_post: '올리기' };
+const RUN_LABEL = { worklog: '저장', daily_report: '저장', expense_close: '경비 내역으로 확정', expense_delete: '빼기', approval_ok: '승인', approval_reject: '반려', pjt_post: '올리기', contract_ack: '내용 확인' };
 
 export function show(a) {
   if (a.form) {                                          // v5.5b 실행 전인 같은 종류의 수정 카드는 새 카드로 바뀜(둘 다 열린 채 남지 않게)
@@ -215,6 +215,11 @@ export async function act(mid, what, byChat = false) {
       return done(m, `글을 올렸습니다. ${it.label}`);
     }
     if (c.kind === 'expense_delete') { await del(`/expenses/${it.id}`); return done(m, `경비에서 뺐습니다. ${it.label}`); }
+    if (c.kind === 'contract_ack') {                        // v5.8 [내용 확인](또는 '네') 뒤에만 본인 확인 기록(전자서명 아님)
+      await post(`/contracts/${it.id}/ack`, { confirm: true });
+      globalThis.dispatchEvent(new CustomEvent('wh:contract'));
+      return done(m, `계약서 내용 확인을 기록했습니다. ${it.label}`);
+    }
     if (c.kind === 'stock_in' || c.kind === 'stock_out') { await post('/stock/moves', it.patch); return done(m, `${it.label} 처리했습니다.`); }
     if (c.kind === 'expense_close') {                       // v5.4 카드에서 그달 체크된 건·합계를 보고 [확정](또는 '네') 뒤에만 확정
       await post('/expenses/months', { month: c.month });

@@ -461,7 +461,8 @@ def action_events(ctx, user, todo, today, said):
             continue
         if r.get("action"):
             yield {"type": "action", "action": r["action"]}
-            notes.append(chat_actions.guide(k, r["action"]["title"], bool(r["action"].get("blank"))))
+            say = r["action"].get("say")                 # v5.8 계약서 확인: 짧은 요약 + 카드 안내
+            notes.append((say + "\n" if say else "") + chat_actions.guide(k, r["action"]["title"], bool(r["action"].get("blank"))))
         elif r.get("none") or r.get("error"):
             txt = r.get("none") or r.get("error")
             hk = VIEW_HEAD.get(k if k in chat_actions.VIEWS else chat_actions.VIEW_OF.get(k, "")) if r.get("view") else None
